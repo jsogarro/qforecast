@@ -1,0 +1,24 @@
+/ init.q — KDB-X / PeachQ module entry for qforecast
+/ Loads q/load.q from this directory and exports .fc and .fcm.
+/ Usage (PeachQ >= 0.94, KDB-X): fc:use`qforecast
+
+{[p]
+  d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"."];
+  da:$[d~enlist "/";"";d];
+  s:da,"/q";
+  a:$[("/"=first s) or s like "./*";s;"./",s];
+  f:a,"/load.q";
+  if[not -11h=type key hsym `$f;'(s,"/load.q"),". OS reports: No such file or directory"];
+  r:$[not any s in " \t\n\r";
+    @[{system "l ",x;`ok};f;{x}];
+    [o:system "cd";
+     if[any (s,o) in "\t\n\r";'($[any s in "\t\n\r";s;o])," (control whitespace in path)"];
+     cd:{system "cd ",($["/"=first x;"";"./"]),($[x~enlist "/";"";x]),"/."};
+     cd s;
+     res:@[{system "l load.q";`ok};::;{x}];
+     cd o;
+     res]];
+  if[not r~`ok;'r];
+ }[{(reverse value x) 2}{}];
+
+export:`fc`fcm!(.fc;.fcm);

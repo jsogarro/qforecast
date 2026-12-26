@@ -1,0 +1,7 @@
+dist/
+_mod/
+junit.xml
+.DS_Store
+*.swp
+__pycache__/
+.venv/

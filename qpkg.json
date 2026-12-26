@@ -1,0 +1,22 @@
+{
+  "name": "qforecast",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "kdb": ">=4.1",
+    "peachq": ">=0.94.20261210"
+  },
+  "packages": {
+    "qforecast": {
+      "path": ".",
+      "namespace": [".fc", ".fcm"],
+      "requires": []
+    }
+  },
+  "dependencies": {
+    "qstats": {
+      "git": "https://github.com/jsogarro/qstats",
+      "ref": "86b1179726d78f419f4a670bae05e3a879db701c"
+    }
+  }
+}
