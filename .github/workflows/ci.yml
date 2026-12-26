@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-peachq:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up PeachQ
+        uses: peachq-org/setup-peachq@401331afcd9868ae88983a5d5cea11b5ec37fca6 # v1.2.0
+        with:
+          version: '0.94.20261210'
+
+      - name: Install pinned dependencies
+        run: sh scripts/install.sh --deps-only --dir _mod
+
+      - name: Run test suite on PeachQ
+        env:
+          QPATH: ${{ github.workspace }}/_mod
+          QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
+          JUNIT_XML: junit.xml
+        run: |
+          set -o pipefail
+          "$QCMD" test/run_all.q | tee test-output.log
+          grep 'RESULTS:' test-output.log >> "$GITHUB_STEP_SUMMARY"
+
+  test-peachq-use:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up PeachQ
+        uses: peachq-org/setup-peachq@401331afcd9868ae88983a5d5cea11b5ec37fca6 # v1.2.0
+        with:
+          version: '0.94.20261210'
+
+      - name: Install pinned dependencies
+        run: sh scripts/install.sh --deps-only --dir _mod
+
+      - name: Run PeachQ module packaging tests
+        env:
+          PEACHQ_Q: ${{ env.QCMD }}
+          QSTATS_DIR: ${{ github.workspace }}/_mod/qstats
+        run: sh test/packaging/run_peachq.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck
+        run: shellcheck -s sh scripts/*.sh test/packaging/*.sh
