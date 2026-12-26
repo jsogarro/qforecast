@@ -1,0 +1,125 @@
+/ run_all.q — Master test runner for qforecast (kdb+ 4.1 and PeachQ >= 0.94)
+/ Usage: q test/run_all.q
+/ Exit code: 0 = all pass (with optional known PeachQ skips), 1 = any fail or load error
+
+.tst._load_file:{[p]
+  s:hsym `$$["/"=first p;p;"./",p];
+  if[not -11h=type key s; -2 "ERROR: cannot load ",p," (No such file or directory)"; exit 1];
+  r:$[not any p in " \t\n\r";
+    @[{system "l ",x;`ok}; $[("/"=first p) or p like "./*";p;"./",p]; {x}];
+    [f:string last ` vs s;
+     if[any " "=f; -2 "ERROR: space in filename unsupported: ",p; exit 1];
+     d:{$[count x;x;enlist "/"]} 1_string first ` vs s;
+     o:system "cd";
+     if[any (p,o) in "\t\n\r"; -2 "ERROR: control whitespace in path: ",p; exit 1];
+     cd:{system "cd ",($["/"=first x;"";"./"]),($[x~enlist "/";"";x]),"/."};
+     cd d; res:@[{system "l ",x;`ok};f;{x}]; cd o; res]];
+  if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
+ };
+
+/ Optionally load qstats silently if QSTATS_LIB is set
+{[p]
+  if[0<count p;
+    q0:getenv `QSTATS_QUIET;
+    setenv[`QSTATS_QUIET;enlist "1"];
+    .tst._load_file p;
+    setenv[`QSTATS_QUIET;q0]];
+ } getenv `QSTATS_LIB;
+
+/ Load qforecast (QFORECAST_LIB overrides default q/load.q)
+.tst._load_file {$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
+
+/ Engine detection and known PeachQ gaps
+.tst.is_peachq:@[{10h=type .pq.version};::;{0b}];
+.tst.known_gaps:();
+.tst._gaps_file:hsym `$"test/peachq-known-gaps.txt";
+if[.tst.is_peachq and -11h=type key .tst._gaps_file;
+  .tst.known_gaps:{
+    ls:read0 .tst._gaps_file;
+    ls:{$[count x; $[last[x]="\r"; -1_x; x]; x]} each ls;
+    ls:ls where {(0<count x) and not "#" = first x} each ls;
+    {first "\t" vs x} each ls
+   }[];
+ ];
+
+/ Test framework
+.tst.pass:0;
+.tst.fail:0;
+.tst.skip:0;
+.tst.failures:();
+.tst.cases:();
+
+.tst._record:{[nm;ok;detail]
+  gap:.tst.is_peachq and any .tst.known_gaps~\:nm;
+  $[ok;
+    $[gap;
+      [.tst.fail+:1;
+       .tst.failures,:enlist nm;
+       .tst.cases,:enlist (nm;`fail;"UNEXPECTED PASS (remove from peachq-known-gaps.txt)");
+       -1 "  FAIL: ",nm," UNEXPECTED PASS (remove from peachq-known-gaps.txt)"];
+      [.tst.pass+:1;
+       .tst.cases,:enlist (nm;`pass;"");
+       -1 "  PASS: ",nm]];
+    $[gap;
+      [.tst.skip+:1;
+       .tst.cases,:enlist (nm;`skip;detail);
+       -1 "  SKIP (PeachQ gap): ",nm];
+      [.tst.fail+:1;
+       .tst.failures,:enlist nm;
+       .tst.cases,:enlist (nm;`fail;detail);
+       -1 "  FAIL: ",nm,$[0<count detail;" ",detail;""]]]]
+ };
+
+.tst._throws_msg:{[f] @[{x[];""};f;{x}]};
+.tst._is_invalid_arg_msg:{[msg] msg like "invalid_arg:*"};
+
+.tst.assert:{[nm;cond]
+  .tst._record[nm; 1b~cond; ""]
+ };
+
+.tst.assert_equal:{[nm;actual;expected]
+  .tst._record[nm; actual~expected; "actual=",(-3!actual)," expected=",-3!expected]
+ };
+
+.tst.assert_throws:{[nm;f]
+  msg:.tst._throws_msg f;
+  .tst._record[nm; .tst._is_invalid_arg_msg msg;
+    $[0=count msg;"(expected signal)";"(unexpected signal: ",msg,")"]]
+ };
+
+.tst._xml_esc:{[s]
+  s:ssr[s;"&";"&amp;"];
+  s:ssr[s;"<";"&lt;"];
+  s:ssr[s;">";"&gt;"];
+  ssr[s;"\"";"&quot;"]
+ };
+
+.tst._write_junit:{[path]
+  tot:string .tst.pass+.tst.fail+.tst.skip;
+  fl:string .tst.fail;
+  sk:string .tst.skip;
+  hdr:"<testsuite name=\"qforecast\" tests=\"",tot,"\" failures=\"",fl,"\" skipped=\"",sk,"\">";
+  body:{[c]
+    nm:.tst._xml_esc c 0; st:c 1; dt:.tst._xml_esc c 2;
+    $[st=`pass; "  <testcase name=\"",nm,"\"/>";
+      st=`skip; "  <testcase name=\"",nm,"\"><skipped message=\"",dt,"\"/></testcase>";
+      "  <testcase name=\"",nm,"\"><failure message=\"",dt,"\"/></testcase>"]
+   } each .tst.cases;
+  lines:(enlist "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"; enlist hdr; body; enlist "</testsuite>");
+  (hsym `$path) 0: raze lines;
+ };
+
+-1 "\n=== qforecast Test Suite ===\n";
+
+/ Registered test files (every load is trapped so syntax/load errors exit 1)
+.tst._load_file each enlist "test/unit/test_require.q";
+
+if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
+
+-1 "\n============================================================";
+-1 "  RESULTS: ",string[.tst.pass]," passed, ",string[.tst.fail]," failed",
+   $[0<.tst.skip;", ",string[.tst.skip]," skipped";""];
+if[0<.tst.fail; -1 "  FAILURES: ",", " sv .tst.failures];
+-1 "============================================================";
+
+exit $[0=.tst.fail;0;1];

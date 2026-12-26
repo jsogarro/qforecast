@@ -1,0 +1,3 @@
+# Known PeachQ conformance gaps (one test name per line, tab-separated issue URL).
+# Tests listed here are skipped on PeachQ when they fail; if a listed test passes
+# on PeachQ, the runner fails so this file cannot go stale. kdb+ 4.1 never skips.

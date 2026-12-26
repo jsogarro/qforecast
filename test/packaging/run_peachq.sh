@@ -1,0 +1,121 @@
+#!/bin/sh
+# PeachQ packaging and runner tests for qforecast (PeachQ >= 0.94):
+# - `use`qforecast` smoke test and export-vs-\l parity
+# - space in QPATH
+# - `use`qforecast` + `use`qstats` together
+# - test/run_all.q passes, exits non-zero on syntax error, handles peachq-known-gaps.txt
+# Usage: PEACHQ_Q=/path/to/q QSTATS_DIR=/path/to/qstats sh test/packaging/run_peachq.sh
+set -u
+unset CDPATH
+PQ=${PEACHQ_Q:-${QCMD:-}}
+: "${PQ:?set PEACHQ_Q or QCMD to the PeachQ q binary}"
+W=$(cd "$(dirname "$0")/../.." && pwd -P) || exit 1
+T=$(mktemp -d) && T=$(cd "$T" && pwd -P) || exit 1
+case $T in
+  *" "*|*"	"*)
+    rm -rf "$T"
+    T=$(mktemp -d /tmp/qfc-pq.XXXXXX) && T=$(cd "$T" && pwd -P) || exit 1
+    ;;
+esac
+[ -n "$T" ] && [ -d "$T" ] || exit 1
+trap 'rm -rf "$T"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 141' PIPE
+pass=0; fail=0
+
+check(){
+  nm=$1; dir=$2; want=$3; shift 3
+  out=$(cd "$dir" && "$@" </dev/null 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q -- "$want"; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm (rc=$rc)"; printf '%s\n' "$out" | head -8 | sed 's/^/        /'; fi
+}
+check_exact(){
+  nm=$1; dir=$2; want=$3; shift 3
+  out=$(cd "$dir" && { "$@" </dev/null 2>&1; r=$?; printf x; exit "$r"; }); rc=$?
+  want_x=$(printf '%s\nx' "$want")
+  if [ "$rc" -eq 0 ] && [ "$out" = "$want_x" ]; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm (rc=$rc)"; printf '%s\n' "${out%x}" | head -8 | sed 's/^/        /'; fi
+}
+check_val(){
+  nm=$1; want=$2; val=$3
+  if printf '%s\n' "$val" | grep -q -- "$want"; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm"; printf '%s\n' "$val" | head -8 | sed 's/^/        /'; fi
+}
+
+mkdir -p "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/other" "$T/repo"
+for d in "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/repo"; do
+  for f in q init.q qpkg.json VERSION test; do
+    [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
+  done
+done
+if [ -n "${QSTATS_DIR:-}" ] && [ -f "$QSTATS_DIR/init.q" ]; then
+  mkdir -p "$T/mod/qstats"
+  cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/mod/qstats/"
+fi
+cp "$W/test/packaging/use_smoke.q" "$T/use_smoke.q"
+
+echo "== PeachQ module entry"
+check_exact "use\`qforecast loads quietly and exports .fc and .fcm" "$T/other" "USE SMOKE OK" \
+  env QPATH="$T/mod" "$PQ" "$T/use_smoke.q"
+
+check_exact "use\`qforecast works with space in QPATH and preserves cwd" "$T/other" "USE SMOKE OK" \
+  env QPATH="$T/mod sp" "$PQ" "$T/use_smoke.q"
+
+if [ -f "$T/mod/qstats/init.q" ]; then
+  cat <<'EOF' > "$T/both_use.q"
+.t.qs:use`qstats;
+.t.fc:use`qforecast;
+ok:all (1b~.t.fc.fc.require[`qstats;`.dist.qnorm`.lm.fit]; 1e-6>abs 0.5-.t.qs.dist.pnorm[0f;0f;1f]);
+-1 $[ok;"BOTH OK";"BOTH FAIL"];
+exit $[ok;0;1];
+EOF
+  check_exact "use\`qstats and use\`qforecast work together quietly" "$T/other" "BOTH OK" \
+    env QPATH="$T/mod" "$PQ" "$T/both_use.q"
+else
+  fail=$((fail+1))
+  echo "  FAIL: QSTATS_DIR must point to qstats checkout with init.q"
+fi
+
+echo "== PeachQ test runner"
+if [ -f "$T/repo/test/run_all.q" ]; then
+  check "test/run_all.q passes on PeachQ" "$T/repo" "RESULTS: [1-9][0-9]* passed, 0 failed" \
+    env QPATH="$T/mod" QSTATS_LIB="$T/mod/qstats/src/load.q" JUNIT_XML="$T/junit.xml" "$PQ" test/run_all.q
+
+  junit_ok="FAIL missing junit.xml"
+  [ -s "$T/junit.xml" ] && grep -q '<testsuite ' "$T/junit.xml" && grep -q 'failures="0"' "$T/junit.xml" && junit_ok=OK
+  check_val "test/run_all.q writes valid junit.xml" "^OK$" "$junit_ok"
+
+  # Syntax error must exit non-zero
+  mkdir -p "$T/bad_pq"
+  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
+  printf '(1+2\n' > "$T/bad_pq/test/unit/test_require.q"
+  bad_out=$(cd "$T/bad_pq" && "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
+  bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
+  [ "$bad_rc" -ne 0 ] && ! printf '%s\n' "$bad_out" | grep -q "0 failed" && bad_ok=OK
+  check_val "test/run_all.q exits non-zero on syntax error in PeachQ" "^OK$" "$bad_ok"
+
+  # Known-gaps list: skips a listed failing test
+  mkdir -p "$T/gap_skip"
+  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
+  printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
+  printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
+  check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
+    env "$PQ" test/run_all.q
+
+  # Known-gaps list: fails when a listed test starts passing (prevents rot)
+  mkdir -p "$T/gap_rot"
+  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
+  printf 'validate passes on 1b\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_rot/test/peachq-known-gaps.txt"
+  rot_out=$(cd "$T/gap_rot" && "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
+  rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
+  [ "$rot_rc" -ne 0 ] && printf '%s\n' "$rot_out" | grep -q "UNEXPECTED PASS" && rot_ok=OK
+  check_val "peachq-known-gaps.txt fails when a listed test unexpectedly passes" "^OK$" "$rot_ok"
+else
+  fail=$((fail+1))
+  echo "  FAIL: test/run_all.q missing"
+fi
+
+echo "PEACHQ PACKAGING: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

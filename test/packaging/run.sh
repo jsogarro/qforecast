@@ -1,0 +1,203 @@
+#!/bin/sh
+# Packaging tests for qforecast on kdb+ 4.1:
+# - \l q/load.q from repo root, another directory, absolute path, path with space
+# - .fc.require with qstats absent and with qstats present
+# - VERSION equals qpkg.json version
+# - test/run_all.q exits non-zero on a syntax error
+# - scripts/install.sh installs pinned qstats from local git ref and checksummed archive
+# Usage: QSTATS_DIR=/path/to/qstats sh test/packaging/run.sh
+set -u
+unset CDPATH
+: "${QHOME:?set QHOME to your q home directory}"
+W=$(cd "$(dirname "$0")/../.." && pwd -P) || exit 1
+T=$(mktemp -d) && T=$(cd "$T" && pwd -P) || exit 1
+case $T in
+  *" "*|*"	"*)
+    rm -rf "$T"
+    T=$(mktemp -d /tmp/qfc-pkg.XXXXXX) && T=$(cd "$T" && pwd -P) || exit 1
+    ;;
+esac
+[ -n "$T" ] && [ -d "$T" ] || exit 1
+trap 'rm -rf "$T"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 141' PIPE
+pass=0; fail=0
+
+check(){
+  nm=$1; dir=$2; want=$3; shift 3
+  out=$(cd "$dir" && "$@" </dev/null 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q -- "$want"; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm (rc=$rc)"; printf '%s\n' "$out" | head -8 | sed 's/^/        /'; fi
+}
+check_exact(){
+  nm=$1; dir=$2; want=$3; shift 3
+  out=$(cd "$dir" && { "$@" </dev/null 2>&1; r=$?; printf x; exit "$r"; }); rc=$?
+  want_x=$(printf '%s\nx' "$want")
+  if [ "$rc" -eq 0 ] && [ "$out" = "$want_x" ]; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm (rc=$rc)"; printf '%s\n' "${out%x}" | head -8 | sed 's/^/        /'; fi
+}
+check_val(){
+  nm=$1; want=$2; val=$3
+  if printf '%s\n' "$val" | grep -q -- "$want"; then pass=$((pass+1)); echo "  PASS: $nm"
+  else fail=$((fail+1)); echo "  FAIL: $nm"; printf '%s\n' "$val" | head -8 | sed 's/^/        /'; fi
+}
+sha256_file(){
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+q_clean(){ env QHOME="$T/qh_clean" QLIC="${QLIC:-$QHOME}" "$@"; }
+main(){ printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n' "$2" "$T/smoke.q" > "$1"; }
+
+mkdir -p "$T/repo" "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast" "$T/other" "$T/qh_clean"
+cp "$QHOME/q.k" "$T/qh_clean/"
+cp "$W/test/packaging/smoke.q" "$T/smoke.q"
+for f in q init.q qpkg.json VERSION LICENSE scripts test; do
+  [ -e "$W/$f" ] && cp -R "$W/$f" "$T/repo/"
+done
+for d in "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast"; do
+  for f in q init.q qpkg.json VERSION; do
+    [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
+  done
+done
+
+echo "== loader"
+main "$T/in.q" q/load.q
+check_exact "in-repo: load q/load.q from repo root (quiet)" "$T/repo" "SMOKE OK" q_clean q "$T/in.q" -q
+
+main "$T/proj/main.q" lib/qforecast/q/load.q
+check_exact "vendored: relative path from another directory" "$T/proj" "SMOKE OK" q_clean q main.q -q
+
+main "$T/abs.q" "$T/proj/lib/qforecast/q/load.q"
+check_exact "vendored: absolute path from /" / "SMOKE OK" q_clean q "$T/abs.q" -q
+
+check_exact "space in path: in-repo load" "$T/sp ace/lib/qforecast" "SMOKE OK" q_clean q "$T/in.q" -q
+cp "$T/proj/main.q" "$T/sp ace/main.q"
+check_exact "space in path: vendored relative path" "$T/sp ace" "SMOKE OK" q_clean q main.q -q
+
+echo "== .fc.require with qstats absent and present"
+cat <<'EOF' > "$T/req_absent.q"
+\l q/load.q
+r:@[{.fc.require[`qstats;`.dist.qnorm`.lm.fit];"OK"};::;{x}];
+ok:(r like "qforecast needs qstats names: .dist.qnorm .lm.fit (qstats not loaded; install qstats >= *)");
+-1 $[ok;"ABSENT OK";"ABSENT FAIL ",-3!r];
+exit $[ok;0;1];
+EOF
+check_exact "require reports missing qstats cleanly when absent" "$T/repo" "ABSENT OK" q_clean q "$T/req_absent.q" -q
+
+if [ -n "${QSTATS_DIR:-}" ] && [ -f "$QSTATS_DIR/src/load.q" ]; then
+  cat <<EOF > "$T/req_present.q"
+\l $QSTATS_DIR/src/load.q
+\l q/load.q
+r1:.fc.require[\`qstats;\`.dist.qnorm\`.lm.fit];
+r2:@[{.fc.require[\`qstats;\`.dist.qnorm\`.ts.ets];"OK"};::;{x}];
+ok:(r1~1b) and (r2 like "qforecast needs qstats names: .ts.ets (found qstats without them; install qstats >= *)");
+-1 \$[ok;"PRESENT OK";"PRESENT FAIL ",-3!(r1;r2)];
+exit \$[ok;0;1];
+EOF
+  check_exact "require passes when qstats present and reports missing future names" "$T/repo" "PRESENT OK" \
+    env QSTATS_QUIET=1 QHOME="$T/qh_clean" QLIC="${QLIC:-$QHOME}" q "$T/req_present.q" -q
+else
+  fail=$((fail+1))
+  echo "  FAIL: QSTATS_DIR must point to qstats checkout with src/load.q"
+fi
+
+echo "== manifest and version"
+if [ -f "$T/repo/VERSION" ] && [ -f "$T/repo/qpkg.json" ]; then
+  cat <<'EOF' > "$T/check_ver.q"
+v:first read0 `:VERSION;
+m:.j.k "\n" sv read0 `:qpkg.json;
+ok:(v~m`version) and (0<count v);
+-1 $[ok;"VER OK";"VER FAIL ",-3!(v;m`version)];
+exit $[ok;0;1];
+EOF
+  check_exact "VERSION equals qpkg.json version" "$T/repo" "VER OK" q_clean q "$T/check_ver.q" -q
+else
+  fail=$((fail+1))
+  echo "  FAIL: VERSION or qpkg.json missing"
+fi
+
+echo "== test runner"
+if [ -f "$T/repo/test/run_all.q" ]; then
+  check "test/run_all.q passes on kdb+ 4.1" "$T/repo" "RESULTS: [1-9][0-9]* passed, 0 failed" \
+    env QSTATS_LIB="${QSTATS_DIR:-}/src/load.q" QHOME="$T/qh_clean" QLIC="${QLIC:-$QHOME}" q test/run_all.q -q
+
+  # Syntax error in a loaded test file must cause non-zero exit
+  mkdir -p "$T/bad_runner"
+  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
+  printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
+  bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
+  bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
+  [ "$bad_rc" -ne 0 ] && ! printf '%s\n' "$bad_out" | grep -q "0 failed" && bad_ok=OK
+  check_val "test/run_all.q exits non-zero on syntax error in test file" "^OK$" "$bad_ok"
+else
+  fail=$((fail+1))
+  echo "  FAIL: test/run_all.q missing"
+fi
+
+echo "== install.sh"
+if [ -f "$T/repo/scripts/install.sh" ] && [ -n "${QSTATS_DIR:-}" ] && [ -d "$QSTATS_DIR/src" ]; then
+  # 1. Local git ref install (matches pinned ref in qpkg.json)
+  if command -v git >/dev/null 2>&1; then
+    inst_git_out=$(cd "$T/repo" && sh scripts/install.sh --deps-only --dir "$T/mod_git" --qstats-source "$QSTATS_DIR" 2>&1); inst_git_rc=$?
+    inst_git_ok="FAIL rc=$inst_git_rc $(printf '%s\n' "$inst_git_out" | head -4)"
+    if [ "$inst_git_rc" -eq 0 ] && [ -f "$T/mod_git/qstats/init.q" ] && [ -f "$T/mod_git/qstats/src/load.q" ] && printf '%s\n' "$inst_git_out" | grep -Fq "QPATH="; then
+      inst_git_ok=OK
+    fi
+    check_val "install.sh --deps-only installs pinned qstats from local git ref" "^OK$" "$inst_git_ok"
+  fi
+
+  # 2. Local tarball archive with sha256 verification (pass + checksum mismatch refusal)
+  mkdir -p "$T/arc_src/qstats"
+  cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/arc_src/qstats/"
+  (cd "$T/arc_src" && tar -czf "$T/qstats-test.tar.gz" qstats)
+  good_sha=$(sha256_file "$T/qstats-test.tar.gz")
+  bad_sha="0000000000000000000000000000000000000000000000000000000000000000"
+
+  cat <<EOF > "$T/qpkg_arc.json"
+{
+  "name": "qforecast",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "qstats": {
+      "archive_url": "file://$T/qstats-test.tar.gz",
+      "sha256": "$good_sha"
+    }
+  }
+}
+EOF
+  inst_arc_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_arc.json" sh scripts/install.sh --deps-only --dir "$T/mod_arc" 2>&1); inst_arc_rc=$?
+  inst_arc_ok="FAIL rc=$inst_arc_rc $(printf '%s\n' "$inst_arc_out" | head -4)"
+  if [ "$inst_arc_rc" -eq 0 ] && [ -f "$T/mod_arc/qstats/init.q" ] && printf '%s\n' "$inst_arc_out" | grep -Fq "QPATH="; then
+    inst_arc_ok=OK
+  fi
+  check_val "install.sh verifies sha256 and unpacks archive" "^OK$" "$inst_arc_ok"
+
+  cat <<EOF > "$T/qpkg_bad.json"
+{
+  "name": "qforecast",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "qstats": {
+      "archive_url": "file://$T/qstats-test.tar.gz",
+      "sha256": "$bad_sha"
+    }
+  }
+}
+EOF
+  inst_bad_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_bad.json" sh scripts/install.sh --deps-only --dir "$T/mod_bad" 2>&1); inst_bad_rc=$?
+  inst_bad_ok="FAIL rc=$inst_bad_rc $(printf '%s\n' "$inst_bad_out" | head -4)"
+  if [ "$inst_bad_rc" -ne 0 ] && [ ! -e "$T/mod_bad/qstats" ] && printf '%s\n' "$inst_bad_out" | grep -qi "checksum\|sha256"; then
+    inst_bad_ok=OK
+  fi
+  check_val "install.sh refuses checksum mismatch without writing target" "^OK$" "$inst_bad_ok"
+else
+  fail=$((fail+1))
+  echo "  FAIL: scripts/install.sh missing (or QSTATS_DIR unset)"
+fi
+
+echo "PACKAGING: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
