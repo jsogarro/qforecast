@@ -137,7 +137,8 @@
  };
 
 .fc._naive_forward:{[f;ctx;h;fctx;lvl]
-  .fc._naive_predict[.fc._naive_fit[ctx;()!()];h;fctx;lvl]
+  fn:.fc._naive_fit[ctx;()!()];
+  .fc._naive_predict[fn;h;fctx;lvl],enlist[`fitted]!enlist fn`fitted
  };
 
 .fc._naive_fitted:{[f;lvl]
@@ -200,7 +201,8 @@
  };
 
 .fc._snaive_forward:{[f;ctx;h;fctx;lvl]
-  .fc._snaive_predict[.fc._snaive_fit[ctx;(enlist `season_length)!enlist f`season_length];h;fctx;lvl]
+  fn:.fc._snaive_fit[ctx;(enlist `season_length)!enlist f`season_length];
+  .fc._snaive_predict[fn;h;fctx;lvl],enlist[`fitted]!enlist fn`fitted
  };
 
 .fc._snaive_fitted:{[f;lvl]
