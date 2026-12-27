@@ -88,7 +88,7 @@
   full:` sv `,pkg,name;
   why:$[pkg~`fc; "qforecast.",string name; "qforecast.",(string pkg),".",string name];
   ok:.fc.has ns;
-  fn:$[ok; ctor; {[ns;why;x] .fc.need[ns;why]}[ns;why]];
+  fn:$[ok; ctor; {[ns;why;ctor;x] .fc.need[ns;why]; ctor x}[ns;why;ctor]];
   full set fn;
   .fc._registry[full]:`pkg`name`needs`available!(pkg;name;ns;ok);
   ok

@@ -102,3 +102,27 @@ if[@[{value `.dist.qnorm;1b};::;{0b}];
   .tst.assert_equal["load.q falls back to pinned when no tag/commit/ref"; pin_ot; "pinned"];
  };
 .t._test_ref_and_pinned_qpkg[];
+
+/ Phase 3 edge cases: .fc.register late-loaded dependency delegates to ctor;
+/ _approx_ok distinguishes adjacent large longs at tol < 1
+.t._test_late_register:{[]
+  r0:.fc._registry;
+  ok0:.fc.register[`fc; `tmp_late_fn; enlist `.qfc_late_dep.x; {[v] v+100}];
+  msg0:@[{.fc.tmp_late_fn 5; ""}; ::; {x}];
+  .qfc_late_dep.x:1;
+  res1:@[{.fc.tmp_late_fn 5}; ::; {(`err; x)}];
+  ![`.fc; (); 0b; enlist `tmp_late_fn];
+  ![`.; (); 0b; enlist `qfc_late_dep];
+  .fc._registry:r0;
+  .tst.assert_equal["register returns 0b when dep absent"; ok0; 0b];
+  .tst.assert["register stub signals missing dep before load"; msg0 like "*needs: .qfc_late_dep.x*"];
+  .tst.assert_equal["register stub invokes ctor once dep loads later"; res1; 105];
+ };
+.t._test_late_register[];
+
+.tst.assert_equal["assert_approx rejects adjacent large longs at tol 0";
+  .tst._approx_ok[9007199254740993; 9007199254740992; 0f]; 0b];
+.tst.assert_equal["assert_approx rejects adjacent large longs at tol 1e-12";
+  .tst._approx_ok[9007199254740993; 9007199254740992; 1e-12]; 0b];
+.tst.assert_equal["assert_equal exact large longs pass assert_approx at tol 0";
+  .tst._approx_ok[9007199254740993; 9007199254740993; 0f]; 1b];

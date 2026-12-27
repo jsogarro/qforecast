@@ -411,7 +411,7 @@
       pc:`$(string m),sd,ls;
       `float${[fn;t;yc;pc;ix;yt] fn[(t yc) ix; (t pc) ix; yt]}[fn;t;yc;pc]'[ixs;tr]
      }[fn;t;yc;ixs;tr;sd;ls] each ctx`models;
-    .fc._eval_mk_tbl[ctx;`$(string lbl),"_q",string q;vals]
+    .fc._eval_mk_tbl[ctx;`$(string lbl),"_q",.fc._fmt_sig15 q;vals]
    }[ctx;nm;lbl;mv;ls]'[(ql;qh);("_lo_";"_hi_")]
  };
 
@@ -421,7 +421,7 @@
   sds:("_lo_",/:.fc._lvl_str each reverse sl),"_hi_",/:.fc._lvl_str each sl;
   fn:$[nm~`mqloss; {[qs;y;yqs;yt] .fcm.mqloss[y;yqs;qs]} qs;
        nm~`scaled_mqloss; {[qs;mv;y;yqs;yt] $[0=count yt; 0n; .fcm.scaled_mqloss[y;yqs;qs;yt;mv]]}[qs;mv];
-       {[qs;y;yqs;yt] .fcm.scaled_crps[y;yqs;qs]} qs];
+       {[qs;y;yqs;yt] (2f*(.fcm.mqloss[y;yqs;qs])*`float$count y)%(sum abs y)+.fcm._EPS} qs];
   t:ctx`t; yc:ctx`yc; ixs:(ctx`grps)`ixs; tr:ctx`tr_s;
   vals:(ctx`models)!{[fn;sds;t;yc;ixs;tr;m]
     pcs:`$((string m),/:sds);
@@ -569,8 +569,9 @@
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
   cc:$[`cutoff_col in key o; o`cutoff_col; `cutoff];
+  t:.fc._unenum_id[t; ic];
   .fc._check_table[t;ic;tc];
-  .fc.validate[(-11h=type yc) and yc in cols t; "missing target_col: ",string yc];
+  .fc.validate[$[-11h=type yc; yc in cols t; 0b]; "missing target_col: ",string yc];
   .fc.validate[(type t yc) in .fcm._NUM_VEC; "target column must be numeric"];
   .fc.validate[-11h=type cc; "cutoff_col must be a symbol atom"];
   has_co:cc in cols t;
@@ -584,7 +585,7 @@
   .fc.validate[all models in cols t; "missing model column(s)"];
   .fc.validate[all {(type x) in .fcm._NUM_VEC} each t each models; "model columns must be numeric"];
   specs:.fc._eval_norm_metrics[metrics;o];
-  `o`ic`tc`yc`cc`has_co`models`specs!(o;ic;tc;yc;cc;has_co;models;specs)
+  `t`o`ic`tc`yc`cc`has_co`models`specs!(t;o;ic;tc;yc;cc;has_co;models;specs)
  };
 
 .fc._eval_check_lvls:{[t;o;models;specs]
@@ -606,7 +607,8 @@
   need_tr:any {[s] (not `fn in key s) and (s`name) in .fc._EVAL_TRAIN} each cfg`specs;
   if[not need_tr; :(count grps`ixs)#enlist 0#0f];
   .fc.validate[`train in key o; "scaled metrics require train"];
-  tr:o`train; ic:cfg`ic; tc:cfg`tc; yc:cfg`yc;
+  ic:cfg`ic; tc:cfg`tc; yc:cfg`yc;
+  tr:.fc._unenum_id[o`train; ic];
   .fc._check_table[tr;ic;tc];
   .fc.validate[yc in cols tr; "train missing target_col: ",string yc];
   .fc.validate[(type tr yc) in .fcm._NUM_VEC; "train target column must be numeric"];
@@ -617,6 +619,7 @@
 
 .fc.evaluate:{[t;metrics;opts]
   cfg:.fc._eval_setup[t;metrics;opts];
+  t:cfg`t;
   o:cfg`o;
   has_agg:$[`agg in key o; $[(::)~o`agg; 0b; -11h=type o`agg; not null o`agg; 1b]; 0b];
   has_w:(`weights in key o) and not (::)~o`weights;

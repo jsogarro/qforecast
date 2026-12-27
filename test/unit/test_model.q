@@ -504,3 +504,62 @@ if[.fc.has `.dist.qnorm;
 .tst.assert["_lvl_str distinguishes 99.999999 from 99.99999999";
   not (.fc._lvl_str 99.999999)~.fc._lvl_str 99.99999999];
 
+/ ---------------------------------------------------------------------------
+/ 7. Phase 3 edge cases: reordered panel_fit ids, predict shape validation,
+/    conformal forecast + fitted:1b, alias/level column collisions, type-safe guards
+/ ---------------------------------------------------------------------------
+/ panel_fit returning reordered st`ids is realigned to panel ids
+.tm.m_reord:.fc.spec[`reord;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  `panel_fit`panel_predict`fitted`intervals!(
+    {[p;o]
+      rev_i:reverse til count p`ids;
+      lv:{[Y;e;i] Y[e;i]}[p`Y]'[(p`start)+(p`n)-1; til count p`ids];
+      fm:flip (flip p`Y) rev_i;
+      `ids`last`fitted!((p`ids) rev_i; lv rev_i; fm)};
+    {[st;h;fc;l] `mean`lo`hi!(h#enlist st`last; (); ())};
+    {[st;l] enlist[`fitted]!enlist st`fitted};
+    `none)];
+.tm.fc_reord:.fc.forecast[enlist .tm.m_reord; .tm.tbase; 2; (enlist `fitted)!enlist 1b];
+.tst.assert_approx["panel_predict realigns reordered st`ids to panel ids";
+  (.tm.fc_reord`forecast)`reord; 5 5 18 18f; 1e-12];
+.tst.assert_approx["fitted_values realigns reordered st`ids to panel ids";
+  (.tm.fc_reord`fitted)`reord; .tm.tbase`y; 1e-12];
+
+/ Per-series predict shape validation
+.tm.m_badmean:.fc.spec[`badmean;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fc;l] enlist[`mean]!enlist (h+1)#f`v};
+  ()!()];
+.tst.assert_throws["predict rejects per-series wrong mean length";
+  {.fc.forecast[enlist .tm.m_badmean; .tm.tbase; 2; ()!()]}];
+
+/ Conformal model with point-only fitted hook works with forecast[fitted:1b; level:80 95]
+.tm.m_ptfit:.fc.spec[`ptfit;
+  {[ctx;o] `v`fitted!(last ctx`y; prev ctx`y)};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  (enlist `intervals)!enlist `none];
+.tm.t12:([] id:12#`a; ds:2020.01.01+til 12; y:1f+til 12);
+.tm.ci_pt:.fc.conformal[`n_windows`h!(2; 2)];
+.tm.res_ptfit:@[{.fc.forecast[enlist .tm.m_ptfit; .tm.t12; 2; `level`intervals`fitted!(80 95; .tm.ci_pt; 1b)]}; ::; {(`err; x)}];
+.tst.assert["conformal forecast + fitted:1b succeeds for point-only fitted model"; 99h=type .tm.res_ptfit];
+if[99h=type .tm.res_ptfit;
+  .tst.assert_equal["conformal point-only fitted table has no interval cols";
+    cols .tm.res_ptfit`fitted; `id`ds`y`ptfit]];
+
+/ Reject alias colliding with custom id_col/time_col/target_col and generated interval cols
+.tst.assert_throws["forecast rejects alias colliding with custom id_col";
+  {.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `uid]; .tm.tcust; 2; `id_col`time_col`target_col!`uid`ts`val]}];
+.tst.assert_throws["forecast rejects alias colliding with another model interval col";
+  {.fc.forecast[(.fc.naive[(enlist `alias)!enlist `m]; .fc.naive[(enlist `alias)!enlist `m_lo_80]);
+    .tm.tbase; 2; (enlist `level)!enlist enlist 80f]}];
+.tst.assert["_lvl_str does not round 100f - 2e-14 to 100";
+  not "100"~.fc._lvl_str 100f-2e-14];
+.tst.assert["_lvl_str distinguishes adjacent levels near 100";
+  not (.fc._lvl_str 100f-2e-14)~.fc._lvl_str 100f-4e-14];
+
+/ Short-circuiting guards raise invalid_arg (not 'type) on non-dict inputs
+.tst.assert_throws["predict rejects non-dict fs with invalid_arg"; {.fc.predict[42; 2; ()!()]}];
+.tst.assert_throws["fitted_values rejects non-dict with invalid_arg"; {.fc.fitted_values 42}];
+

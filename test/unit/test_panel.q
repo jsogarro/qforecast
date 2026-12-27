@@ -306,3 +306,10 @@
   .fc.to_ref_names `$"naive_lo_1e-05"; `$"naive-lo-1e-05"];
 .tst.assert_equal["from_ref_names converts scientific-notation level col";
   .fc.from_ref_names `$"naive-lo-1e-05"; `$"naive_lo_1e-05"];
+
+/ Phase 3 edge case: 6h int ds wide range widens to long before subtraction (no 32-bit overflow)
+.tu.t_i32_wide:([] id:`a`a; ds:(-2000000000i; 2000000000i); y:1 2f);
+.tst.assert_equal["freq_infer widens 6h int ds before subtraction";
+  .fc.freq_infer .tu.t_i32_wide`ds; 4000000000];
+.tst.assert_equal["_range widens 6h int ds before subtraction";
+  .fc._range[-2000000000i; 2000000000i; 2000000000]; -2000000000 0 2000000000i];

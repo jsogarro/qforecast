@@ -95,8 +95,8 @@
   .fc.validate[not any null ds; "ds must not contain nulls"];
   u:asc distinct ds;
   .fc.validate[1<count u; "cannot infer freq from fewer than 2 distinct timestamps"];
+  if[tu in 6 7h; :min 1_deltas `long$u];
   df:1_deltas u;
-  if[tu in 6 7h; :`long$min df];
   if[16h=tu; :min df];
   if[tu in 17 18 19h; :`timespan$min df];
   if[13h=tu;
@@ -125,7 +125,7 @@
   td:abs type s;
   fk:.fc._check_time_compat[td;freq];
   if[fk~`long;
-    cnt:1+(`long$e-s) div freq;
+    cnt:1+((`long$e)-`long$s) div freq;
     :.fc.step[s;freq;til cnt]];
   if[fk~`timespan;
     if[14h=td;
@@ -318,7 +318,7 @@
  };
 
 .fc.unpanel:{[p;m;names]
-  .fc.validate[(99h=type p) and all `ids`ds`freq`Y`n`start`X in key p; "P must be a panel dictionary"];
+  .fc.validate[$[99h=type p; all `ids`ds`freq`Y`n`start`X in key p; 0b]; "P must be a panel dictionary"];
   uids:p`ids; gds:p`ds; stv:p`start; nv:p`n;
   ni:count uids; nt:count gds;
   nms:$[-11h=type names; enlist names;

@@ -373,3 +373,100 @@ if[99h=type .ut.fchain0;
 if[99h=type .ut.f_al;
   .tst.assert_approx["features aligned future tag matches (id, ds)";
     (.ut.f_al`future)`tag; 100 101 200 201f; 1e-12]];
+
+/ ---------------------------------------------------------------------------
+/ Phase 3 edge cases: global pipeline CV & conformal calibration, local-only
+/ pipeline peach/no-panel, masked leading X, fitted-key pipeline, chained diff
+/ length, tfm_inverse fitted ds alignment, features hardening
+/ ---------------------------------------------------------------------------
+/ Global pipeline rejects misaligned cutoffs in CV and preserves pooled calibration in conformal
+.ut.g_step:.fc.global[
+  {[y] s:dev y; `m`s!(avg y; $[0f=s; 1f; s])};
+  {[st;y] (y-st`m)%st`s};
+  {[st;y] (st`m)+y*st`s}];
+.ut.p_glob:.fc.pipeline[enlist .ut.g_step; .fc.naive[()!()]];
+.ut.t_mis_cv:([] id:(10#`a),8#`b; ds:(2020.01.01+til 10),2020.01.01+til 8; y:(1f+til 10),100f+10f*til 8);
+.tst.assert_throws_like["global pipeline CV rejects misaligned cutoffs";
+  {.fc.cross_validation[enlist .ut.p_glob; .ut.t_mis_cv; `h`n_windows!(2; 2)]}; "*aligned cutoffs*"];
+
+/ Global pipeline conformal fit uses pooled panel calibration (not per-series!)
+.ut._gfit_n:0;
+.ut.g_cnt:.fc.global[
+  {[y] .ut._gfit_n+:1; `m`s!(avg y; 1f)};
+  {[st;y] y-st`m};
+  {[st;y] y+st`m}];
+.ut.p_gcnt:.fc.pipeline[enlist .ut.g_cnt; .fc.naive[()!()]];
+.ut.t_al_ci:([] id:(10#`a),10#`b; ds:(2020.01.01+til 10),2020.01.01+til 10; y:(1f+til 10),100f+10f*til 10);
+.ut.ci_g:.fc.conformal[`n_windows`h!(2; 2)];
+.ut._gfit_n:0;
+.ut.fs_gci:.fc.fit[enlist .ut.p_gcnt; .ut.t_al_ci; (enlist `intervals)!enlist .ut.ci_g];
+/ 1 full panel fit + 2 pooled calibration windows = 3 global fits (NOT 1 + 4 per-series!)
+.tst.assert_equal["global pipeline conformal fit pools calibration windows (3 global fits)"; .ut._gfit_n; 3];
+
+/ Local-only pipeline wrapping per-series-only model does NOT attach panel_fit/panel_predict
+.ut.m_ps_only:.fc.spec[`ps_only; {[c;o] `v`fitted!(last c`y; prev c`y)}; {[f;h;fc;l] enlist[`mean]!enlist h#f`v}; ()!()];
+.ut.p_loc_ps:.fc.pipeline[enlist .fc.standard[()!()]; .ut.m_ps_only];
+.tst.assert["local pipeline wrapping per-series model omits panel_fit"; not `panel_fit in key .ut.p_loc_ps];
+/ Pipeline attaches fitted hook even when inner model stores `fitted in state without a `fitted hook
+.tst.assert["pipeline attaches fitted hook for state-fitted models"; `fitted in key .ut.p_loc_ps];
+.ut.fv_ps:.fc.fitted_values .fc.fit[enlist .ut.p_loc_ps; .ut.t_al_ci; ()!()];
+.tst.assert_approx["pipeline fitted_values works for inner model storing state`fitted";
+  1_((.ut.fv_ps`ps_only) where (.ut.fv_ps`id)=`a); 1 2 3 4 5 6 7 8 9f; 1e-12];
+
+/ Chained .fc.diff validates effective non-null length (not raw length)
+.tst.assert_throws["chained diff(2), diff(3) rejects n=4 (effective 2 < 3)";
+  {.fc.tfm_fit_transform[(.fc.diff 2; .fc.diff 3); ([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f); ()!()]}];
+
+/ tfm_inverse fitted:1b aligns by requested ds subset
+.ut.tf_d1:.fc.tfm_fit_transform[enlist .fc.diff 1; ([] id:5#`a; ds:2020.01.01+til 5; y:10 13 17 22 28f); ()!()];
+.ut.sub_f:([] id:2#`a; ds:2020.01.03 2020.01.05; y:4 6f);
+.tst.assert_approx["tfm_inverse fitted:1b aligns subset by ds";
+  (.fc.tfm_inverse[.ut.tf_d1; .ut.sub_f; (enlist `fitted)!enlist 1b])`y; 17 28f; 1e-12];
+
+/ tfm_inverse with sample_id inverts each simulation trajectory independently and preserves sample_id
+.ut.sim_d:([] id:4#`a; ds:2020.01.06 2020.01.07 2020.01.06 2020.01.07; sample_id:0 0 1 1; y:1 1 2 2f);
+.ut.sim_inv:.fc.tfm_inverse[.ut.tf_d1; .ut.sim_d; ()!()];
+.tst.assert_equal["tfm_inverse preserves sample_id col"; .ut.sim_inv`sample_id; 0 0 1 1];
+.tst.assert_approx["tfm_inverse inverts each sample_id trajectory independently";
+  .ut.sim_inv`y; 29 30 30 32f; 1e-12];
+
+/ Global pipeline with integer refit:1 matches refit:1b (stays pooled)
+.ut.cv_g1b:.fc.cross_validation[enlist .ut.p_glob; .ut.t_al_ci; `h`refit!(2; 1b)];
+.ut.cv_g1i:.fc.cross_validation[enlist .ut.p_glob; .ut.t_al_ci; `h`refit!(2; 1)];
+.tst.assert_equal["global pipeline CV refit:1 matches refit:1b"; .ut.cv_g1i; .ut.cv_g1b];
+
+/ _pipe_panel_fit masks dropped leading X rows to 0n
+.ut._seen_x0:0f;
+.ut.m_xchk:.fc.spec[`xchk;
+  {[c;o] enlist[`v]!enlist last c`y};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  `needs`panel_fit`panel_predict!(enlist `x1;
+    {[p;o] .ut._seen_x0:(p[`X;`x1])[0;0]; `ids`v!(p`ids; (count p`ids)#1f)};
+    {[st;h;fc;l] `mean`lo`hi!(h#enlist st`v; (); ())})];
+.ut.p_xchk:.fc.pipeline[enlist .fc.diff 1; .ut.m_xchk];
+.fc.fit[enlist .ut.p_xchk; ([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f; x1:10 20 30 40f); ()!()];
+.tst.assert["_pipe_panel_fit masks dropped leading X row to 0n"; null .ut._seen_x0];
+
+/ features.q Phase 3 fixes: duplicate overwrite, duplicate (id,ds) check, calendar anchor, bool exog, step validation, enum id
+.ut.t_ex_ov:update trend:100f from .ut.t_feat;
+.ut.r_ov:.fc.trend[.ut.t_ex_ov; 1D00:00:00; 2];
+.tst.assert_equal["trend overwrites existing trend col without duplicate col name";
+  count cols .ut.r_ov`df; count distinct cols .ut.r_ov`df];
+.tst.assert_throws["fourier rejects duplicate (id, ds)";
+  {.fc.fourier[([] id:`a`a; ds:2020.01.01 2020.01.01; y:1 2f); 1D00:00:00; 7; 1; 1]}];
+.tst.assert_throws["trend rejects duplicate (id, ds)";
+  {.fc.trend[([] id:`a`a; ds:2020.01.01 2020.01.01; y:1 2f); 1D00:00:00; 1]}];
+.tst.assert_throws["future_exog_to_historic rejects sub-daily freq on date col";
+  {.fc.future_exog_to_historic[.ut.t_feat; 0D06:00:00; enlist `x1; 2]}];
+.ut.t_jan30:([] id:3#`a; ds:2020.01.30 2020.02.29 2020.03.30; y:1 2 3f; x1:10 20 30f);
+.ut.fe_cal:.fc.future_exog_to_historic[.ut.t_jan30; `month; enlist `x1; 2];
+.tst.assert_approx["future_exog_to_historic preserves Jan 30 calendar anchor across Feb 29 -> Mar 30";
+  (.ut.fe_cal`df)`x1; 0n 0n 10f; 1e-12];
+.ut.t_bool:update b:10101010b from .ut.t_feat;
+.ut.fe_bool:.fc.future_exog_to_historic[.ut.t_bool; 1D00:00:00; enlist `b; 2];
+.tst.assert["future_exog_to_historic boolean exog uses 0n (not 0b) for missing historic rows";
+  all null ((.ut.fe_bool`df)`b) 0 1];
+.tst.assert_throws["features rejects unknown key in step dict";
+  {.fc.features[.ut.t_feat; enlist `step`bogus!(`trend; 1); 2]}];
+.tst.assert_throws["features rejects unary primitive callable";
+  {.fc.features[.ut.t_feat; count; 2]}];

@@ -256,3 +256,26 @@
   {.fc.cross_validation[enlist .tcv.m_nofwd; .tcv.tbase; `h`n_windows`level!(2;2;80 95)]}];
 .tst.assert_throws["CV rejects unknown option";
   {.fc.cross_validation[enlist .fc.naive[()!()]; .tcv.tbase; `h`bogus!(2;1)]}];
+
+/ ---------------------------------------------------------------------------
+/ Phase 3 edge cases: predict/forward failure triggers fallback; bad predict shape
+/ ---------------------------------------------------------------------------
+.tcv.m_pboom:.fc.spec[`pboom;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fctx;lvl] '"predict_boom"};
+  `forward`intervals!({[f;ctx;h;fctx;lvl] '"forward_boom"}; `none)];
+.tcv.cv_pfb:.fc.cross_validation[enlist .tcv.m_pboom; .tcv.tbase;
+  `h`n_windows`step_size`fallback!(2; 2; 2; .fc.naive[()!()])];
+.tst.assert_approx["CV refit:1b predict failure falls back to naive";
+  .tcv.cv_pfb[`pboom] where .tcv.cv_pfb[`id]=`a; 8 8 10 10f; 1e-12];
+.tcv.cv_ffb:.fc.cross_validation[enlist .tcv.m_pboom; .tcv.tbase;
+  `h`n_windows`step_size`refit`fallback!(2; 2; 2; 0b; .fc.naive[()!()])];
+.tst.assert_approx["CV refit:0b forward failure falls back to naive";
+  .tcv.cv_ffb[`pboom] where .tcv.cv_ffb[`id]=`a; 8 8 10 10f; 1e-12];
+
+.tcv.m_badlen:.fc.spec[`badlen;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fctx;lvl] enlist[`mean]!enlist (h+1)#f`v};
+  ()!()];
+.tst.assert_throws["CV rejects per-series predict returning wrong mean length";
+  {.fc.cross_validation[enlist .tcv.m_badlen; .tcv.tbase; `h`n_windows!(2; 2)]}];

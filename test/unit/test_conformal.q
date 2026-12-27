@@ -385,4 +385,6 @@
 
 / _quantile_one near-1 boundary does not index out of bounds under kdb+ 4.1 floor tolerance
 .tcfu.q_near1:.fc._quantile_one[`float$til 1047; 1047; 1f - 91 * 2 xexp -53];
-.tst.assert_approx["_quantile_one near-1 returns last element without 0n"; .tcfu.q_near1; 1046f; 1e-12];
+.tst.assert["_quantile_one near-1 is non-null"; not null .tcfu.q_near1];
+.tst.assert_approx["_quantile_one near-1 matches exact linear interpolation";
+  .tcfu.q_near1; 1046f * 1f - 91 * 2 xexp -53; 1e-12];

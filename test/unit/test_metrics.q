@@ -272,3 +272,27 @@
   all null (.fc.evaluate[.tu.ev_i32; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_late])`m1];
 .tst.assert["evaluate returns 0n for spis when cutoff precedes all train rows";
   all null (.fc.evaluate[.tu.ev_i32; `spis; (enlist `train)!enlist .tu.tr_late])`m1];
+
+/ Phase 3 edge cases: \P-independent quantile label, enumerated id in evaluate, scaled_crps long-table null-y
+.tu._test_eval_p3:{[]
+  p0:system "P";
+  t99:flip (`id`ds`y`m1,(`$"m1_lo_99.5"),`$"m1_hi_99.5")!(`a`a; 1 2; 10 12f; 9 13f; 7 10f; 11 16f);
+  system "P 2";
+  r:.fc.evaluate[t99; `quantile_loss; (enlist `level)!enlist enlist 99.5];
+  system "P ",string p0;
+  .tst.assert_equal["evaluate quantile_loss label is \\P-independent";
+    distinct r`metric; `quantile_loss_q0.0025`quantile_loss_q0.9975];
+  qfc_ev_sym::`a`b;
+  t_en:update id:`qfc_ev_sym$id from .tu.et;
+  tr_en:update id:`qfc_ev_sym$id from .tu.etr;
+  re:@[{.fc.evaluate[x; `mae`mase; `train`seasonality!(y; 1)]}[t_en]; tr_en; {(`err; x)}];
+  ![`.; (); 0b; enlist `qfc_ev_sym];
+  .tst.assert["evaluate accepts enumerated id in df and train"; 98h=type re];
+  / Long-table scaled_crps with a null y row uses total group length (matching utilsforecast 0.2.17)
+  t_crps:([] id:3#`a; ds:1 2 3; y:10 0n 20f; m1:10 15 20f; m1_lo_80:9 14 19f; m1_hi_80:11 16 21f);
+  r_crps:.fc.evaluate[t_crps; `scaled_crps; (enlist `level)!enlist enlist 80f];
+  exp_crps:(2f*(.fcm.mqloss[10 0n 20f; (9 14 19f; 11 16 21f); 0.1 0.9])*3f)%(30f+.fcm._EPS);
+  .tst.assert_approx["evaluate scaled_crps long-table uses count y matching utilsforecast";
+    first r_crps`m1; exp_crps; 1e-12];
+ };
+.tu._test_eval_p3[];

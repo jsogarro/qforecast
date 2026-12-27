@@ -168,6 +168,7 @@
 
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  .fc.validate[not any als in (ic; tc; `sample_id); "model alias collides with output column"];
   popts:(`X`n_paths`seed`draws`error_distribution`error_params`threads`chunk) _ o;
   p:.fc.panel[t;popts];
   req_x:.fc._needs_union[ms;()!();0b];
@@ -199,7 +200,7 @@
 
   / Pre-draw uniforms on the main thread when peach workers or seed are active
   / so workers never invoke system "S" and unseeded workers draw distinct paths per model.
-  need_pre_u:(not has_draws) and (has_seed or (use_p and 0<system "s"));
+  need_pre_u:(not has_draws) and (has_seed or (use_p and 0<>system "s"));
   u_len:$[dist~`normal; 2*np*hl; np*hl];
   seeded_u:$[need_pre_u and has_seed;
     {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
