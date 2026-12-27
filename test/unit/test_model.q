@@ -457,3 +457,25 @@
   (.tm.res_mix`forecast)[`seasonal_naive] where (.tm.res_mix`forecast)[`id]=`short;
   5 5 5f; 1e-12];
 
+/ ---------------------------------------------------------------------------
+/ 6. _z_scores lower-tail precision and scalar-level vector output
+/ ---------------------------------------------------------------------------
+if[.fc.has `.dist.qnorm;
+  .tm.z_hi:@[{.fc._z_scores enlist 100f-2e-14}; ::; {(`err; x)}];
+  .tst.assert["_z_scores near 100 returns finite non-null";
+    $[9h=type .tm.z_hi; (1=count .tm.z_hi) and (not any null .tm.z_hi) and (first .tm.z_hi)>7.5; 0b]];
+  .tm.z_999:.fc._z_scores enlist 99.99999999;
+  .tst.assert_approx["_z_scores 99.99999999 high-tail precision";
+    .tm.z_999; enlist 6.466951182147219; 1e-10];
+  .tm.z_std:.fc._z_scores 80 90 95;
+  .tst.assert_approx["_z_scores 80 90 95";
+    .tm.z_std; 1.2815515655446004 1.6448536269514722 1.959963984540054; 1e-12];
+  .tm.z_sc:.fc._z_scores 80;
+  .tst.assert_equal["_z_scores scalar returns 9h vector"; type .tm.z_sc; 9h];
+  if[9h=type .tm.z_sc;
+    .tst.assert_approx["_z_scores scalar value"; .tm.z_sc; enlist 1.2815515655446004; 1e-12]];
+  .tm.np_sc:.fc._naive_predict[`last`sigma!(10f;1f); 2; ()!(); 80];
+  .tst.assert_equal["_naive_predict scalar level lo is 0h list"; type .tm.np_sc`lo; 0h];
+  .tst.assert_equal["_naive_predict scalar level hi is 0h list"; type .tm.np_sc`hi; 0h];
+ ];
+

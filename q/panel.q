@@ -267,10 +267,9 @@
   qp:@[{.Q.qp x};src;{0}];
   is_mem:(98h=type src) and 0~qp;
   is_par:1b~qp;
-  if[is_mem and 0=count wc; :src];
   sel_cols:$[is_par and not (first cs) in (ic;tc;yc); cs except first cs; cs];
   proj:$[is_par and (count sel_cols)<count cs; sel_cols!sel_cols; ()];
-  mt:?[src; wc; 0b; proj];
+  mt:$[is_mem and 0=count wc; src; ?[src; wc; 0b; proj]];
   if[20h<=type mt ic;
     d:flip mt;
     d[ic]:value d ic;

@@ -261,3 +261,19 @@
   {.fc.to_ref_names ([] id:`a`b; unique_id:`a`b; ds:1 2)}];
 .tst.assert_throws["from_ref_names rejects id/unique_id collision";
   {.fc.from_ref_names ([] id:`a`b; unique_id:`a`b; ds:1 2)}];
+
+/ ---------------------------------------------------------------------------
+/ 10. In-memory table with enumerated id column (without ids/id_range)
+/ ---------------------------------------------------------------------------
+.tu._test_enum_id:{[]
+  qfc_enum_sym::`s0`s1;
+  t_plain:([] id:`s0`s0`s1`s1; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 2 10 20f);
+  t_enum:([] id:`qfc_enum_sym$`s0`s0`s1`s1; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 2 10 20f);
+  r:@[{.fc.panel[x; ()!()]}; t_enum; {(`err; x)}];
+  ![`.; (); 0b; enlist `qfc_enum_sym];
+  .tst.assert_equal["panel un-enumerates in-memory enumerated id column";
+    r; .fc.panel[t_plain; ()!()]];
+  if[99h=type r;
+    .tst.assert_equal["panel un-enumerated ids type 11h"; type r`ids; 11h]];
+ };
+.tu._test_enum_id[];

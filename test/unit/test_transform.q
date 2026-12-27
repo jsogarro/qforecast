@@ -276,6 +276,15 @@
 .tst.assert_equal["features spec-dict future cols";
   cols .ut.fspec_r`future; `id`ds`trend`sin1_7`cos1_7`x1`dayofweek];
 
+/ .fc.features chains acc_df from earlier steps into subsequent steps
+.ut.fchain:@[{.fc.features[.ut.t_feat; (`trend; `step`features!(`future_exog_to_historic; enlist `trend)); 2]}; ::; {(`err; x)}];
+.tst.assert["features chains trend into future_exog_to_historic"; 99h=type .ut.fchain];
+if[99h=type .ut.fchain;
+  .tst.assert_approx["features chained trend df shifted by h=2";
+    (.ut.fchain`df)`trend; 0n 0n 1 2 3 0n 0n 3f; 1e-12];
+  .tst.assert_approx["features chained trend future";
+    (.ut.fchain`future)`trend; 4 5 4 5f; 1e-12]];
+
 / Validation errors for feature functions
 .tst.assert_throws["fourier rejects k<=0"; {.fc.fourier[.ut.t_feat; 1D00:00:00; 7; 0; 2]}];
 .tst.assert_throws["fourier rejects season_length<=0"; {.fc.fourier[.ut.t_feat; 1D00:00:00; 0; 2; 2]}];

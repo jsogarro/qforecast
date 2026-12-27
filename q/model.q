@@ -88,12 +88,17 @@
 
 .fc._z_scores:{[lvls]
   .fc.need[enlist `.dist.qnorm;"analytic intervals"];
-  p:0.5+lvls%200f;
-  z:`float$.dist.qnorm[p;0f;1f];
-  / One Halley step refines Acklam-era .dist.qnorm to full float64 precision.
+  lv:$[0>type lvls; enlist `float$lvls; `float$lvls];
+  if[0=count lv; :0#0f];
+  q:?[lv>=50f; (100f-lv)%200f; 0.5f-lv%200f];
+  z:neg `float$.dist.qnorm[q;0f;1f];
+  if[0>type z; z:enlist z];
+  / One lower-tail Halley step refines Acklam-era .dist.qnorm to full float64 precision.
   if[.fc.has `.dist.pnorm`.dist.dnorm;
-    u:(.dist.pnorm[z;0f;1f]-p)%.dist.dnorm[z;0f;1f];
-    z:z-u%1f+0.5*z*u];
+    d:`float$.dist.dnorm[z;0f;1f];
+    ok:d>0f;
+    u:?[ok; ((`float$.dist.pnorm[neg z;0f;1f])-q)%?[ok;d;1f]; 0f];
+    z:z+u%1f-0.5*z*u];
   z
  };
 

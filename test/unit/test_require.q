@@ -35,3 +35,32 @@ if[@[{value `.dist.qnorm;1b};::;{0b}];
   .tst.assert["require qstats missing future name reports partial load";
     .t.qs_part like "qforecast needs qstats names: .ts.ets (found qstats without them; install qstats >= *)"];
  ];
+
+/ _dep_present detects loaded packages even when all requested symbols are absent
+.tst.assert_equal["_dep_present detects loaded qforecast without present names";
+  .fc._dep_present[`qforecast; enlist `.fc.no_such_fn]; 1b];
+.tst.assert_equal["_dep_present detects loaded qforecast.fc subpackage";
+  .fc._dep_present[`qforecast.fc; enlist `.fc.no_such_fn]; 1b];
+.t.qfc_only_miss:@[{.fc.require[`qforecast; enlist `.fc.no_such_fn];""};::;{x}];
+.tst.assert["require on loaded qforecast with all-missing names reports found without them";
+  .t.qfc_only_miss like "qforecast needs qforecast names: .fc.no_such_fn (found qforecast without them;*"];
+
+/ q/load.q handles "tag": null with "commit" in qpkg.json without 'type in .fc.require
+.t._test_null_tag_qpkg:{[]
+  d0:.fc._deps; r0:.fc._registry;
+  td:"/tmp/qfc_nulltag_",string .z.i;
+  system "rm -rf ",td;
+  system "mkdir -p ",td;
+  system "cp -R q ",td,"/q";
+  (hsym `$td,"/qpkg.json") 0: enlist "{\"name\":\"qforecast\",\"dependencies\":{\"qstats\":{\"git\":\"https://example.com/qstats\",\"commit\":\"deadbeef1234\",\"tag\":null,\"sha256\":null}}}";
+  res:@[{system "l ",x,"/q/load.q"; `ok}; td; {(`err; x)}];
+  pin:.fc._dep_pin `qstats;
+  msg:@[{.fc.require[`qstats; enlist `.no_such_ns.fn]; ""}; ::; {x}];
+  .fc._deps:d0; .fc._registry:r0;
+  system "rm -rf ",td;
+  .tst.assert_equal["load.q with null tag and commit loads cleanly"; res; `ok];
+  .tst.assert_equal["load.q null tag falls back to commit string"; pin; "deadbeef1234"];
+  .tst.assert["require with null-tag commit pin formats message without type error";
+    msg like "qforecast needs qstats names: .no_such_ns.fn (*install qstats >= deadbeef1234)"];
+ };
+.t._test_null_tag_qpkg[];

@@ -41,8 +41,13 @@
 
 .fc._dep_present:{[dep;names]
   if[any .fc._has_name each names; :1b];
-  if[dep~`qstats; :any `la`special`dist`desc`htest`lm`diag in key `];
-  dep in key `
+  s:string dep;
+  ns:$[dep~`qstats; `$.fc._QSTATS_NS;
+       dep~`qforecast; `fc`fcm;
+       dep~`qlearn; enlist `ql;
+       s like "qforecast.*"; enlist `$10_s;
+       enlist dep];
+  any ns in key `
  };
 
 .fc.require:{[dep;names]
