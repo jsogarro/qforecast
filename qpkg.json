@@ -21,6 +21,11 @@
       "path": "hts",
       "namespace": [".hts"],
       "requires": ["qforecast"]
+    },
+    "qforecast.mlf": {
+      "path": "mlf",
+      "namespace": [".mlf"],
+      "requires": ["qforecast"]
     }
   },
   "dependencies": {

@@ -1,0 +1,215 @@
+/ Unit tests for Wave M1 (qforecast.mlf lags and lag transforms)
+/ Covers batch-vs-update equivalence over 30 appended points for all 19 transforms,
+/ window > series length, constant series for Std, LookupLag errors and unseen buckets,
+/ Offset/Combine compositions, feature naming, and input validation.
+
+-1 "\nunit: mlf lags and 19 lag transforms";
+
+/ Deterministic non-monotonic test series (55 points: 25 initial + 30 appended)
+.umlf.y55:{[n]
+  t:til n;
+  20f+(0.35*t)+(7f*sin 0.6*t)+(3f*cos 0.25*t)+(1.7*(t mod 5)-2)
+ } 55;
+.umlf.p1_55:(`A`B`C`A`D`B`A`C`B`D`A`B`C`D`A`B`A`C`D`B`A`B`C`A`D),
+  (`A`U1`B`U1`C`A`U2`U1`D`B`A`U2`C`U1`D`A`B`U3`C`A`U2`B`U1`D`A`C`U3`B`A`D);
+.umlf.p2_55:1+(til 55) mod 3;
+
+/ Helper: check update form matches batch form step by step over n_append points
+.umlf._check_batch_eq_update:{[nm;spec;lag;n0;tol]
+  y:.umlf.y55;
+  p1:.umlf.p1_55;
+  p2:.umlf.p2_55;
+  ctx_full:`y`X!(y; `p1`p2!(p1; p2));
+  ctx0:`y`X!(n0#y; `p1`p2!(n0#p1; n0#p2));
+  full:.mlf._apply_lag_tfm[spec; lag; ctx_full];
+  b0:.mlf._apply_lag_tfm[spec; lag; ctx0];
+  st:b0`state;
+  step_vals:0#0f;
+  k:n0;
+  while[k<count y;
+    fctx:(enlist `X)!enlist `p1`p2!(p1 k; p2 k);
+    u:.mlf._update_lag_tfm[spec; st; y k; fctx];
+    step_vals,:u`value;
+    st:u`state;
+    k+:1];
+  .tst.assert_approx["update==batch [",nm," lag=",string[lag]," n0=",string[n0],"]";
+    (b0`values),step_vals; full`values; tol];
+ };
+
+/ All 19 lag transforms + plain lag
+.umlf.all_specs:(
+  ("lag"; .mlf.lag[]; 1e-10);
+  ("rolling_mean(3)"; .mlf.rolling_mean[3; ()!()]; 1e-10);
+  ("rolling_mean(5,ms=1)"; .mlf.rolling_mean[5; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("rolling_std(4)"; .mlf.rolling_std[4; ()!()]; 1e-9);
+  ("rolling_std(4,ms=1)"; .mlf.rolling_std[4; (enlist `min_samples)!enlist 1]; 1e-9);
+  ("rolling_min(4)"; .mlf.rolling_min[4; ()!()]; 1e-10);
+  ("rolling_min(4,ms=1)"; .mlf.rolling_min[4; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("rolling_max(4)"; .mlf.rolling_max[4; ()!()]; 1e-10);
+  ("rolling_max(4,ms=1)"; .mlf.rolling_max[4; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("rolling_quantile(0.1,5)"; .mlf.rolling_quantile[0.1; 5; ()!()]; 1e-10);
+  ("rolling_quantile(0.5,5,ms=1)"; .mlf.rolling_quantile[0.5; 5; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("rolling_quantile(0.9,5)"; .mlf.rolling_quantile[0.9; 5; ()!()]; 1e-10);
+  ("seasonal_rolling_mean(4,3)"; .mlf.seasonal_rolling_mean[4; 3; ()!()]; 1e-10);
+  ("seasonal_rolling_mean(4,3,ms=1)"; .mlf.seasonal_rolling_mean[4; 3; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("seasonal_rolling_std(4,3)"; .mlf.seasonal_rolling_std[4; 3; ()!()]; 1e-9);
+  ("seasonal_rolling_std(4,3,ms=1)"; .mlf.seasonal_rolling_std[4; 3; (enlist `min_samples)!enlist 1]; 1e-9);
+  ("seasonal_rolling_min(4,3)"; .mlf.seasonal_rolling_min[4; 3; ()!()]; 1e-10);
+  ("seasonal_rolling_max(4,3)"; .mlf.seasonal_rolling_max[4; 3; ()!()]; 1e-10);
+  ("seasonal_rolling_quantile(0.25,4,3)"; .mlf.seasonal_rolling_quantile[0.25; 4; 3; ()!()]; 1e-10);
+  ("seasonal_rolling_quantile(0.75,4,3,ms=1)"; .mlf.seasonal_rolling_quantile[0.75; 4; 3; (enlist `min_samples)!enlist 1]; 1e-10);
+  ("expanding_mean"; .mlf.expanding_mean[]; 1e-10);
+  ("expanding_std"; .mlf.expanding_std[]; 1e-9);
+  ("expanding_min"; .mlf.expanding_min[]; 1e-10);
+  ("expanding_max"; .mlf.expanding_max[]; 1e-10);
+  ("expanding_quantile(0.1)"; .mlf.expanding_quantile 0.1; 1e-10);
+  ("expanding_quantile(0.5)"; .mlf.expanding_quantile 0.5; 1e-10);
+  ("expanding_quantile(0.9)"; .mlf.expanding_quantile 0.9; 1e-10);
+  ("ewm(0.3)"; .mlf.ewm 0.3; 1e-10);
+  ("offset(rolling_mean,3)"; .mlf.offset[.mlf.rolling_mean[4; ()!()]; 3]; 1e-10);
+  ("offset(expanding_std,4)"; .mlf.offset[.mlf.expanding_std[]; 4]; 1e-9);
+  ("offset(lookup_lag,2)"; .mlf.offset[.mlf.lookup_lag `p1; 2]; 1e-10);
+  ("combine(rm3/rm6)"; .mlf.combine[.mlf.rolling_mean[3; ()!()]; .mlf.rolling_mean[6; ()!()]; `truediv]; 1e-10);
+  ("combine(rm5-rs5)"; .mlf.combine[.mlf.rolling_mean[5; ()!()]; .mlf.rolling_std[5; ()!()]; -]; 1e-9);
+  ("combine(off+rm)"; .mlf.combine[.mlf.offset[.mlf.rolling_mean[3; ()!()]; 3]; .mlf.rolling_mean[3; ()!()]; +]; 1e-10);
+  ("combine(em*ewm)"; .mlf.combine[.mlf.expanding_mean[]; .mlf.ewm 0.3; *]; 1e-10);
+  ("combine(custom)"; .mlf.combine[.mlf.rolling_max[4; ()!()]; .mlf.rolling_min[4; ()!()]; {[a;b] (a-b)%1f+abs b}]; 1e-10);
+  ("lookup_lag(p1)"; .mlf.lookup_lag `p1; 1e-10);
+  ("lookup_lag(p1,p2)"; .mlf.lookup_lag `p1`p2; 1e-10));
+
+/ 1. Batch == update over 30 appended points at lag=1 and lag=7 (n0=25 -> 30 appended)
+{[e]
+  .umlf._check_batch_eq_update[e 0; e 1; 1; 25; e 2];
+  .umlf._check_batch_eq_update[e 0; e 1; 7; 25; e 2];
+ } each .umlf.all_specs;
+
+/ 2. Batch == update starting from short history n0=2 (< lag=7) through warmup
+{[e]
+  .umlf._check_batch_eq_update[e 0; e 1; 7; 2; e 2];
+ } each .umlf.all_specs;
+
+/ 3. Window longer than series gives nulls (default min_samples) vs partial (min_samples=1)
+.umlf.y5:10 20 30 40 50f;
+.umlf.c5:(enlist `y)!enlist .umlf.y5;
+.tst.assert["rolling_mean window > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_mean[10; ()!()]; 1; .umlf.c5])`values];
+.tst.assert["rolling_std window > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_std[10; ()!()]; 1; .umlf.c5])`values];
+.tst.assert["rolling_min window > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_min[10; ()!()]; 1; .umlf.c5])`values];
+.tst.assert["rolling_max window > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_max[10; ()!()]; 1; .umlf.c5])`values];
+.tst.assert["rolling_quantile window > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_quantile[0.5; 10; ()!()]; 1; .umlf.c5])`values];
+.tst.assert_approx["rolling_mean window > n with min_samples=1";
+  (.mlf._apply_lag_tfm[.mlf.rolling_mean[10; (enlist `min_samples)!enlist 1]; 1; .umlf.c5])`values;
+  0n 10 15 20 25f; 1e-12];
+.tst.assert["seasonal_rolling_mean span > n all null";
+  all null (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_mean[7; 3; ()!()]; 1; .umlf.c5])`values];
+.tst.assert["lag > n gives all null";
+  all null (.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 10; .umlf.c5])`values];
+
+/ min_samples > window_size capped at window_size, name retains min_samples
+.umlf.r_cap:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; (enlist `min_samples)!enlist 10]; 1; .umlf.c5];
+.tst.assert_equal["min_samples > window feature name";
+  .umlf.r_cap`name; `rolling_mean_lag1_window_size3_min_samples10];
+.tst.assert_approx["min_samples > window capped at window_size";
+  .umlf.r_cap`values; 0n 0n 0n 20 30f; 1e-12];
+
+/ 4. Constant series for Std (including large offset to verify no negative variance)
+.umlf.cc:(enlist `y)!enlist 8#5f;
+.umlf.cbig:(enlist `y)!enlist 8#(1e8+5f);
+.tst.assert_approx["rolling_std constant series";
+  (.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; .umlf.cc])`values;
+  0n 0n 0n 0 0 0 0 0f; 1e-12];
+.tst.assert_approx["rolling_std large constant series no cancellation";
+  (.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; .umlf.cbig])`values;
+  0n 0n 0n 0 0 0 0 0f; 1e-9];
+.tst.assert_approx["rolling_std constant min_samples=1 still null at 1 sample";
+  (.mlf._apply_lag_tfm[.mlf.rolling_std[3; (enlist `min_samples)!enlist 1]; 1; .umlf.cc])`values;
+  0n 0n 0 0 0 0 0 0f; 1e-12];
+.tst.assert["rolling_std window=1 all null";
+  all null (.mlf._apply_lag_tfm[.mlf.rolling_std[1; ()!()]; 1; .umlf.c5])`values];
+.tst.assert_approx["seasonal_rolling_std constant series";
+  (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_std[2; 2; ()!()]; 1; .umlf.cc])`values;
+  0n 0n 0n 0 0 0 0 0f; 1e-12];
+.tst.assert_approx["expanding_std constant series";
+  (.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; .umlf.cc])`values;
+  0n 0n 0 0 0 0 0 0f; 1e-12];
+.tst.assert_approx["expanding_std large constant series";
+  (.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; .umlf.cbig])`values;
+  0n 0n 0 0 0 0 0 0f; 1e-9];
+
+/ 5. LookupLag: missing partition_by signals; missing partition cols at batch/predict signal; unseen bucket -> 0n
+.tst.assert_throws["lookup_lag without args signals"; {.mlf.lookup_lag[]}];
+.tst.assert_throws["lookup_lag empty sym list signals"; {.mlf.lookup_lag 0#`}];
+.tst.assert_throws["lookup_lag empty list signals"; {.mlf.lookup_lag ()}];
+.tst.assert_throws["lookup_lag empty dict signals"; {.mlf.lookup_lag ()!()}];
+.tst.assert_throws["lookup_lag dict with empty partition_by signals";
+  {.mlf.lookup_lag (enlist `partition_by)!enlist 0#`}];
+.tst.assert_throws["lookup_lag null sym signals"; {.mlf.lookup_lag enlist `}];
+.tst.assert_throws["lookup_lag unknown dict key signals";
+  {.mlf.lookup_lag `partition_by`extra!(`p1; 1)}];
+
+.umlf.lu_spec:.mlf.lookup_lag `p1`p2;
+.umlf.lu_ctx:`y`X!(10 20 30 40f; `p1`p2!(`A`B`A`B; 1 1 1 2));
+.tst.assert_throws["lookup_lag batch missing partition col signals";
+  {.mlf._apply_lag_tfm[.umlf.lu_spec; 1; `y`X!(10 20f; (enlist `p1)!enlist `A`B)]}];
+
+.umlf.lu_b:.mlf._apply_lag_tfm[.umlf.lu_spec; 1; .umlf.lu_ctx];
+.tst.assert_approx["lookup_lag batch values"; .umlf.lu_b`values; 0n 0n 10 0nf; 1e-12];
+.tst.assert_throws["lookup_lag update missing fctx signals";
+  {.mlf._update_lag_tfm[.umlf.lu_spec; .umlf.lu_b`state; 50f; ()!()]}];
+.tst.assert_throws["lookup_lag update :: fctx signals";
+  {.mlf._update_lag_tfm[.umlf.lu_spec; .umlf.lu_b`state; 50f; (::)]}];
+.tst.assert_throws["lookup_lag update missing one of two partition cols signals";
+  {.mlf._update_lag_tfm[.umlf.lu_spec; .umlf.lu_b`state; 50f; (enlist `X)!enlist (enlist `p1)!enlist `A]}];
+
+/ Unseen bucket returns 0n, then repeated bucket returns previous value
+.umlf.lu_u1:.mlf._update_lag_tfm[.umlf.lu_spec; .umlf.lu_b`state; 99f; `p1`p2!(`UNSEEN; 7)];
+.tst.assert["lookup_lag unseen bucket gives null"; null .umlf.lu_u1`value];
+.umlf.lu_u2:.mlf._update_lag_tfm[.umlf.lu_spec; .umlf.lu_u1`state; 105f; `p1`p2!(`UNSEEN; 7)];
+.tst.assert_approx["lookup_lag second hit on previously unseen bucket"; .umlf.lu_u2`value; 99f; 1e-12];
+
+/ Top-level ctx/fctx keys equivalent to nested X dict; dict constructor form and dedup
+.umlf.lu_top:.mlf._apply_lag_tfm[.mlf.lookup_lag (enlist `partition_by)!enlist `p1`p1; 1; `y`p1!(10 20 30f; `A`B`A)];
+.tst.assert_equal["lookup_lag dedup feature name"; .umlf.lu_top`name; `partby_p1_lookup_lag1];
+.tst.assert_approx["lookup_lag top-level ctx values"; .umlf.lu_top`values; 0n 0n 10f; 1e-12];
+
+/ 6. Offset, Combine, and feature_name edge cases
+.tst.assert_equal["feature_name offset";
+  .mlf.feature_name[.mlf.offset[.mlf.rolling_mean[7; ()!()]; 3]; 1];
+  `rolling_mean_lag4_window_size7];
+.tst.assert_equal["feature_name combine native op";
+  .mlf.feature_name[.mlf.combine[.mlf.rolling_mean[3; ()!()]; .mlf.rolling_mean[7; ()!()]; %]; 1];
+  `rolling_mean_lag1_window_size3_truediv_rolling_mean_lag1_window_size7];
+.tst.assert_equal["feature_name ewm integer float formatting";
+  .mlf.feature_name[.mlf.ewm 1; 1];
+  `exponentially_weighted_mean_lag1_alpha1.0];
+.tst.assert_equal["offset negative n allowed when lag+n>=1";
+  (.mlf._apply_lag_tfm[.mlf.offset[.mlf.rolling_mean[2; ()!()]; -1]; 2; .umlf.c5])`values;
+  (.mlf._apply_lag_tfm[.mlf.rolling_mean[2; ()!()]; 1; .umlf.c5])`values];
+.tst.assert_throws["offset lag+n<1 signals";
+  {.mlf._apply_lag_tfm[.mlf.offset[.mlf.rolling_mean[2; ()!()]; -2]; 2; .umlf.c5]}];
+
+/ Zero-arg constructors accept ()!() as well as []
+.tst.assert_equal["expanding_mean accepts ()!()"; .mlf.expanding_mean[]; .mlf.expanding_mean[()!()]];
+.tst.assert_equal["expanding_std accepts ()!()"; .mlf.expanding_std[]; .mlf.expanding_std[()!()]];
+.tst.assert_equal["expanding_min accepts ()!()"; .mlf.expanding_min[]; .mlf.expanding_min[()!()]];
+.tst.assert_equal["expanding_max accepts ()!()"; .mlf.expanding_max[]; .mlf.expanding_max[()!()]];
+
+/ 7. Input validation errors
+.tst.assert_throws["rolling_mean window=0 signals"; {.mlf.rolling_mean[0; ()!()]}];
+.tst.assert_throws["rolling_mean unknown opt signals"; {.mlf.rolling_mean[3; (enlist `bad)!enlist 1]}];
+.tst.assert_throws["rolling_mean min_samples=0 signals"; {.mlf.rolling_mean[3; (enlist `min_samples)!enlist 0]}];
+.tst.assert_throws["rolling_quantile p<0 signals"; {.mlf.rolling_quantile[-0.1; 3; ()!()]}];
+.tst.assert_throws["rolling_quantile p>1 signals"; {.mlf.rolling_quantile[1.1; 3; ()!()]}];
+.tst.assert_throws["seasonal_rolling_mean sl=0 signals"; {.mlf.seasonal_rolling_mean[0; 3; ()!()]}];
+.tst.assert_throws["expanding_quantile p=0n signals"; {.mlf.expanding_quantile 0n}];
+.tst.assert_throws["expanding_mean unknown opt signals"; {.mlf.expanding_mean (enlist `bad)!enlist 1}];
+.tst.assert_throws["ewm alpha<0 signals"; {.mlf.ewm -0.1}];
+.tst.assert_throws["ewm alpha>1 signals"; {.mlf.ewm 1.5}];
+.tst.assert_throws["offset bad spec signals"; {.mlf.offset[()!(); 1]}];
+.tst.assert_throws["combine bad op signals"; {.mlf.combine[.mlf.expanding_mean[]; .mlf.expanding_min[]; `unknown_op]}];
+.tst.assert_throws["apply_lag_tfm lag=0 signals"; {.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 0; .umlf.c5]}];
+.tst.assert_throws["apply_lag_tfm missing y signals"; {.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 1; ()!()]}];
