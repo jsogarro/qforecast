@@ -215,52 +215,55 @@
   p_rng_exp:.fc.panel[select from t where id within `s1`s2; ()!()];
   p_ids_exp:.fc.panel[select from t where id in `s0`s3; ()!()];
 
-  / Load HDB into current session and restore working directory immediately
+  / Load HDB into current session; keep cwd in HDB while querying relative mapped tables
   system "l ",root;
+  run_res:.[{[t;sp_path;sp_noslash;p_full_exp;p_rng_exp;p_ids_exp]
+    / 1. Mapped splayed table (via global `splay`)
+    p_sp_full:.fc.panel[splay; ()!()];
+    p_sp_rng:.fc.panel[splay; (enlist `id_range)!enlist `s1`s2];
+    p_sp_ids:.fc.panel[splay; (enlist `ids)!enlist `s0`s3];
+    .tst.assert_equal["panel mapped splayed full matches in-memory"; p_sp_full; p_full_exp];
+    .tst.assert_equal["panel mapped splayed id_range matches"; p_sp_rng; p_rng_exp];
+    .tst.assert_equal["panel mapped splayed ids matches"; p_sp_ids; p_ids_exp];
+    .tst.assert_equal["panel splayed ids un-enumerated type 11h"; type p_sp_rng`ids; 11h];
+
+    / 2. Splayed table passed by hsym path (with and without trailing slash)
+    p_hp1:.fc.panel[sp_path; (enlist `id_range)!enlist `s1`s2];
+    p_hp2:.fc.panel[sp_noslash; (enlist `id_range)!enlist `s1`s2];
+    .tst.assert_equal["panel hsym splayed (trailing slash) id_range"; p_hp1; p_rng_exp];
+    .tst.assert_equal["panel hsym splayed (no trailing slash) id_range"; p_hp2; p_rng_exp];
+
+    / 3. Mapped partitioned table where `date` is virtual and `ds` is time_col
+    p_par_full:.fc.panel[series; ()!()];
+    p_par_rng:.fc.panel[series; (enlist `id_range)!enlist `s1`s2];
+    p_par_ids:.fc.panel[series; (enlist `ids)!enlist `s0`s3];
+    .tst.assert_equal["panel partitioned full matches in-memory"; p_par_full; p_full_exp];
+    .tst.assert_equal["panel partitioned id_range matches"; p_par_rng; p_rng_exp];
+    .tst.assert_equal["panel partitioned ids matches"; p_par_ids; p_ids_exp];
+    .tst.assert_equal["panel partitioned by symbol name matches";
+      .fc.panel[`series; (enlist `id_range)!enlist `s1`s2]; p_rng_exp];
+    .tst.assert_equal["panel partitioned ids un-enumerated type 11h"; type p_par_rng`ids; 11h];
+
+    / 4. Mapped partitioned table where virtual `date` IS time_col
+    t_dt:select date:ds, id, y, x1 from t;
+    p_dt_exp:.fc.panel[select from t_dt where id within `s1`s2; (enlist `time_col)!enlist `date];
+    p_dt_got:.fc.panel[bydate; `time_col`id_range!(`date; `s1`s2)];
+    .tst.assert_equal["panel partitioned time_col:`date matches"; p_dt_got; p_dt_exp];
+
+    / 5. Driver (.fc.forecast and .fc.simulate) works directly on partitioned table with id_range
+    fc_par:.fc.forecast[.tsc.m_nv; series; 2; (enlist `id_range)!enlist `s1`s2];
+    fc_mem:.fc.forecast[.tsc.m_nv; select from t where id within `s1`s2; 2; ()!()];
+    .tst.assert_equal["forecast on partitioned table with id_range matches"; fc_par; fc_mem];
+
+    sim_par:.fc.simulate[.tsc.m_nv; series; 2; `id_range`n_paths`seed!(`s1`s2; 3; 77)];
+    sim_mem:.fc.simulate[.tsc.m_nv; select from t where id within `s1`s2; 2; `n_paths`seed!(3; 77)];
+    .tst.assert_equal["simulate on partitioned table with id_range matches"; sim_par; sim_mem];
+    `ok
+   }; (t;sp_path;sp_noslash;p_full_exp;p_rng_exp;p_ids_exp); {[e] (`err; e)}];
+
+  / Restore working directory and clean up temporary HDB
   system "cd ",orig_cwd;
-
-  / 1. Mapped splayed table (via global `splay`)
-  p_sp_full:.fc.panel[splay; ()!()];
-  p_sp_rng:.fc.panel[splay; (enlist `id_range)!enlist `s1`s2];
-  p_sp_ids:.fc.panel[splay; (enlist `ids)!enlist `s0`s3];
-  .tst.assert_equal["panel mapped splayed full matches in-memory"; p_sp_full; p_full_exp];
-  .tst.assert_equal["panel mapped splayed id_range matches"; p_sp_rng; p_rng_exp];
-  .tst.assert_equal["panel mapped splayed ids matches"; p_sp_ids; p_ids_exp];
-  .tst.assert_equal["panel splayed ids un-enumerated type 11h"; type p_sp_rng`ids; 11h];
-
-  / 2. Splayed table passed by hsym path (with and without trailing slash)
-  p_hp1:.fc.panel[sp_path; (enlist `id_range)!enlist `s1`s2];
-  p_hp2:.fc.panel[sp_noslash; (enlist `id_range)!enlist `s1`s2];
-  .tst.assert_equal["panel hsym splayed (trailing slash) id_range"; p_hp1; p_rng_exp];
-  .tst.assert_equal["panel hsym splayed (no trailing slash) id_range"; p_hp2; p_rng_exp];
-
-  / 3. Mapped partitioned table where `date` is virtual and `ds` is time_col
-  p_par_full:.fc.panel[series; ()!()];
-  p_par_rng:.fc.panel[series; (enlist `id_range)!enlist `s1`s2];
-  p_par_ids:.fc.panel[series; (enlist `ids)!enlist `s0`s3];
-  .tst.assert_equal["panel partitioned full matches in-memory"; p_par_full; p_full_exp];
-  .tst.assert_equal["panel partitioned id_range matches"; p_par_rng; p_rng_exp];
-  .tst.assert_equal["panel partitioned ids matches"; p_par_ids; p_ids_exp];
-  .tst.assert_equal["panel partitioned by symbol name matches";
-    .fc.panel[`series; (enlist `id_range)!enlist `s1`s2]; p_rng_exp];
-  .tst.assert_equal["panel partitioned ids un-enumerated type 11h"; type p_par_rng`ids; 11h];
-
-  / 4. Mapped partitioned table where virtual `date` IS time_col
-  t_dt:select date:ds, id, y, x1 from t;
-  p_dt_exp:.fc.panel[select from t_dt where id within `s1`s2; (enlist `time_col)!enlist `date];
-  p_dt_got:.fc.panel[bydate; `time_col`id_range!(`date; `s1`s2)];
-  .tst.assert_equal["panel partitioned time_col:`date matches"; p_dt_got; p_dt_exp];
-
-  / 5. Driver (.fc.forecast and .fc.simulate) works directly on partitioned table with id_range
-  fc_par:.fc.forecast[.tsc.m_nv; series; 2; (enlist `id_range)!enlist `s1`s2];
-  fc_mem:.fc.forecast[.tsc.m_nv; select from t where id within `s1`s2; 2; ()!()];
-  .tst.assert_equal["forecast on partitioned table with id_range matches"; fc_par; fc_mem];
-
-  sim_par:.fc.simulate[.tsc.m_nv; series; 2; `id_range`n_paths`seed!(`s1`s2; 3; 77)];
-  sim_mem:.fc.simulate[.tsc.m_nv; select from t where id within `s1`s2; 2; `n_paths`seed!(3; 77)];
-  .tst.assert_equal["simulate on partitioned table with id_range matches"; sim_par; sim_mem];
-
-  / Cleanup temporary directory
   system "rm -rf ",root;
+  if[not `ok~run_res; 'run_res 1];
  };
 .tsc._test_disk_tables[];
