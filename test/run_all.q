@@ -162,6 +162,13 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_mlf_lag_transforms.q";
   "test/unit/test_mlf_lag_transforms.q");
 
+/ Load qforecast.prophet
+.tst._load_file {$[count x;x;"prophet/q/load.q"]} getenv `QFORECAST_PROPHET_LIB;
+
+.tst._load_file each (
+  "test/tieout/test_prophet_trend.q";
+  "test/unit/test_prophet_trend.q");
+
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
 -1 "\n============================================================";

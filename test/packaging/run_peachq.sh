@@ -46,7 +46,7 @@ check_val(){
 
 mkdir -p "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/other" "$T/repo"
 for d in "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/repo"; do
-  for f in q sf hts mlf init.q qpkg.json VERSION test; do
+  for f in q sf hts mlf prophet init.q qpkg.json VERSION test; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -155,6 +155,40 @@ check_exact "use\`qforecast.mlf loads quietly, auto-loads core, exports .mlf" "$
 check_exact "use\`qforecast.mlf works with space in QPATH and preserves cwd" "$T/other" "USE MLF OK" \
   env QPATH="$T/mod sp" "$PQ" "$T/use_mlf_smoke.q"
 
+cat <<'EOF' > "$T/use_prophet_smoke.q"
+.t.cwd:system "cd";
+.t.p:use`qforecast.prophet;
+{
+  m:.t.p;
+  m2:use`qforecast.prophet;
+  pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+  pm:.t.p.model[(enlist `n_changepoints)!enlist 3];
+  psr:.t.p._setup[pm; pt; 1b];
+  pfm:.t.p._changepoints[psr`model];
+  pig:.t.p._init_growth[pfm; psr`df];
+  pfm[`params]:`k`m`delta!(pig`k; pig`m; (count pfm`changepoints_t)#0f);
+  ok:all (
+    m~m2;
+    (asc key m)~asc key .prophet;
+    `linear~pm`growth;
+    28f~pfm`y_scale;
+    3=count pfm`changepoints;
+    all 1e-12>abs .t.p.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f]-3 4 5f;
+    all 1e-12>abs .t.p.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f]-enlist 5f;
+    2 2f~.t.p.flat_trend[0 1f; 2f];
+    all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds)]-pt`y;
+    .t.cwd~system "cd"
+  );
+  -1 $[ok;"USE PROPHET OK";"USE PROPHET FAIL"];
+  exit $[ok;0;1];
+ }[];
+EOF
+check_exact "use\`qforecast.prophet loads quietly, auto-loads core, exports .prophet" "$T/other" "USE PROPHET OK" \
+  env QPATH="$T/mod" "$PQ" "$T/use_prophet_smoke.q"
+
+check_exact "use\`qforecast.prophet works with space in QPATH and preserves cwd" "$T/other" "USE PROPHET OK" \
+  env QPATH="$T/mod sp" "$PQ" "$T/use_prophet_smoke.q"
+
 if [ -f "$T/mod/qstats/init.q" ]; then
   cat <<'EOF' > "$T/both_use.q"
 .t.qs:use`qstats;
@@ -181,7 +215,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error must exit non-zero
   mkdir -p "$T/bad_pq"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
   printf '(1+2\n' > "$T/bad_pq/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_pq" && "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
@@ -190,7 +224,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: skips a listed failing test
   mkdir -p "$T/gap_skip"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
   printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
   printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
   check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
@@ -198,7 +232,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: fails when a listed test starts passing (prevents rot)
   mkdir -p "$T/gap_rot"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
   printf 'validate passes on 1b\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_rot/test/peachq-known-gaps.txt"
   rot_out=$(cd "$T/gap_rot" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
   rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
