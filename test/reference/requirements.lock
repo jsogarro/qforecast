@@ -1,0 +1,8 @@
+narwhals==2.31.0
+numpy==2.5.5
+packaging==26.4
+pandas==2.3.3
+python-dateutil==4.0.0
+pytz==2026.6
+tzdata==2026.6
+utilsforecast==0.2.17
