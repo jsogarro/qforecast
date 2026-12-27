@@ -210,6 +210,31 @@
     cv_mix:.fc.cross_validation[(.sf.naive[()!()]; wa_pi); tmix; `h`n_windows`level!(2; 2; enlist 80f)];
     cv_wa_ref:.fc.cross_validation[enlist .sf.window_average[(enlist `window_size)!enlist 4]; tmix; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci2)];
     .tst.assert_approx["sf mixed CV wa conformal lo_80 matches standalone";
-      cv_mix`window_average_lo_80; cv_wa_ref`window_average_lo_80; 1e-12]];
+      cv_mix`window_average_lo_80; cv_wa_ref`window_average_lo_80; 1e-12];
+
+    / Pipeline wrapping .sf.window_average with prediction_intervals across forecast, fit+predict, CV
+    pwa:.fc.pipeline[enlist .fc.standard[()!()]; wa_pi];
+    pwa_ref:.fc.pipeline[enlist .fc.standard[()!()]; .sf.window_average[(enlist `window_size)!enlist 4]];
+    fc_pwa:.[{.fc.forecast[enlist x; y; 2; (enlist `level)!enlist 80 95]}; (pwa; tmix); {(`err; x)}];
+    fc_pwa_ref:.fc.forecast[enlist pwa_ref; tmix; 2; `level`intervals!(80 95; ci2)];
+    .tst.assert_equal["pipeline wrapping sf window_average prediction_intervals forecast"; fc_pwa; fc_pwa_ref];
+    fs_pwa:.[{.fc.fit[enlist x; y; ()!()]}; (pwa; tmix); {(`err; x)}];
+    pr_pwa:$[99h=type fs_pwa; @[{.fc.predict[x; 2; (enlist `level)!enlist 80 95]}; fs_pwa; {(`err; x)}]; fs_pwa];
+    .tst.assert_equal["pipeline wrapping sf window_average prediction_intervals fit+predict"; pr_pwa; fc_pwa_ref];
+    cv_pwa:.[{.fc.cross_validation[enlist x; y; `h`n_windows`level!(2; 2; enlist 80f)]}; (pwa; tmix); {(`err; x)}];
+    cv_pwa_ref:.fc.cross_validation[enlist pwa_ref; tmix; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci2)];
+    .tst.assert_equal["pipeline wrapping sf window_average prediction_intervals CV"; cv_pwa; cv_pwa_ref];
+
+    / Fallback .sf.window_average carrying prediction_intervals + fitted:1b fallback to analytic naive
+    t12:([] id:12#`s0; ds:2020.01.01+til 12; y:1f+til 12);
+    m_d12:.fc.pipeline[enlist .fc.diff 12; .fc.naive[()!()]];
+    fb_wa:.sf.window_average[`window_size`prediction_intervals!(3; ci2)];
+    fc_fbwa:.[{.fc.forecast[enlist x; y; 2; `level`fallback!(80 95; z)]}; (m_d12; t12; fb_wa); {(`err; x)}];
+    fc_fbwa_ref:.fc.forecast[enlist .sf.window_average[`window_size`alias!(3; `naive)]; t12; 2; `level`intervals!(80 95; ci2)];
+    .tst.assert_equal["fallback sf window_average prediction_intervals forecast"; fc_fbwa; fc_fbwa_ref];
+    fc_wa_anfb:.[{.fc.forecast[enlist x; y; 2; `level`fitted`fallback!(80 95; 1b; .fc.naive[()!()])]}; (fb_wa; t12); {(`err; x)}];
+    fc_nv_an:.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `window_average]; t12; 2; `level`fitted!(80 95; 1b)];
+    .tst.assert_equal["sf window_average prediction_intervals fitted:1b fallback uses analytic naive";
+      $[99h=type fc_wa_anfb; fc_wa_anfb`forecast; fc_wa_anfb]; fc_nv_an`forecast]];
  };
 .tsfu._test_sf_pi[];

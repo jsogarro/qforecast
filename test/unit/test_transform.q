@@ -234,10 +234,41 @@
 .tst.assert_approx["pipeline diff(12) on n=12 triggers fallback to naive";
   .ut.fc_d12_fb`naive; 12 12 12f; 1e-12];
 
-/ _pipe_order_bounds propagates null when either bound is null
+/ _pipe_order_bounds propagates null when either bound is null (scalar and vector)
 .ut.ob_null:.fc._pipe_order_bounds[-5f; 0n];
 .tst.assert["_pipe_order_bounds propagates null on lo=-5f, hi=0n";
   (null .ut.ob_null 0) and null .ut.ob_null 1];
+.tst.assert_equal["_pipe_order_bounds vector propagates null";
+  .fc._pipe_order_bounds[-5 2f; 0n 4f]; (0n 2f; 0n 4f)];
+
+/ 9. Pipeline propagates model-level prediction_intervals across forecast, fit+predict, and CV
+.ut._test_pipe_pi:{[]
+  t:.ut.t_ci; ci:.ut.ci;
+  pm:.fc.pipeline[enlist .fc.standard[()!()]; .fc.naive[(enlist `prediction_intervals)!enlist ci]];
+  pm_ref:.fc.pipeline[enlist .fc.standard[()!()]; .fc.naive[()!()]];
+  fc_p:.[{.fc.forecast[enlist x; y; 2; (enlist `level)!enlist 80 95]}; (pm; t); {(`err; x)}];
+  fc_ref:.fc.forecast[enlist pm_ref; t; 2; `level`intervals!(80 95; ci)];
+  .tst.assert_equal["pipeline+model prediction_intervals forecast matches driver intervals"; fc_p; fc_ref];
+  fs_p:.[{.fc.fit[enlist x; y; ()!()]}; (pm; t); {(`err; x)}];
+  pr_p:$[99h=type fs_p; @[{.fc.predict[x; 2; (enlist `level)!enlist 80 95]}; fs_p; {(`err; x)}]; fs_p];
+  .tst.assert_equal["pipeline+model prediction_intervals fit+predict equals forecast"; pr_p; fc_ref];
+  cv_p:.[{.fc.cross_validation[enlist x; y; `h`n_windows`level!(2; 2; enlist 80f)]}; (pm; t); {(`err; x)}];
+  cv_ref:.fc.cross_validation[enlist pm_ref; t; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci)];
+  .tst.assert_equal["pipeline+model prediction_intervals CV matches driver intervals"; cv_p; cv_ref];
+ };
+.ut._test_pipe_pi[];
+
+/ 10. _pipe_forward uses fitted id state when called with a different ctx`id
+.ut._test_pipe_fwd_diff_id:{[]
+  pm:.fc.pipeline[enlist .fc.standard[()!()]; .fc.naive[()!()]];
+  ctx0:`y`ds`X`id!(10 20 30 40f; 2020.01.01+til 4; (0#`)!(); `s0);
+  ctx1:`y`ds`X`id!(10 20 30 50f; 2020.01.01+til 4; (0#`)!(); `s1);
+  f:(pm`fit)[ctx0; pm`opts];
+  r:(pm`forward)[f; ctx1; 2; `ds`X!(2020.01.05 2020.01.06; (0#`)!()); 0#0f];
+  .tst.assert_approx["_pipe_forward on different ctx id returns non-null forecast";
+    r`mean; 50 50f; 1e-10];
+ };
+.ut._test_pipe_fwd_diff_id[];
 
 / ---------------------------------------------------------------------------
 / Exogenous features: unit and edge-case tests
@@ -318,3 +349,4 @@ if[99h=type .ut.fchain;
   {.fc.future_exog_to_historic[.ut.t_feat; 1D00:00:00; enlist `missing_x; 2]}];
 .tst.assert_throws["features rejects empty steps"; {.fc.features[.ut.t_feat; (); 2]}];
 .tst.assert_throws["pipeline rejects empty steps"; {.fc.pipeline[(); .fc.naive[()!()]]}];
+

@@ -514,6 +514,7 @@
 
 .fc._pipe_forward:{[steps;m;f;ctx;h;fctx;lvls]
   u:ctx`id;
+  fid:f`id;
   old_states:f`tf_states;
   cur:`float$ctx`y;
   new_states:enlist (::);
@@ -527,7 +528,7 @@
       [dr:.fc._diff_fit_one[s`lags; cur];
        cur:dr`y;
        new_states,:enlist (enlist u)!enlist dr`st];
-      [ur:.fc._local_upd_one[s; st u; cur];
+      [ur:.fc._local_upd_one[s; st fid; cur];
        cur:ur`y;
        new_states,:enlist (enlist u)!enlist ur`st]];
     j+:1];
@@ -557,6 +558,8 @@
     m`alias;
     .fc._pipe_panel_fit[ns;m];
     .fc._pipe_panel_predict[ns;m]);
+  if[`prediction_intervals in key m`opts;
+    sp_o[`opts]:(enlist `prediction_intervals)!enlist (m`opts)`prediction_intervals];
   if[`fitted in key m; sp_o[`fitted]:.fc._pipe_fitted[ns;m]];
   if[`forward in key m; sp_o[`forward]:.fc._pipe_forward[ns;m]];
   if[`needs in key m; sp_o[`needs]:m`needs];
