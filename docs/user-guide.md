@@ -110,3 +110,25 @@ fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.predict[fs; 3; (enlist `level)!enlist 80 95]
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(3; 2; enlist 80f; ci)]
 ```
+
+## Baselines and Analytic Intervals (`qforecast.sf`)
+
+Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:use`qforecast.sf`` on PeachQ/KDB-X (which automatically loads `qforecast` core). All nine baseline constructors register under `.sf` and provide both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution:
+
+- **Analytic normal intervals + fitted values**: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.constant`, `.sf.zero`, and `.sf.nan`.
+  - `.sf.rwd` extrapolates the historical drift `(y[n - 1] - y[0]) / (n - 1)` with forecast standard error `sigma * sqrt(step * (1 + step / (n - 1)))` and fitted standard error `sigma`.
+  - `.sf.historic_average` forecasts the series mean with constant forecast and fitted standard error `sigma * sqrt(1 + 1 / n)`.
+  - `.sf.constant`, `.sf.zero`, and `.sf.nan` output constant forecasts, fitted values, and zero-width interval bounds, and implement `forward` for non-refitting cross-validation (`refit:0b` or integer `k`).
+- **Conformal-only intervals, no fitted values**: `.sf.window_average` and `.sf.seasonal_window_average`.
+  - Both return `0n` forecasts when a series is shorter than the required window (`window_size` or `season_length * window_size`).
+  - Neither provides in-sample fitted values; calling `.fc.fitted_values` or `.fc.forecast[..., fitted:1b]` signals `nyi: fitted (<alias>)`.
+  - Pass a `.fc.conformal` specification via `opts`intervals` to compute prediction intervals for these models.
+
+```q
+\l sf/q/load.q
+t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
+ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]);
+res:.fc.forecast[ms; t; 3; `level`fitted!(80 95; 1b)];
+ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
+.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 6]; t; 3; `level`intervals!(80 95; ci)]
+```

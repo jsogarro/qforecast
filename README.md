@@ -8,6 +8,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 |-----------|-------|---------|
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
+| `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 
 ## Installation
 
@@ -29,6 +30,7 @@ export QPATH="$HOME/q/mod"
 
 ```q
 fc:use`qforecast
+sf:use`qforecast.sf
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -38,6 +40,7 @@ Vendor the repository (for example as a git submodule) alongside `qstats`:
 ```q
 \l lib/qstats/src/load.q
 \l lib/qforecast/q/load.q
+\l lib/qforecast/sf/q/load.q
 ```
 
 Set `QSTATS_QUIET=1` in the environment to suppress the `qstats` load banner when loading via `src/load.q`.
@@ -111,6 +114,21 @@ fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.predict[fs; 2; (enlist `level)!enlist 80 95]                                     / uses stored cs
 .fc.forecast[enlist .fc.naive[()!()]; t; 2; `level`intervals!(80 95; ci)]            / one-shot conformal
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci)]
+```
+
+## Baselines and Analytic Intervals (`.sf`)
+
+`qforecast.sf` (`sf/q/load.q` or ``use`qforecast.sf``) provides statsforecast-compatible baseline models implementing the full model contract (per-series and `panel_fit`/`panel_predict`):
+
+- Analytic normal intervals and in-sample fitted values: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd` (random walk with drift), `.sf.historic_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`.
+- Point forecasts with conformal-only intervals (through `.fc.conformal`) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
+
+```q
+\l sf/q/load.q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 14 18 20f);
+ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)!enlist 5f]);
+.fc.forecast[ms; t; 2; `level`fitted!(80 95; 1b)]
+.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; t; 2; ()!()]
 ```
 
 ## Dependency Checks and Capability Registry

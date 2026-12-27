@@ -344,7 +344,7 @@ Extracts in-sample fitted values as a long-format table with columns `(id_col; t
 
 - **Arguments**: `x` — either a fitted set returned by `.fc.fit` or a `` `forecast`fitted `` result dictionary returned by `.fc.forecast` with `fitted:1b`.
 - **Returns**: unkeyed table of in-sample fitted values.
-- **Errors**: `invalid_arg` if `x` is neither a fitted set nor a forecast result dictionary, or if a model in `fs` does not provide fitted values.
+- **Errors**: `invalid_arg` if `x` is neither a fitted set nor a forecast result dictionary; `nyi: fitted (<alias>)` if a model in `fs` does not provide fitted values.
 
 ```q
 t:([] id:`a`a`a; ds:2020.01.01+til 3; y:1 2 3f);
@@ -446,4 +446,134 @@ t:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+sin til 20);
 fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 cols .fc.predict[fs; 2; (enlist `level)!enlist 80 95]
 / -> `id`ds`naive`naive_lo_95`naive_lo_80`naive_hi_80`naive_hi_95
+```
+
+## Baselines and Analytic Intervals (`.sf`)
+
+All constructors below live in the `.sf` namespace loaded by `sf/q/load.q` (after `q/load.q`) or ``use`qforecast.sf``. Every constructor returns a validated model spec dictionary implementing both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution.
+
+### `.sf.naive[opts]`
+
+Re-export of `.fc.naive[opts]`. Carries the last observation forward with analytic normal intervals `sigma * sqrt(1..h)` and in-sample fitted values `prev y`.
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on unknown options or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
+
+```q
+t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
+(.fc.forecast[enlist .sf.naive[()!()]; t; 2; ()!()])`naive
+/ -> 16 16f
+```
+
+### `.sf.seasonal_naive[opts]`
+
+Re-export of `.fc.seasonal_naive[opts]`. Repeats the last `season_length` observations with analytic normal intervals `sigma * sqrt(1 + floor((step - 1) / season_length))`.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_naive ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on missing or non-positive `season_length` or unknown options. Requesting fitted intervals with `n <= season_length` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless a `fallback` is given.
+
+```q
+t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 12 22f);
+(.fc.forecast[enlist .sf.seasonal_naive[(enlist `season_length)!enlist 2]; t; 3; ()!()])`seasonal_naive
+/ -> 12 22 12f
+```
+
+### `.sf.rwd[opts]`
+
+Random Walk with Drift: extrapolates the linear slope `(y[n - 1] - y[0]) / (n - 1)` from the last observation (`last_y + slope * step`), with in-sample fitted values `0n, (-1 _ y) + slope` and analytic normal intervals using `sigmah = sigma * sqrt(step * (1 + step / (n - 1)))` (fitted intervals use `sigma`). Returns `0n` forecasts when `n = 1`.
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `rwd ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`analytic``. Per-series `fit` returns `` `model`params`last_y`slope`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on unknown options or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
+
+```q
+t:([] id:5#`s0; ds:2020.01.01+til 5; y:10 12 14 16 18f);
+(.fc.forecast[enlist .sf.rwd[()!()]; t; 3; ()!()])`rwd
+/ -> 20 22 24f
+```
+
+### `.sf.historic_average[opts]`
+
+Historic average (mean method): forecasts the sample mean of all historical observations across every step, with constant analytic normal intervals using `sigmah = sigma * sqrt(1 + 1 / n)` for both forecast and fitted intervals. Propagates `0n` when any observation in `y` is null.
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `historic_average ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`analytic``. Per-series `fit` returns `` `model`params`mean_val`n`fitted`resid`sigma`sigmah ``.
+- **Errors**: `invalid_arg` on unknown options or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
+
+```q
+t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
+(.fc.forecast[enlist .sf.historic_average[()!()]; t; 2; ()!()])`historic_average
+/ -> 25 25f
+```
+
+### `.sf.window_average[opts]`
+
+Window average: forecasts the mean of the last `window_size` observations across every step. Returns `0n` when `n < window_size` or any observation in the trailing window is null.
+
+- **Arguments**: `opts` dictionary requiring `window_size` (positive integer) and accepting optional `alias` (default `` `window_average ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, and ``intervals:`none`` (no `fitted` key). Per-series `fit` returns `` `model`params`mean_val`n ``.
+- **Errors**: `invalid_arg` on missing/non-positive `window_size`, unknown options, or requesting `level` without `.fc.conformal` `intervals`. Requesting fitted values via `.fc.fitted_values` or `.fc.forecast[..., fitted:1b]` signals `nyi: fitted (<alias>)`.
+
+```q
+t:([] id:5#`s0; ds:2020.01.01+til 5; y:2 4 6 8 10f);
+(.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; t; 2; ()!()])`window_average
+/ -> 8 8f
+```
+
+### `.sf.seasonal_window_average[opts]`
+
+Seasonal window average: averages the last `window_size` observations of each seasonal phase over the trailing `season_length * window_size` observations and repeats them cyclically for `h` steps. Returns `0n` when `n < season_length * window_size`, and propagates `0n` per phase when any observation in that phase's window is null.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and `window_size` (positive integer), and accepting optional `alias` (default `` `seasonal_window_average ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, and ``intervals:`none`` (no `fitted` key). Per-series `fit` returns `` `model`params`season_vals`season_length`window_size`n ``.
+- **Errors**: `invalid_arg` on missing/non-positive `season_length` or `window_size`, unknown options, or requesting `level` without `.fc.conformal` `intervals`. Requesting fitted values signals `nyi: fitted (<alias>)`.
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 20 12 22 14 24f);
+(.fc.forecast[enlist .sf.seasonal_window_average[`season_length`window_size!(2; 2)]; t; 3; ()!()])`seasonal_window_average
+/ -> 13 23 13f
+```
+
+### `.sf.constant[opts]`
+
+Constant model: outputs `constant` for every forecast step, fitted value, and zero-width analytic interval bound (`lo = hi = constant`).
+
+- **Arguments**: `opts` dictionary requiring `constant` (numeric scalar, including `0n`) and accepting optional `alias` (default `` `constant ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``. Per-series `fit` returns `` `model`params`constant`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on missing/non-numeric/non-scalar `constant` or unknown options.
+
+```q
+t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
+(.fc.forecast[enlist .sf.constant[(enlist `constant)!enlist 7.5]; t; 2; ()!()])`constant
+/ -> 7.5 7.5f
+```
+
+### `.sf.zero[opts]`
+
+Zero model: specialization of `.sf.constant` with `constant = 0f`.
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `zero ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on unknown options or invalid `alias`.
+
+```q
+t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
+(.fc.forecast[enlist .sf.zero[()!()]; t; 2; ()!()])`zero
+/ -> 0 0f
+```
+
+### `.sf.nan[opts]`
+
+NaN model: specialization of `.sf.constant` with `constant = 0n`.
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `nan ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on unknown options or invalid `alias`.
+
+```q
+t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
+(.fc.forecast[enlist .sf.nan[()!()]; t; 2; ()!()])`nan
+/ -> 0n 0nf
 ```

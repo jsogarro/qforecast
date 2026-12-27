@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- `qforecast.sf` package (`sf/init.q`, `sf/q/load.q`, `sf/q/baseline.q`) implementing baseline models and analytic normal intervals: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf._sigma`, and `.sf._normal_intervals` (all with `panel_fit`/`panel_predict`).
+- `qforecast.sf` baseline reference fixtures (`test/reference/gen_sf.py`, `test/reference/sf_baseline.json`), tie-out tests and fitted-unsupported guard (`test/tieout/test_sf_baseline.q`), unit tests (`test/unit/test_sf_baseline.q`), and packaging checks for `sf/q/load.q` and ``use`qforecast.sf``.
 - Conformal prediction intervals module (`q/conformal.q`): `.fc.conformal`, `.fc._quantile`, `.fc._conformity_scores`, `.fc._conformal_distribution`, and `.fc._conformal_error`, wired into `.fc.fit`, `.fc.predict`, `.fc.forecast`, and `.fc.cross_validation` via `opts`intervals`.
 - Conformal prediction reference fixtures (`test/reference/conformal.json`, updated `test/reference/gen_core.py`), tie-out tests (`test/tieout/test_conformal.q`), and unit/guard tests (`test/unit/test_conformal.q`).
 - Temporal cross-validation and backtesting module (`q/cv.q`): `.fc.cv_splits` (end-anchored expanding/sliding and start-anchored `initial` splits), `.fc.cross_validation` (`refit` boolean/integer scheduling, `forward` state propagation, exogenous slicing, fallback, `level`, `fitted`, `threads`), and `.fc.cv_fitted_values`.

@@ -16,6 +16,11 @@
   if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
  } {$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
 
+{[p]
+  r:@[{system "l ",x;`ok};p;{x}];
+  if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
+ } {$[count x;x;"sf/q/load.q"]} getenv `QFORECAST_SF_LIB;
+
 .ex.ok:1b;
 .ex.cnt:0;
 .ex.check:{[nm;got;want]
@@ -135,6 +140,48 @@ if[.fc.has `.dist.qnorm;
   `h`n_windows`level`intervals!(2; 2; enlist 80f; .ex.ci_err)];
 .ex.check["conformal cross_validation cols";
   cols .ex.cv_ci; `id`ds`cutoff`y`naive`naive_lo_80`naive_hi_80];
+
+/ qforecast.sf baselines: .sf.naive, .sf.seasonal_naive, .sf.rwd, .sf.historic_average,
+/ .sf.window_average, .sf.seasonal_window_average, .sf.constant, .sf.zero, .sf.nan
+.ex.tsf1:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
+.ex.check["sf.naive"; (.fc.forecast[enlist .sf.naive[()!()]; .ex.tsf1; 2; ()!()])`naive; 16 16f];
+.ex.tsf2:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 12 22f);
+.ex.check["sf.seasonal_naive";
+  (.fc.forecast[enlist .sf.seasonal_naive[(enlist `season_length)!enlist 2]; .ex.tsf2; 3; ()!()])`seasonal_naive;
+  12 22 12f];
+.ex.tsf3:([] id:5#`s0; ds:2020.01.01+til 5; y:10 12 14 16 18f);
+.ex.check["sf.rwd"; (.fc.forecast[enlist .sf.rwd[()!()]; .ex.tsf3; 3; ()!()])`rwd; 20 22 24f];
+.ex.tsf4:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
+.ex.check["sf.historic_average";
+  (.fc.forecast[enlist .sf.historic_average[()!()]; .ex.tsf4; 2; ()!()])`historic_average;
+  25 25f];
+.ex.tsf5:([] id:5#`s0; ds:2020.01.01+til 5; y:2 4 6 8 10f);
+.ex.check["sf.window_average";
+  (.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; .ex.tsf5; 2; ()!()])`window_average;
+  8 8f];
+.ex.tsf6:([] id:6#`s0; ds:2020.01.01+til 6; y:10 20 12 22 14 24f);
+.ex.check["sf.seasonal_window_average";
+  (.fc.forecast[enlist .sf.seasonal_window_average[`season_length`window_size!(2; 2)]; .ex.tsf6; 3; ()!()])`seasonal_window_average;
+  13 23 13f];
+.ex.tsf7:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
+.ex.check["sf.constant";
+  (.fc.forecast[enlist .sf.constant[(enlist `constant)!enlist 7.5]; .ex.tsf7; 2; ()!()])`constant;
+  7.5 7.5f];
+.ex.check["sf.zero"; (.fc.forecast[enlist .sf.zero[()!()]; .ex.tsf7; 2; ()!()])`zero; 0 0f];
+.ex.check["sf.nan"; all null (.fc.forecast[enlist .sf.nan[()!()]; .ex.tsf7; 2; ()!()])`nan; 1b];
+if[.fc.has `.dist.qnorm;
+  .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
+    .ex.t6; 2; `level`fitted!(80 95; 1b)];
+  .ex.check["sf analytic intervals cols";
+    cols .ex.sf_res`forecast;
+    `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`historic_average`historic_average_lo_80`historic_average_lo_95`historic_average_hi_80`historic_average_hi_95];
+  .ex.sf_ci:.fc.conformal[`n_windows`h`method!(2; 2; `conformal_distribution)];
+  .ex.sf_wa_ci:.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 4];
+    .ex.t6; 2; `level`intervals!(80 95; .ex.sf_ci)];
+  .ex.check["sf window_average conformal cols";
+    cols .ex.sf_wa_ci;
+    `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
+ ];
 
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
