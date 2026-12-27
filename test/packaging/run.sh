@@ -53,11 +53,11 @@ main(){ printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n' "$2" "$T/smoke.q" > "$1";
 mkdir -p "$T/repo" "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast" "$T/other" "$T/qh_clean"
 cp "$QHOME/q.k" "$T/qh_clean/"
 cp "$W/test/packaging/smoke.q" "$T/smoke.q"
-for f in q sf init.q qpkg.json VERSION LICENSE scripts test; do
+for f in q sf hts init.q qpkg.json VERSION LICENSE scripts test; do
   [ -e "$W/$f" ] && cp -R "$W/$f" "$T/repo/"
 done
 for d in "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast"; do
-  for f in q sf init.q qpkg.json VERSION; do
+  for f in q sf hts init.q qpkg.json VERSION; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -113,6 +113,41 @@ exit $[ok;0;1];
 EOF
 check_exact "sf loader: refuses load when core absent" "$T/repo" "NOCORE OK" q_clean q "$T/sf_nocore.q" -q
 
+echo "== qforecast.hts loader"
+cat <<'EOF' > "$T/hts_smoke.q"
+.t.ht:([] Country:`A`A; State:`S1`S2; ds:2021.01.01 2021.01.01; y:10 20f);
+.t.hr:.hts.aggregate[.t.ht; (enlist `Country; `Country`State); ()!()];
+ok:all (
+  `Y`S`tags~key .t.hr;
+  1b~.hts.is_strictly_hierarchical[.t.hr`S; .t.hr`tags];
+  (.t.hr`S)~.hts.from_dense[.hts.smatrix .t.hr`S; (.t.hr`S)`ids];
+  30 10 20f~.hts._sum_up[.t.hr`S; 10 20f];
+  40 50f~.hts._sum_down_t[.t.hr`S; 30 10 20f];
+  .t.cwd~system "cd"
+ );
+-1 $[ok;"HTS SMOKE OK";"HTS SMOKE FAIL"];
+exit $[ok;0;1];
+EOF
+printf '.t.cwd:system "cd";\n\\l q/load.q\n\\l hts/q/load.q\n\\l %s\n' "$T/hts_smoke.q" > "$T/hts_in.q"
+check_exact "hts loader: in-repo load hts/q/load.q (quiet)" "$T/repo" "HTS SMOKE OK" q_clean q "$T/hts_in.q" -q
+
+printf '.t.cwd:system "cd";\n\\l lib/qforecast/q/load.q\n\\l lib/qforecast/hts/q/load.q\n\\l %s\n' "$T/hts_smoke.q" > "$T/proj/hts_main.q"
+check_exact "hts loader: vendored relative path" "$T/proj" "HTS SMOKE OK" q_clean q hts_main.q -q
+
+printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n\\l %s\n' "$T/proj/lib/qforecast/q/load.q" "$T/proj/lib/qforecast/hts/q/load.q" "$T/hts_smoke.q" > "$T/hts_abs.q"
+check_exact "hts loader: absolute path from /" / "HTS SMOKE OK" q_clean q "$T/hts_abs.q" -q
+
+cp "$T/proj/hts_main.q" "$T/sp ace/hts_main.q"
+check_exact "hts loader: space in path" "$T/sp ace" "HTS SMOKE OK" q_clean q hts_main.q -q
+
+cat <<'EOF' > "$T/hts_nocore.q"
+r:@[{system "l hts/q/load.q";"OK"};::;{x}];
+ok:r like "qforecast.hts needs qforecast core*";
+-1 $[ok;"HTS NOCORE OK";"HTS NOCORE FAIL ",-3!r];
+exit $[ok;0;1];
+EOF
+check_exact "hts loader: refuses load when core absent" "$T/repo" "HTS NOCORE OK" q_clean q "$T/hts_nocore.q" -q
+
 echo "== .fc.require with qstats absent and present"
 cat <<'EOF' > "$T/req_absent.q"
 \l q/load.q
@@ -162,7 +197,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error in a loaded test file must cause non-zero exit
   mkdir -p "$T/bad_runner"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
   printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
