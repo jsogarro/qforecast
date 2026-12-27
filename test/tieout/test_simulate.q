@@ -101,6 +101,7 @@
   .tsim._check_tbl[lbl," single-series direct matrix draws"; got0; exp0; 1e-10];
  };
 
+.tst.assert["tieout simulate cases non-empty"; 0<count .tsim.ref`cases];
 .tsim._run_case each .tsim.ref`cases;
 
 / ---------------------------------------------------------------------------
@@ -137,10 +138,12 @@
     v_hat:svar each by_h;
     se_m:sqrt var_exp%np;
     se_v:var_exp*sqrt 2f%np-1;
+    .tst.assert["moments ",string[m_col]," simulated paths have no nulls";
+      not any null sim m_col];
     .tst.assert["moments ",string[m_col]," mean within 4 SE";
-      all (abs m_hat-mu_exp)<=4f*se_m];
+      (not any null m_hat) and all (abs m_hat-mu_exp)<=4f*se_m];
     .tst.assert["moments ",string[m_col]," variance within 4 SE";
-      all (abs v_hat-var_exp)<=4f*se_v];
+      (not any null v_hat) and all (abs v_hat-var_exp)<=4f*se_v];
    }[sim1;sm;h;np] each `Naive`SeasonalNaive;
  };
 

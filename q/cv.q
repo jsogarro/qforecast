@@ -144,32 +144,42 @@
   plvls:$[has_ci; 0#0f; lvls];
   pres:.[m`panel_predict; (pr; h; sw`fctx; plvls); {[e] (`fc_err; e)}];
   if[(0h=type pres) and (2=count pres) and `fc_err~first pres; :(`fc_err; pres 1)];
+  ix:.fc._panel_reorder_ix[pr; (cfg`p)`ids];
+  need_reord:not ix~til ni;
   mm:pres`mean;
   if[not (h=count mm) and all ni=count each mm;
     :(`fc_err; "invalid_arg: panel_predict mean must be h x N")];
+  if[need_reord; mm:{x y}[;ix] each mm];
   lo_out:(); hi_out:();
   if[0<count lvls;
     $[has_ci;
       [m_by_i:flip mm;
-       ctxs:cfg`ctxs; tr_sv:(cfg`tr_s)[;w]; tr_ev:(cfg`tr_e)[;w];
-       cres:{[m;ci;lvls;ctxs;tr_sv;tr_ev;m_by_i;i]
-         tr_c:.fc._slice_ctx[ctxs i; tr_sv i; tr_ev i];
-         cs:.[.fc._conformity_scores_core; (m; ()!(); 0b; tr_c; ci; 0b); {[e] (`fc_err; e)}];
-         if[(0h=type cs) and (2=count cs) and `fc_err~first cs; :(`fc_err; cs 1)];
-         (`fc_ok; .fc._conformal_apply[m_by_i i; cs; lvls; ci`method])
-        }[m;ci;lvls;ctxs;tr_sv;tr_ev;m_by_i] each til ni;
-       cerrs:where {`fc_err~first x} each cres;
-       if[0<count cerrs; :(`fc_err; (cres first cerrs) 1)];
-       cvals:{x 1} each cres;
+       $[(.fc._is_pooled_model m);
+         [csp:.[.fc._conformity_scores_panel; (m; sw`p; ci; 0b; 0N); {[e] (`fc_err; e)}];
+          if[(0h=type csp) and (2=count csp) and `fc_err~first csp; :(`fc_err; csp 1)];
+          cvals:{[meth;lvls;mn;cs] .fc._conformal_apply[mn; cs; lvls; meth]}[ci`method; lvls]'[m_by_i; csp]];
+         [tr_sv:(cfg`tr_s)[;w]; tr_ev:(cfg`tr_e)[;w];
+          cres:{[cfg;tr_sv;tr_ev;m_by_i;i]
+            tr_c:.fc._slice_ctx[(cfg`ctxs) i; tr_sv i; tr_ev i];
+            ci:cfg`ci;
+            cs:.[.fc._conformity_scores_core; (cfg`m; cfg`fb; cfg`has_fb; tr_c; ci; 0b); {[e] (`fc_err; e)}];
+            if[(0h=type cs) and (2=count cs) and `fc_err~first cs; :(`fc_err; cs 1)];
+            (`fc_ok; .fc._conformal_apply[m_by_i i; cs; cfg`lvls; ci`method])
+           }[cfg;tr_sv;tr_ev;m_by_i] each til ni;
+          cerrs:where {`fc_err~first x} each cres;
+          if[0<count cerrs; :(`fc_err; (cres first cerrs) 1)];
+          cvals:{x 1} each cres]];
        lo_out:{[cv;li] {(x`lo) y}[;li] each cv}[cvals] each til count lvls;
        hi_out:{[cv;li] {(x`hi) y}[;li] each cv}[cvals] each til count lvls];
-      [lo_out:flip each pres`lo;
-       hi_out:flip each pres`hi]]];
+      [lom:$[need_reord; {[ix;mat] {x y}[;ix] each mat}[ix] each pres`lo; pres`lo];
+       him:$[need_reord; {[ix;mat] {x y}[;ix] each mat}[ix] each pres`hi; pres`hi];
+       lo_out:flip each lom;
+       hi_out:flip each him]]];
   fv:();
   if[want_f;
     fr:.[.fc._eval_fitted_one; (m; pr; 0#0f; m`alias); {[e] (`fc_err; e)}];
     if[(0h=type fr) and (2=count fr) and `fc_err~first fr; :(`fc_err; fr 1)];
-    fmat:fr`fitted;
+    fmat:$[need_reord; {x y}[;ix] each fr`fitted; fr`fitted];
     fv:{[fm;s;n;i] `float$fm[s+til n;i]}[fmat]'[sw`start; sw`n; til ni]];
   (`fc_ok; `mean`lo`hi`fitted!(flip mm; lo_out; hi_out; fv))
  };
@@ -201,34 +211,63 @@
   tr_ctx:.fc._slice_ctx[ctx;tr_s;tr_e];
   fctx:.fc._slice_fctx[ctx;te_s;cfg`h];
   m:cfg`m; fb:cfg`fb; has_fb:cfg`has_fb; lvls:cfg`lvls; al:m`alias;
-  has_ci:cfg`has_ci; ci:cfg`ci;
   fr:.fc._fit_one_series[m;fb;has_fb;tr_ctx];
   if[`fc_err~fr 0; :(`fc_err; fr 1)];
   f:fr 1; is_fb:fr 2; am:$[is_fb; fb; m];
-  if[(0<count lvls) and not has_ci;
+  am_ci:$[is_fb; cfg`fb_ci; cfg`m_ci];
+  am_has_ci:0<count am_ci;
+  if[(0<count lvls) and not am_has_ci;
     aim:$[`intervals in key am; am`intervals; `none];
     if[not (aim~`analytic) or `cs in key f;
       :(`fc_err; "invalid_arg: model ",(string al)," does not support prediction intervals")]];
-  plvls:$[has_ci; 0#0f; lvls];
-  pres:am[`predict][f; cfg`h; fctx; plvls];
+  if[(0<count lvls) and am_has_ci;
+    if[(cfg`h)<>am_ci`h;
+      :(`fc_err; "invalid_arg: cross_validation horizon h (",string[cfg`h],") must match conformal intervals h (",string[am_ci`h],")")]];
+  plvls:$[am_has_ci; 0#0f; lvls];
+  pres:.[am`predict; (f; cfg`h; fctx; plvls); {[e] (`fc_err; e)}];
+  if[(0h=type pres) and (2=count pres) and `fc_err~first pres;
+    if[(not has_fb) or is_fb; :(`fc_err; pres 1)];
+    f:fb[`fit][tr_ctx; fb`opts];
+    am:fb; is_fb:1b;
+    am_ci:cfg`fb_ci; am_has_ci:0<count am_ci;
+    if[(0<count lvls) and not am_has_ci;
+      aim:$[`intervals in key am; am`intervals; `none];
+      if[not (aim~`analytic) or `cs in key f;
+        :(`fc_err; "invalid_arg: model ",(string al)," does not support prediction intervals")]];
+    if[(0<count lvls) and am_has_ci;
+      if[(cfg`h)<>am_ci`h;
+        :(`fc_err; "invalid_arg: cross_validation horizon h (",string[cfg`h],") must match conformal intervals h (",string[am_ci`h],")")]];
+    plvls:$[am_has_ci; 0#0f; lvls];
+    pres:fb[`predict][f; cfg`h; fctx; plvls]];
+  chk:.[.fc._check_ps_pred; (pres; cfg`h; count plvls; al); {[e] (`fc_err; e)}];
+  if[(0h=type chk) and (2=count chk) and `fc_err~first chk; :(`fc_err; chk 1)];
   fv:0#0f;
   if[cfg`want_f;
     ev:.[.fc._eval_fitted_one; (am; f; 0#0f; al); {[e] (`fc_err; e)}];
     if[(0h=type ev) and (2=count ev) and `fc_err~first ev;
       if[(not has_fb) or is_fb; :(`fc_err; ev 1)];
       fnew:fb[`fit][tr_ctx; fb`opts];
-      am:fb;
+      am:fb; is_fb:1b;
+      am_ci:cfg`fb_ci; am_has_ci:0<count am_ci;
+      if[(0<count lvls) and not am_has_ci;
+        aim:$[`intervals in key am; am`intervals; `none];
+        if[not (aim~`analytic) or `cs in key fnew;
+          :(`fc_err; "invalid_arg: model ",(string al)," does not support prediction intervals")]];
+      if[(0<count lvls) and am_has_ci;
+        if[(cfg`h)<>am_ci`h;
+          :(`fc_err; "invalid_arg: cross_validation horizon h (",string[cfg`h],") must match conformal intervals h (",string[am_ci`h],")")]];
+      plvls:$[am_has_ci; 0#0f; lvls];
       pres:fb[`predict][fnew; cfg`h; fctx; plvls];
       ev:.fc._eval_fitted_one[fb; fnew; 0#0f; al]];
     fv:`float$ev`fitted];
-  lo_out:$[0<count lvls; $[has_ci; (); pres`lo]; ()];
-  hi_out:$[0<count lvls; $[has_ci; (); pres`hi]; ()];
-  if[has_ci and 0<count lvls;
-    cs:.[.fc._conformity_scores_core; (am;fb;has_fb;tr_ctx;ci;0b); {[e] (`fc_err; e)}];
+  lo_out:$[0<count lvls; $[am_has_ci; (); pres`lo]; ()];
+  hi_out:$[0<count lvls; $[am_has_ci; (); pres`hi]; ()];
+  if[am_has_ci and 0<count lvls;
+    cs:.[.fc._conformity_scores_core; (am;fb;has_fb;tr_ctx;am_ci;0b); {[e] (`fc_err; e)}];
     if[(0h=type cs) and (2=count cs) and `fc_err~first cs; :(`fc_err; cs 1)];
-    civ:.fc._conformal_apply[pres`mean; cs; lvls; ci`method];
+    civ:.fc._conformal_apply[pres`mean; cs; lvls; am_ci`method];
     lo_out:civ`lo; hi_out:civ`hi];
-  (`fc_ok; `mean`lo`hi`fitted!(pres`mean; lo_out; hi_out; fv))
+  (`fc_ok; `mean`lo`hi`fitted`used_ci!(pres`mean; lo_out; hi_out; fv; am_has_ci))
  };
 
 .fc._cv_series_fwd:{[cfg;i]
@@ -236,7 +275,6 @@
   tr_sv:(cfg`tr_s) i; tr_ev:(cfg`tr_e) i; te_sv:(cfg`te_s) i;
   nw:count tr_sv;
   m:cfg`m; fb:cfg`fb; has_fb:cfg`has_fb; lvls:cfg`lvls; al:m`alias;
-  has_ci:cfg`has_ci; ci:cfg`ci;
   rf_freq:cfg`rf_freq; want_f:cfg`want_f; h:cfg`h;
   cur_f:()!(); cur_am:m; cur_fb:0b;
   outs:enlist (::);
@@ -248,12 +286,33 @@
       fr:.fc._fit_one_series[m;fb;has_fb;tr_ctx];
       if[`fc_err~fr 0; :(`fc_err; fr 1)];
       cur_f:fr 1; cur_fb:fr 2; cur_am:$[cur_fb; fb; m]];
-    if[(0<count lvls) and not has_ci;
+    am_ci:$[cur_fb; cfg`fb_ci; cfg`m_ci];
+    am_has_ci:0<count am_ci;
+    if[(0<count lvls) and not am_has_ci;
       aim:$[`intervals in key cur_am; cur_am`intervals; `none];
       if[not (aim~`analytic) or `cs in key cur_f;
         :(`fc_err; "invalid_arg: model ",(string al)," does not support prediction intervals")]];
-    plvls:$[has_ci; 0#0f; lvls];
-    pres:cur_am[`forward][cur_f; tr_ctx; h; fctx; plvls];
+    if[(0<count lvls) and am_has_ci;
+      if[h<>am_ci`h;
+        :(`fc_err; "invalid_arg: cross_validation horizon h (",string[h],") must match conformal intervals h (",string[am_ci`h],")")]];
+    plvls:$[am_has_ci; 0#0f; lvls];
+    pres:.[cur_am`forward; (cur_f; tr_ctx; h; fctx; plvls); {[e] (`fc_err; e)}];
+    if[(0h=type pres) and (2=count pres) and `fc_err~first pres;
+      if[(not has_fb) or cur_fb; :(`fc_err; pres 1)];
+      cur_f:fb[`fit][tr_ctx; fb`opts];
+      cur_am:fb; cur_fb:1b;
+      am_ci:cfg`fb_ci; am_has_ci:0<count am_ci;
+      if[(0<count lvls) and not am_has_ci;
+        aim:$[`intervals in key cur_am; cur_am`intervals; `none];
+        if[not (aim~`analytic) or `cs in key cur_f;
+          :(`fc_err; "invalid_arg: model ",(string al)," does not support prediction intervals")]];
+      if[(0<count lvls) and am_has_ci;
+        if[h<>am_ci`h;
+          :(`fc_err; "invalid_arg: cross_validation horizon h (",string[h],") must match conformal intervals h (",string[am_ci`h],")")]];
+      plvls:$[am_has_ci; 0#0f; lvls];
+      pres:fb[`forward][cur_f; tr_ctx; h; fctx; plvls]];
+    chk:.[.fc._check_ps_pred; (pres; h; count plvls; al); {[e] (`fc_err; e)}];
+    if[(0h=type chk) and (2=count chk) and `fc_err~first chk; :(`fc_err; chk 1)];
     fv:0#0f;
     if[want_f;
       if[not `fitted in key pres;
@@ -261,14 +320,14 @@
       fv:`float$pres`fitted;
       if[(count tr_ctx`y)<>count fv;
         :(`fc_err; "invalid_arg: model ",(string al)," forward fitted length mismatch")]];
-    lo_out:$[0<count lvls; $[has_ci; (); pres`lo]; ()];
-    hi_out:$[0<count lvls; $[has_ci; (); pres`hi]; ()];
-    if[has_ci and 0<count lvls;
-      cs:.[.fc._conformity_scores_core; (cur_am;fb;has_fb;tr_ctx;ci;0b); {[e] (`fc_err; e)}];
+    lo_out:$[0<count lvls; $[am_has_ci; (); pres`lo]; ()];
+    hi_out:$[0<count lvls; $[am_has_ci; (); pres`hi]; ()];
+    if[am_has_ci and 0<count lvls;
+      cs:.[.fc._conformity_scores_core; (cur_am;fb;has_fb;tr_ctx;am_ci;0b); {[e] (`fc_err; e)}];
       if[(0h=type cs) and (2=count cs) and `fc_err~first cs; :(`fc_err; cs 1)];
-      civ:.fc._conformal_apply[pres`mean; cs; lvls; ci`method];
+      civ:.fc._conformal_apply[pres`mean; cs; lvls; am_ci`method];
       lo_out:civ`lo; hi_out:civ`hi];
-    outs,:enlist `mean`lo`hi`fitted!(pres`mean; lo_out; hi_out; fv);
+    outs,:enlist `mean`lo`hi`fitted`used_ci!(pres`mean; lo_out; hi_out; fv; am_has_ci);
     w+:1];
   (`fc_ok; 1_outs)
  };
@@ -285,7 +344,7 @@
     fvs:`float$raze {[by_i;nw_by_i;ni;w]
       raze {[by_i;nw_by_i;w;i] $[w<nw_by_i i; (by_i[i;w])`fitted; 0#0f]}[by_i;nw_by_i;w] each til ni
      }[by_i;nw_by_i;ni] each til max_w];
-  `mean`lo`hi`fitted!(means;lo;hi;fvs)
+  `mean`lo`hi`fitted`used_ci!(means;lo;hi;fvs;any {x`used_ci} each flat)
  };
 
 .fc._cv_run_refit_ps:{[cfg;nw_by_i;use_p;ch]
@@ -339,6 +398,8 @@
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
+  .fc.validate[not any ({x`alias} each ms) in (ic;tc;`cutoff;yc);
+    "model alias collides with id, time, cutoff, or target column"];
   popts:(`h`n_windows`step_size`test_size`input_size`initial`refit`level`fitted`fallback`threads`chunk`intervals) _ o;
   p:.fc.panel[t;popts];
   req_x:.fc._needs_union[ms;fb;has_fb];
@@ -361,17 +422,29 @@
   eq_nw:1=count distinct nw_by_i;
   nw_common:first nw_by_i;
 
-  if[has_ci;
-    .fc.validate[h=ci`h;
-      "cross_validation horizon h (",string[h],") must match conformal intervals h (",string[ci`h],")"];
-    $[`end~scfg`mode;
-      [ts:scfg`test_size;
-       .fc._validate_conformal_sizes[(p`n)-ts; uids; ci; ts];
-       if[not null scfg`input_size;
-         min_tr:min each tr_e-tr_s;
-         .fc._validate_conformal_sizes[min_tr; uids; ci; 0]]];
-      [min_tr:min each tr_e-tr_s;
-       .fc._validate_conformal_sizes[min_tr; uids; ci; 0]]]];
+  eff_cis:{[has_ci;ci;m] .fc._eff_ci[m;has_ci;ci]}[has_ci;ci] each ms;
+  has_cis:{0<count x} each eff_cis;
+  fb_ci:$[has_fb; .fc._eff_ci[fb;has_ci;ci]; ()!()];
+  if[0<count lvls;
+    {[h;scfg;pn;uids;tr_s;tr_e;mc]
+      .fc.validate[h=mc`h;
+        "cross_validation horizon h (",string[h],") must match conformal intervals h (",string[mc`h],")"];
+      $[`end~scfg`mode;
+        [ts:scfg`test_size;
+         $[not null scfg`input_size;
+           [min_tr:min each tr_e-tr_s;
+            $[all min_tr=pn-ts;
+              .fc._validate_conformal_sizes[pn-ts; uids; mc; ts];
+              [short_e:where (pn-ts)<1+2*mc`h;
+               if[0<count short_e;
+                 .fc.validate[0b;
+                   "Minimum samples for computing prediction intervals are ",string[(1+2*mc`h)+ts],
+                   " (2h + 1 + test_size), series too short: ",", " sv string uids short_e]];
+               .fc._validate_conformal_sizes[min_tr; uids; mc; 0]]]];
+           .fc._validate_conformal_sizes[pn-ts; uids; mc; ts]]];
+        [min_tr:min each tr_e-tr_s;
+         .fc._validate_conformal_sizes[min_tr; uids; mc; 0]]];
+     }[h;scfg;p`n;uids;tr_s;tr_e] each distinct eff_cis where has_cis];
 
   ctxs:.fc._extract_ctxs p;
 
@@ -388,24 +461,33 @@
   j:0;
   while[j<count ms;
     m:ms j; al:m`alias;
-    can_p:(rf`is_true) and eq_nw and (`panel_fit in key m) and `panel_predict in key m;
+    m_ci:eff_cis j;
+    m_has_ci:has_cis j;
+    is_pooled:.fc._is_pooled_model m;
+    can_p:((rf`is_true) or (is_pooled and 1=rf`freq)) and eq_nw and (`panel_fit in key m) and `panel_predict in key m;
+    if[is_pooled;
+      w_cos:sp[`cutoff] group sp`window;
+      .fc.validate[eq_nw and all {1=count distinct x} each value w_cos;
+        "pooled CV requires aligned cutoffs across series"];
+      .fc.validate[can_p; "pooled pipeline requires panel CV with refit:1b or refit:1"]];
     mres:()!();
     done:0b;
     if[can_p;
-      pcfg:`p`ctxs`m`tr_s`tr_e`te_s`h`lvls`want_f`has_ci`ci!(p;ctxs;m;tr_s;tr_e;te_s;h;lvls;want_f;has_ci;ci);
+      pcfg:`p`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`has_ci`ci!(p;ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;m_has_ci;m_ci);
       pr:.fc._cv_run_panel[pcfg; nw_common; use_p; ch];
       if[`fc_ok~pr 0; mres:pr 1; done:1b];
-      if[(not done) and not has_fb; 'pr 1]];
+      if[(not done) and (is_pooled or not has_fb); 'pr 1]];
     if[not done;
-      pscfg:`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`rf_freq`has_ci`ci!(
-        ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;rf`freq;has_ci;ci);
+      pscfg:`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`rf_freq`m_ci`fb_ci!(
+        ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;rf`freq;m_ci;fb_ci);
       mres:$[rf`is_true;
         .fc._cv_run_refit_ps[pscfg; nw_by_i; use_p; ch];
         .fc._cv_run_fwd_ps[pscfg; nw_by_i; use_p; ch]]];
     col_names,:al;
     col_vals,:enlist mres`mean;
     if[0<count lvls;
-      lo_ord:$[has_ci; reverse til count lvls; til count lvls];
+      used_ci:$[`used_ci in key mres; mres`used_ci; m_has_ci];
+      lo_ord:$[used_ci; reverse til count lvls; til count lvls];
       col_names,:.fc._col_lo[al] each lvls lo_ord;
       col_vals,:(mres`lo) lo_ord;
       col_names,:.fc._col_hi[al] each lvls;
@@ -413,6 +495,7 @@
     if[want_f; fv_cols,:enlist mres`fitted];
     j+:1];
 
+  .fc.validate[(count col_names)=count distinct col_names; "CV output column name collision"];
   cv_tbl:flip col_names!col_vals;
   if[not want_f; :cv_tbl];
 

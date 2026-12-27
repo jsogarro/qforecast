@@ -55,6 +55,8 @@
 .tmlf._run_panel:{[panel]
   pnm:panel`name;
   fspecs:panel`feature_specs;
+  .tst.assert["tieout mlf panel ",pnm," feature_specs non-empty"; 0<count fspecs];
+  .tst.assert["tieout mlf panel ",pnm," series non-empty"; 0<count panel`series];
   {[pnm;fspecs;s]
     sid:s`id;
     y:.tmlf._parse_float s`y;
@@ -78,6 +80,7 @@
    }[pnm;fspecs] each panel`series;
  };
 
+.tst.assert["tieout mlf_lag_transforms panels non-empty"; 0<count .tmlf.ref`panels];
 .tmlf._run_panel each .tmlf.ref`panels;
 
 / Future X_df tie-out for LookupLag (repeated and unseen buckets across 8 recursive steps)

@@ -77,6 +77,7 @@
     .fc.robust[(enlist `scale)!enlist `mad]]
  };
 
+.tst.assert["tieout transform scalers non-empty"; 0<count .tt.lt`scalers];
 {[sc]
   nm:sc`name;
   step:.tt._step_for_scaler nm;
@@ -107,6 +108,7 @@
 .tt.dtr_tbl:.tt._make_tbl[.tt.lt`diff_train;.tt.lt`kind];
 .tt.dupd_tbl:.tt._make_tbl[.tt.lt`diff_update;.tt.lt`kind];
 
+.tst.assert["tieout transform diffs non-empty"; 0<count .tt.lt`diffs];
 {[dc]
   nm:dc`name;
   lags:`long$dc`lags;

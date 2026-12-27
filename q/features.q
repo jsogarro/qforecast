@@ -21,7 +21,8 @@
   src_ix:raze {[mn;sz] (mn-sz)+til sz}[max_n] each sizes;
   nt:count t;
   hist_cols:{[nt;all_ix;src_ix;gv] @[nt#0f; all_ix; :; gv src_ix]}[nt;all_ix;src_ix] each cols_g;
-  tr_tbl:flip (cols[t],cnames)!(value flip t),hist_cols;
+  d_tr:(cols t)!value flip t;
+  tr_tbl:flip d_tr,cnames!hist_cols;
   if[0=hl; :`df`future!(tr_tbl; .fc._empty_future t)];
   fut_base:.fc.future_frame[t; hl; (enlist `freq)!enlist freq];
   fut_ix:max_n+til hl;
@@ -38,8 +39,10 @@
  };
 
 .fc.fourier:{[t;freq;season_length;k;h]
+  t:.fc._unenum_id[t; `id];
   .fc._check_table[t;`id;`ds];
   .fc._check_time_compat[type t`ds; freq];
+  .fc._check_no_dups[t`id; t`ds];
   ml:.fc._pos_int[season_length;"season_length"];
   kl:.fc._pos_int[k;"k"];
   hl:.fc._check_nonneg_h h;
@@ -60,8 +63,10 @@
  };
 
 .fc.trend:{[t;freq;h]
+  t:.fc._unenum_id[t; `id];
   .fc._check_table[t;`id;`ds];
   .fc._check_time_compat[type t`ds; freq];
+  .fc._check_no_dups[t`id; t`ds];
   hl:.fc._check_nonneg_h h;
   ix_by_i:.fc._sorted_groups t;
   sizes:count each ix_by_i;
@@ -141,6 +146,7 @@
  };
 
 .fc.time_features:{[t;freq;features;h]
+  t:.fc._unenum_id[t; `id];
   .fc._check_table[t;`id;`ds];
   .fc._check_time_compat[type t`ds; freq];
   hl:.fc._check_nonneg_h h;
@@ -155,9 +161,27 @@
 / ---------------------------------------------------------------------------
 / .fc.future_exog_to_historic and .fc.features
 / ---------------------------------------------------------------------------
+.fc._shift_ds_anchored:{[t;freq;hl]
+  ds:t`ds;
+  if[not (-11h=type freq) and (type ds) in 12 14h;
+    :.fc.step[ds; freq; hl]];
+  mult:.fc._CAL_MULT freq;
+  ix_by_i:.fc._sorted_groups t;
+  sh_list:{[ds;freq;hl;mult;ix]
+    du:ds ix;
+    d0:first du;
+    mo:(`long$(`month$du)-`month$d0) div mult;
+    $[du~.fc.step[d0; freq; mo]; .fc.step[d0; freq; mo+hl]; .fc.step[du; freq; hl]]
+   }[ds;freq;hl;mult] each ix_by_i;
+  @[ds; raze ix_by_i; :; raze sh_list]
+ };
+
 .fc.future_exog_to_historic:{[t;freq;features;h]
+  t:.fc._unenum_id[t; `id];
   .fc._check_table[t;`id;`ds];
   .fc._check_time_compat[type t`ds; freq];
+  if[(14h=type t`ds) and -16h=type freq;
+    .fc.validate[0=(`long$freq) mod .fc._DAY_NS; "freq finer than date"]];
   .fc._check_no_dups[t`id; t`ds];
   hl:.fc._check_nonneg_h h;
   fs:.fc._norm_syms[features;"features"];
@@ -167,8 +191,9 @@
   .fc.validate[0=count miss; "missing feature column(s): ",", " sv string miss];
   if[0=hl; :`df`future!(t; .fc._empty_future t)];
 
-  sh_ds:.fc.step[t`ds; freq; hl];
-  sh_k:`id`ds xkey flip (`id`ds,fs)!(t`id; sh_ds),t each fs;
+  sh_ds:.fc._shift_ds_anchored[t; freq; hl];
+  fvals:{[t;c] v:t c; $[1h=type v; `float$v; v]}[t] each fs;
+  sh_k:`id`ds xkey flip (`id`ds,fs)!(t`id; sh_ds),fvals;
   keep:(cols t) except fs;
   t_drop:flip keep!t each keep;
   tr_tbl:t_drop lj sh_k;
@@ -180,32 +205,42 @@
 .fc._fn_arity:{[f]
   tf:type f;
   if[100h=tf; :count (value f) 1];
+  if[101h=tf; :1];
   if[104h=tf;
     pv:value f;
     f0:first pv;
     args:1_pv;
     a0:.fc._fn_arity f0;
-    :(a0-count args)+sum 101h=type each args];
+    :(a0-count args)+sum (::)~/:args];
   2
  };
 
 .fc._run_feat_step:{[t;hl;step]
-  if[.fc._is_callable step;
+  if[(not (::)~step) and .fc._is_callable step;
     ar:.fc._fn_arity step;
-    :$[ar=2; step[t; hl]; step[t; .fc.freq_infer t`ds; hl]]];
+    .fc.validate[ar in 2 3; "callable feature step must take 2 ([t;h]) or 3 ([t;freq;h]) arguments"];
+    r:$[ar=2; step[t; hl]; step[t; .fc.freq_infer t`ds; hl]];
+    .fc.validate[$[99h=type r; all `df`future in key r; 0b];
+      "callable feature step must return `df`future dictionary"];
+    :r];
   if[step~`trend; :.fc.trend[t; .fc.freq_infer t`ds; hl]];
-  .fc.validate[(99h=type step) and `step in key step;
+  .fc.validate[$[99h=type step; `step in key step; 0b];
     "each feature step must be a callable, `trend, or a step dictionary"];
   nm:step`step;
   freq:$[`freq in key step; step`freq; .fc.freq_infer t`ds];
-  if[nm~`trend; :.fc.trend[t; freq; hl]];
+  if[nm~`trend;
+    .fc._opts[step; `step`freq];
+    :.fc.trend[t; freq; hl]];
   if[nm~`fourier;
+    .fc._opts[step; `step`freq`season_length`k];
     .fc.validate[all `season_length`k in key step; "fourier step requires season_length and k"];
     :.fc.fourier[t; freq; step`season_length; step`k; hl]];
   if[nm~`time_features;
+    .fc._opts[step; `step`freq`features];
     .fc.validate[`features in key step; "time_features step requires features"];
     :.fc.time_features[t; freq; step`features; hl]];
   if[nm~`future_exog_to_historic;
+    .fc._opts[step; `step`freq`features];
     .fc.validate[`features in key step; "future_exog_to_historic step requires features"];
     :.fc.future_exog_to_historic[t; freq; step`features; hl]];
   .fc.validate[0b; "unknown feature step: ",string nm];
@@ -213,6 +248,7 @@
  };
 
 .fc.features:{[t;steps;h]
+  t:.fc._unenum_id[t; `id];
   .fc._check_table[t;`id;`ds];
   hl:.fc._check_nonneg_h h;
   st_list:$[(.fc._is_callable steps) or (-11h=type steps) or 99h=type steps;
@@ -222,17 +258,23 @@
   r0:.fc._run_feat_step[t; hl; first st_list];
   acc_df:r0`df;
   acc_fut:r0`future;
-  orig_cols:cols t;
   i:1;
   while[i<count st_list;
-    ri:.fc._run_feat_step[t; hl; st_list i];
-    fcols:$[0=hl; (cols ri`df) except orig_cols; (cols ri`future) except `id`ds];
-    if[0<count fcols;
-      d_df:(cols acc_df)!value flip acc_df;
-      acc_df:flip d_df,fcols!(ri`df) each fcols;
-      if[0<hl;
+    ri:.fc._run_feat_step[acc_df; hl; st_list i];
+    acc_df:ri`df;
+    if[0<hl;
+      rf:ri`future;
+      .fc.validate[$[98h=type rf; (all `id`ds in cols rf) and (count rf)=count acc_fut; 0b];
+        "feature step future table shape mismatch"];
+      fcols:(cols rf) except `id`ds;
+      if[0<count fcols;
+        .fc._check_no_dups[rf`id; rf`ds];
+        aligned:`id`ds xkey rf;
+        lkp:flip `id`ds!(acc_fut`id; acc_fut`ds);
+        got:aligned lkp;
+        .fc.validate[all (key aligned) in lkp; "feature step future (id, ds) rows do not match future_frame"];
         d_fut:(cols acc_fut)!value flip acc_fut;
-        acc_fut:flip d_fut,fcols!(ri`future) each fcols]];
+        acc_fut:flip d_fut,fcols!got each fcols]];
     i+:1];
   `df`future!(acc_df; acc_fut)
  };

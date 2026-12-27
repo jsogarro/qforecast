@@ -85,6 +85,14 @@
 .tst.assert_equal["simulate seed:0 row count"; count .tsc.s0; 20];
 .tst.assert["simulate seed:0 differs from seed:1"; not (.tsc.s0`naive)~.tsc.s1`naive];
 
+/ Seeded calls do not rewind global PRNG so subsequent unseeded simulations stay distinct
+.fc.simulate[.tsc.m_nv; .tsc.t1; 4; `n_paths`seed!(5; 42)];
+.tsc.u1:.fc.simulate[.tsc.m_nv; .tsc.t1; 4; (enlist `n_paths)!enlist 5];
+.fc.simulate[.tsc.m_nv; .tsc.t1; 4; `n_paths`seed!(5; 99)];
+.tsc.u2:.fc.simulate[.tsc.m_nv; .tsc.t1; 4; (enlist `n_paths)!enlist 5];
+.tst.assert["seeded simulate does not freeze subsequent unseeded draws";
+  not (.tsc.u1`naive)~.tsc.u2`naive];
+
 / Bootstrap distribution default path (no draws) uses empirical residuals
 .tsc.boot:.fc.simulate[.tsc.m_nv; .tsc.t1; 3; `n_paths`seed`error_distribution!(50; 42; `bootstrap)];
 .tsc.r1:1_deltas .tsc.t1`y;
@@ -244,8 +252,11 @@
       .fc.panel[`series; (enlist `id_range)!enlist `s1`s2]; p_rng_exp];
     .tst.assert_equal["panel partitioned ids un-enumerated type 11h"; type p_par_rng`ids; 11h];
 
-    / 4. Mapped partitioned table where virtual `date` IS time_col
+    / 4. Mapped partitioned table where virtual `date` IS time_col (full scan and id_range)
     t_dt:select date:ds, id, y, x1 from t;
+    p_dt_full_exp:.fc.panel[t_dt; (enlist `time_col)!enlist `date];
+    p_dt_full_got:.fc.panel[bydate; (enlist `time_col)!enlist `date];
+    .tst.assert_equal["panel partitioned time_col:`date full scan matches"; p_dt_full_got; p_dt_full_exp];
     p_dt_exp:.fc.panel[select from t_dt where id within `s1`s2; (enlist `time_col)!enlist `date];
     p_dt_got:.fc.panel[bydate; `time_col`id_range!(`date; `s1`s2)];
     .tst.assert_equal["panel partitioned time_col:`date matches"; p_dt_got; p_dt_exp];
@@ -261,9 +272,13 @@
     `ok
    }; (t;sp_path;sp_noslash;p_full_exp;p_rng_exp;p_ids_exp); {[e] (`err; e)}];
 
-  / Restore working directory and clean up temporary HDB
+  / Restore working directory and clean up temporary HDB and root globals
   system "cd ",orig_cwd;
   system "rm -rf ",root;
+  hdb_syms:`sym`date`splay`series`bydate inter key `.;
+  if[0<count hdb_syms; ![`.; (); 0b; hdb_syms]];
   if[not `ok~run_res; 'run_res 1];
  };
 .tsc._test_disk_tables[];
+.tst.assert["disk HDB test cleans up root globals";
+  not any `sym`date`splay`series`bydate in key `.];

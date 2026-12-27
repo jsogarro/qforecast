@@ -271,3 +271,120 @@
 .tst.assert_throws["CV conformal rejects h != intervals.h";
   {.fc.cross_validation[enlist .fc.naive[()!()]; .tcfu.t20;
     `h`n_windows`level`intervals!(3;2;enlist 80f;.tcfu.ci2)]}];
+
+/ ---------------------------------------------------------------------------
+/ 7. Model-level prediction_intervals option on .fc.naive / .fc.seasonal_naive
+/ ---------------------------------------------------------------------------
+.tcfu._test_model_pi:{[]
+  ci2:.tcfu.ci2; t20:.tcfu.t20;
+  m_nv_pi:@[{.fc.naive[`alias`prediction_intervals!(`nv_pi; x)]}; ci2; {(`err; x)}];
+  .tst.assert_equal["naive with prediction_intervals sets intervals:`conformal";
+    $[99h=type m_nv_pi; m_nv_pi`intervals; m_nv_pi]; `conformal];
+  m_nv_nil:@[{.fc.naive[(enlist `prediction_intervals)!enlist (::)]}; ::; {(`err; x)}];
+  .tst.assert_equal["naive with prediction_intervals:: keeps intervals:`analytic";
+    $[99h=type m_nv_nil; m_nv_nil`intervals; m_nv_nil]; `analytic];
+  .tst.assert_throws["naive rejects invalid prediction_intervals";
+    {.fc.naive[(enlist `prediction_intervals)!enlist 42]}];
+
+  m_sn_pi:@[{.fc.seasonal_naive[`season_length`alias`prediction_intervals!(4; `sn_pi; x)]}; ci2; {(`err; x)}];
+  .tst.assert_equal["seasonal_naive with prediction_intervals sets intervals:`conformal";
+    $[99h=type m_sn_pi; m_sn_pi`intervals; m_sn_pi]; `conformal];
+
+  if[not 99h=type m_nv_pi; :()];
+
+  / Mixed analytic + model-level conformal in a single forecast / fit+predict / CV call
+  if[.fc.has `.dist.qnorm;
+    fc_mix:.fc.forecast[(.fc.naive[()!()]; m_nv_pi); t20; 2; (enlist `level)!enlist 80 95];
+    fc_an_only:.fc.forecast[enlist .fc.naive[()!()]; t20; 2; (enlist `level)!enlist 80 95];
+    fc_ci_only:.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `nv_pi]; t20; 2; `level`intervals!(80 95; ci2)];
+    .tst.assert_approx["mixed forecast analytic naive_lo_80 matches standalone";
+      fc_mix`naive_lo_80; fc_an_only`naive_lo_80; 1e-12];
+    .tst.assert_approx["mixed forecast conformal nv_pi_lo_80 matches standalone";
+      fc_mix`nv_pi_lo_80; fc_ci_only`nv_pi_lo_80; 1e-12];
+    fs_mix:.fc.fit[(.fc.naive[()!()]; m_nv_pi); t20; ()!()];
+    pr_mix:.fc.predict[fs_mix; 2; (enlist `level)!enlist 80 95];
+    .tst.assert_equal["mixed fit+predict equals forecast"; pr_mix; fc_mix];
+    cv_mix:.fc.cross_validation[(.fc.naive[()!()]; m_nv_pi); t20; `h`n_windows`level!(2; 2; enlist 80f)];
+    cv_ci_only:.fc.cross_validation[enlist .fc.naive[(enlist `alias)!enlist `nv_pi]; t20; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci2)];
+    .tst.assert_approx["mixed CV conformal nv_pi_lo_80 matches standalone";
+      cv_mix`nv_pi_lo_80; cv_ci_only`nv_pi_lo_80; 1e-12]];
+
+  / Driver opts`intervals overrides model-level prediction_intervals
+  ci2_err:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_error)];
+  fc_ovr:.fc.forecast[enlist m_nv_pi; t20; 2; `level`intervals!(enlist 80f; ci2_err)];
+  fc_err_ref:.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `nv_pi]; t20; 2; `level`intervals!(enlist 80f; ci2_err)];
+  .tst.assert_approx["driver intervals overrides model prediction_intervals";
+    fc_ovr`nv_pi_lo_80; fc_err_ref`nv_pi_lo_80; 1e-12];
+
+  / Fail-fast on mismatched h before .fc.fit runs
+  .tcfu._ff_hits:0;
+  m_cnt:.fc.spec[`cnt_pi;
+    {[ctx;o] .tcfu._ff_hits+:1; enlist[`v]!enlist last ctx`y};
+    {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+    `opts`intervals!((enlist `prediction_intervals)!enlist ci2; `conformal)];
+  .tst.assert_throws["forecast model prediction_intervals fails fast on h mismatch";
+    {[m;t;d] .fc.forecast[enlist m; t; 3; (enlist `level)!enlist 80]}[m_cnt; t20]];
+  .tst.assert_equal["forecast h mismatch does not invoke model fit"; .tcfu._ff_hits; 0];
+
+  / Point-only forecast without level skips conformal calibration on short series
+  t_short:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
+  fc_pt:.[{.fc.forecast[enlist x; y; 2; ()!()]}; (m_nv_pi; t_short); {(`err; x)}];
+  .tst.assert_equal["point-only forecast skips conformal calibration on short series";
+    $[98h=type fc_pt; fc_pt`nv_pi; fc_pt]; 16 16f];
+
+  / Per-series-only model (is_p=0b) with prediction_intervals across forecast, fit+predict, and refit:0b CV
+  m_ps_pi:.fc.spec[`ps_pi;
+    {[ctx;o] enlist[`v]!enlist last ctx`y};
+    {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+    `opts`forward`intervals!(
+      (enlist `prediction_intervals)!enlist ci2;
+      {[f;ctx;h;fc;l] enlist[`mean]!enlist h#last ctx`y};
+      `conformal)];
+  fc_ps:.[{.fc.forecast[enlist x; y; 2; (enlist `level)!enlist 80]}; (m_ps_pi; t20); {(`err; x)}];
+  fc_ps_ref:.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `ps_pi]; t20; 2; `level`intervals!(enlist 80f; ci2)];
+  .tst.assert_equal["per-series model prediction_intervals forecast matches conformal naive"; fc_ps; fc_ps_ref];
+  fs_ps:.fc.fit[enlist m_ps_pi; t20; ()!()];
+  .tst.assert_equal["per-series model prediction_intervals fit+predict equals forecast";
+    .fc.predict[fs_ps; 2; (enlist `level)!enlist 80]; fc_ps_ref];
+  cv_ps0:.[{.fc.cross_validation[enlist x; y; `h`n_windows`refit`level!(2; 2; 0b; enlist 80f)]}; (m_ps_pi; t20); {(`err; x)}];
+  cv_ref0:.fc.cross_validation[enlist .fc.naive[(enlist `alias)!enlist `ps_pi]; t20; `h`n_windows`refit`level`intervals!(2; 2; 0b; enlist 80f; ci2)];
+  .tst.assert_equal["per-series model prediction_intervals refit:0b CV matches conformal naive"; cv_ps0; cv_ref0];
+
+  / Fallback model carrying its own prediction_intervals
+  t12:([] id:12#`s0; ds:2020.01.01+til 12; y:1f+til 12);
+  m_fail:.fc.pipeline[enlist .fc.diff 12; .fc.naive[()!()]];
+  fb_pi:.fc.naive[(enlist `prediction_intervals)!enlist ci2];
+  fc_fb_pi:.[{.fc.forecast[enlist x; y; 2; `level`fallback!(80 95; z)]}; (m_fail; t12; fb_pi); {(`err; x)}];
+  fc_fb_ref:.fc.forecast[enlist .fc.naive[()!()]; t12; 2; `level`intervals!(80 95; ci2)];
+  .tst.assert_equal["fallback with own prediction_intervals forecast matches conformal"; fc_fb_pi; fc_fb_ref];
+  fs_fb_pi:.[{.fc.fit[enlist x; y; (enlist `fallback)!enlist z]}; (m_fail; t12; fb_pi); {(`err; x)}];
+  pr_fb_pi:$[99h=type fs_fb_pi; @[{.fc.predict[x; 2; (enlist `level)!enlist 80 95]}; fs_fb_pi; {(`err; x)}]; fs_fb_pi];
+  .tst.assert_equal["fallback with own prediction_intervals fit+predict matches conformal"; pr_fb_pi; fc_fb_ref];
+  .tst.assert_throws["fallback with own prediction_intervals rejects h mismatch in predict";
+    {[fs;d] .fc.predict[fs; 3; (enlist `level)!enlist 80]}[fs_fb_pi]];
+  t16:([] id:16#`s0; ds:2020.01.01+til 16; y:1f+til 16);
+  m_fail_cv:.fc.pipeline[enlist .fc.diff 15; .fc.naive[()!()]];
+  cv_fb_pi:.[{.fc.cross_validation[enlist x; y; `h`n_windows`level`fallback!(2; 2; 80 95; z)]}; (m_fail_cv; t16; fb_pi); {(`err; x)}];
+  cv_fb_ref:.fc.cross_validation[enlist .fc.naive[()!()]; t16; `h`n_windows`level`intervals!(2; 2; 80 95; ci2)];
+  .tst.assert_equal["fallback with own prediction_intervals CV matches conformal"; cv_fb_pi; cv_fb_ref];
+
+  / Analytic fallback when primary has prediction_intervals (fitted:1b fallback)
+  if[.fc.has `.dist.qnorm;
+    fc_an_fb:.[{.fc.forecast[enlist x; y; 2; `level`fitted`fallback!(80 95; 1b; .fc.naive[()!()])]}; (m_ps_pi; t12); {(`err; x)}];
+    fc_an_ref:.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `ps_pi]; t12; 2; `level`fitted!(80 95; 1b)];
+    .tst.assert_equal["fitted:1b fallback to analytic naive emits analytic intervals, not primary conformal";
+      $[99h=type fc_an_fb; fc_an_fb`forecast; fc_an_fb]; fc_an_ref`forecast]];
+
+  / CV end mode with input_size emits single conformal short-series warning (no duplicates)
+  .fc._warnings:();
+  .fc.cross_validation[enlist .fc.naive[()!()]; .tcfu.t14;
+    `h`n_windows`input_size`level`intervals!(2; 2; 8; enlist 80f; .tcfu.ci_w6)];
+  .tst.assert_equal["CV end mode with input_size emits at most one conformal warning"; count .fc._warnings; 1];
+ };
+.tcfu._test_model_pi[];
+
+/ _quantile_one near-1 boundary does not index out of bounds under kdb+ 4.1 floor tolerance
+.tcfu.q_near1:.fc._quantile_one[`float$til 1047; 1047; 1f - 91 * 2 xexp -53];
+.tst.assert["_quantile_one near-1 is non-null"; not null .tcfu.q_near1];
+.tst.assert_approx["_quantile_one near-1 matches exact linear interpolation";
+  .tcfu.q_near1; 1046f * 1f - 91 * 2 xexp -53; 1e-12];

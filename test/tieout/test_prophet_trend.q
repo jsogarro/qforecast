@@ -114,9 +114,11 @@
  };
 
 .tpt._run_series:{[s]
+  .tst.assert["tieout prophet series models non-empty"; 0<count s`models];
   .tpt._run_model[s`input; s`ds_kind] each s`models;
  };
 
+.tst.assert["tieout prophet series non-empty"; 0<count .tpt.ref`series];
 .tpt._run_series each .tpt.ref`series;
 
 .tpt._run_edge:{[ec]
@@ -151,4 +153,5 @@
   .tst.assert_approx[lbl," init_growth m"; ig`m; `float$exp_ig`m; 1e-12];
  };
 
+.tst.assert["tieout prophet edge_cases non-empty"; 0<count .tpt.ref`edge_cases];
 .tpt._run_edge each .tpt.ref`edge_cases;

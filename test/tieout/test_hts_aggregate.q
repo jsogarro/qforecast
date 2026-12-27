@@ -45,10 +45,7 @@
 .thts._check_mat_approx:{[lbl;got;want;tol]
   .tst.assert_equal[lbl," nrows"; count got; count want];
   if[(count got)=count want;
-    ok:all {[g;w;tol]
-      ((count g)=count w) and all tol>=abs (`float$g)-`float$w
-     }[;;tol]'[got;want];
-    .tst.assert[lbl," entries"; ok]];
+    .tst.assert_approx[lbl," entries"; got; want; tol]];
  };
 
 .thts.ref:.j.k raze read0 `:test/reference/hts_aggregate.json;
@@ -124,4 +121,5 @@
   .thts._check_mat_approx[lbl," _sum_down_t mat"; .hts._sum_down_t[got_s; xam]; {`float$x} each lo`sum_down_t_mat; 1e-12];
  };
 
+.tst.assert["tieout hts_aggregate cases non-empty"; 0<count .thts.ref`cases];
 .thts._run_case each .thts.ref`cases;

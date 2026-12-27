@@ -53,6 +53,10 @@
 .tst.assert_throws["register rejects non-symbol pkg"; {.fc.register["sf";`a;0#`;.tm._ctor_ok]}];
 .tst.assert_throws["register rejects non-symbol name"; {.fc.register[`tm;"a";0#`;.tm._ctor_ok]}];
 .tst.assert_throws["register rejects non-callable ctor"; {.fc.register[`tm;`bad;0#`;42]}];
+.fc._registry:(`.tm.reg_ok`.tm.reg_stub`.tm.reg_late) _ .fc._registry;
+![`.tm; (); 0b; `reg_ok`reg_stub`reg_late inter key `.tm];
+.tst.assert["register tests do not pollute .fc._registry with .tm.reg_*";
+  not any `.tm.reg_ok`.tm.reg_stub`.tm.reg_late in key .fc._registry];
 
 / ---------------------------------------------------------------------------
 / 2. Blocker guard: test_panel_ema_ragged
@@ -456,4 +460,106 @@
 .tst.assert_approx["mixed panel fallback: short series uses Naive";
   (.tm.res_mix`forecast)[`seasonal_naive] where (.tm.res_mix`forecast)[`id]=`short;
   5 5 5f; 1e-12];
+
+/ ---------------------------------------------------------------------------
+/ 6. _z_scores lower-tail precision and scalar-level vector output
+/ ---------------------------------------------------------------------------
+if[.fc.has `.dist.qnorm;
+  .tm.z_hi:@[{.fc._z_scores enlist 100f-2e-14}; ::; {(`err; x)}];
+  .tst.assert["_z_scores near 100 returns finite non-null";
+    $[9h=type .tm.z_hi; (1=count .tm.z_hi) and (not any null .tm.z_hi) and (first .tm.z_hi)>7.5; 0b]];
+  .tm.z_999:.fc._z_scores enlist 99.99999999;
+  .tst.assert_approx["_z_scores 99.99999999 high-tail precision";
+    .tm.z_999; enlist 6.466951182147219; 1e-10];
+  .tm.z_std:.fc._z_scores 80 90 95;
+  .tst.assert_approx["_z_scores 80 90 95";
+    .tm.z_std; 1.2815515655446004 1.6448536269514722 1.959963984540054; 1e-12];
+  .tm.z_sc:.fc._z_scores 80;
+  .tst.assert_equal["_z_scores scalar returns 9h vector"; type .tm.z_sc; 9h];
+  if[9h=type .tm.z_sc;
+    .tst.assert_approx["_z_scores scalar value"; .tm.z_sc; enlist 1.2815515655446004; 1e-12]];
+  .tm.np_sc:.fc._naive_predict[`last`sigma!(10f;1f); 2; ()!(); 80];
+  .tst.assert_equal["_naive_predict scalar level lo is 0h list"; type .tm.np_sc`lo; 0h];
+  .tst.assert_equal["_naive_predict scalar level hi is 0h list"; type .tm.np_sc`hi; 0h];
+
+  / _z_scores empty input, lv < 50, tiny levels (1e-12, 5e-15), and _norm_levels / _lvl_str precision
+  .tst.assert_equal["_z_scores empty vector returns 0#0f"; .fc._z_scores 0#0f; 0#0f];
+  .tst.assert_approx["_z_scores lv < 50 (level 20)"; .fc._z_scores enlist 20f; enlist 0.2533471031357997; 1e-12];
+  .tm.z_tiny:.fc._z_scores 1e-12 5e-15;
+  .tm.z_tiny_exp:(sqrt 2f*acos -1f)*(1e-12 5e-15)%200f;
+  .tst.assert_approx["_z_scores tiny 1e-12 accurate without cancellation";
+    .tm.z_tiny[0]%.tm.z_tiny_exp 0; 1f; 1e-12];
+  .tst.assert_approx["_z_scores tiny 5e-15 non-zero and accurate";
+    .tm.z_tiny[1]%.tm.z_tiny_exp 1; 1f; 1e-12];
+ ];
+
+/ Exact (0, 100) level bound on both engines and \P-free _lvl_str formatting
+.tst.assert_equal["_norm_levels accepts 100f - 2e-14 on both engines";
+  @[{count .fc._norm_levels enlist 100f-2e-14}; ::; {(`err; x)}]; 1];
+.tst.assert_equal["_lvl_str integer 80"; .fc._lvl_str 80f; "80"];
+.tst.assert_equal["_lvl_str integer 95"; .fc._lvl_str 95f; "95"];
+.tst.assert_equal["_lvl_str float 99.5"; .fc._lvl_str 99.5; "99.5"];
+.tst.assert_equal["_lvl_str scientific 1e-5"; .fc._lvl_str 1e-5; "1e-05"];
+.tst.assert_equal["_lvl_str high precision 99.99999999"; .fc._lvl_str 99.99999999; "99.99999999"];
+.tst.assert["_lvl_str distinguishes 99.999999 from 99.99999999";
+  not (.fc._lvl_str 99.999999)~.fc._lvl_str 99.99999999];
+
+/ ---------------------------------------------------------------------------
+/ 7. Phase 3 edge cases: reordered panel_fit ids, predict shape validation,
+/    conformal forecast + fitted:1b, alias/level column collisions, type-safe guards
+/ ---------------------------------------------------------------------------
+/ panel_fit returning reordered st`ids is realigned to panel ids
+.tm.m_reord:.fc.spec[`reord;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  `panel_fit`panel_predict`fitted`intervals!(
+    {[p;o]
+      rev_i:reverse til count p`ids;
+      lv:{[Y;e;i] Y[e;i]}[p`Y]'[(p`start)+(p`n)-1; til count p`ids];
+      fm:flip (flip p`Y) rev_i;
+      `ids`last`fitted!((p`ids) rev_i; lv rev_i; fm)};
+    {[st;h;fc;l] `mean`lo`hi!(h#enlist st`last; (); ())};
+    {[st;l] enlist[`fitted]!enlist st`fitted};
+    `none)];
+.tm.fc_reord:.fc.forecast[enlist .tm.m_reord; .tm.tbase; 2; (enlist `fitted)!enlist 1b];
+.tst.assert_approx["panel_predict realigns reordered st`ids to panel ids";
+  (.tm.fc_reord`forecast)`reord; 5 5 18 18f; 1e-12];
+.tst.assert_approx["fitted_values realigns reordered st`ids to panel ids";
+  (.tm.fc_reord`fitted)`reord; .tm.tbase`y; 1e-12];
+
+/ Per-series predict shape validation
+.tm.m_badmean:.fc.spec[`badmean;
+  {[ctx;o] enlist[`v]!enlist last ctx`y};
+  {[f;h;fc;l] enlist[`mean]!enlist (h+1)#f`v};
+  ()!()];
+.tst.assert_throws["predict rejects per-series wrong mean length";
+  {.fc.forecast[enlist .tm.m_badmean; .tm.tbase; 2; ()!()]}];
+
+/ Conformal model with point-only fitted hook works with forecast[fitted:1b; level:80 95]
+.tm.m_ptfit:.fc.spec[`ptfit;
+  {[ctx;o] `v`fitted!(last ctx`y; prev ctx`y)};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  (enlist `intervals)!enlist `none];
+.tm.t12:([] id:12#`a; ds:2020.01.01+til 12; y:1f+til 12);
+.tm.ci_pt:.fc.conformal[`n_windows`h!(2; 2)];
+.tm.res_ptfit:@[{.fc.forecast[enlist .tm.m_ptfit; .tm.t12; 2; `level`intervals`fitted!(80 95; .tm.ci_pt; 1b)]}; ::; {(`err; x)}];
+.tst.assert["conformal forecast + fitted:1b succeeds for point-only fitted model"; 99h=type .tm.res_ptfit];
+if[99h=type .tm.res_ptfit;
+  .tst.assert_equal["conformal point-only fitted table has no interval cols";
+    cols .tm.res_ptfit`fitted; `id`ds`y`ptfit]];
+
+/ Reject alias colliding with custom id_col/time_col/target_col and generated interval cols
+.tst.assert_throws["forecast rejects alias colliding with custom id_col";
+  {.fc.forecast[enlist .fc.naive[(enlist `alias)!enlist `uid]; .tm.tcust; 2; `id_col`time_col`target_col!`uid`ts`val]}];
+.tst.assert_throws["forecast rejects alias colliding with another model interval col";
+  {.fc.forecast[(.fc.naive[(enlist `alias)!enlist `m]; .fc.naive[(enlist `alias)!enlist `m_lo_80]);
+    .tm.tbase; 2; (enlist `level)!enlist enlist 80f]}];
+.tst.assert["_lvl_str does not round 100f - 2e-14 to 100";
+  not "100"~.fc._lvl_str 100f-2e-14];
+.tst.assert["_lvl_str distinguishes adjacent levels near 100";
+  not (.fc._lvl_str 100f-2e-14)~.fc._lvl_str 100f-4e-14];
+
+/ Short-circuiting guards raise invalid_arg (not 'type) on non-dict inputs
+.tst.assert_throws["predict rejects non-dict fs with invalid_arg"; {.fc.predict[42; 2; ()!()]}];
+.tst.assert_throws["fitted_values rejects non-dict with invalid_arg"; {.fc.fitted_values 42}];
 

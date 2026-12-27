@@ -25,13 +25,21 @@
 .bm.threads:system "s";
 
 .bm._env_long:{[nm;def]
-  v:getenv nm;
-  $[0<count v; "J"$v; def]
+  v:trim getenv nm;
+  if[0=count v; :def];
+  r:"J"$v;
+  if[(null r) or r<=0; -2 "ERROR: invalid ",string[nm],": ",v; exit 1];
+  r
  };
 
 .bm._env_longs:{[nm;def]
-  v:getenv nm;
-  $[0<count v; "J"$" " vs v; def]
+  v:trim getenv nm;
+  if[0=count v; :def];
+  toks:" " vs v;
+  toks:toks where 0<count each toks;
+  r:"J"$toks;
+  if[(0=count r) or (any null r) or any r<=0; -2 "ERROR: invalid ",string[nm],": ",v; exit 1];
+  r
  };
 
 .bm.ns:.bm._env_longs[`BENCH_NS; 1000 10000 100000];
@@ -64,7 +72,6 @@
 
 .bm._run_n:{[n]
   t:.bm._make_data[n; .bm.T];
-  p:.fc.panel[t; (enlist `freq)!enlist 1D00:00:00];
   m_nv:.fc.naive[()!()];
   m_sn:.fc.seasonal_naive[(enlist `season_length)!enlist 12];
   m_nv_ps:(`panel_fit`panel_predict) _ m_nv;
@@ -80,22 +87,38 @@
 
   / Per-series path benchmarks up to max_ps_n (memory ceiling documented in README)
   if[n<=.bm.max_ps_n;
+    p:.fc.panel[t; (enlist `freq)!enlist 1D00:00:00];
     .bm._add[n; `naive; `per_series;
       .bm._time_sec {[m;t;h;o;d] .fc.forecast[m;t;h;o]}[m_nv_ps;t;.bm.H;fopts]];
     .bm._add[n; `seasonal_naive; `per_series;
       .bm._time_sec {[m;t;h;o;d] .fc.forecast[m;t;h;o]}[m_sn_ps;t;.bm.H;fopts]];
-    / Compare .fc._ema_panel against per-series unpadded ema
+    / Compare .fc._ema_panel against per-series unpadded ema extracting each series slice inside the timer
     .bm._add[n; `ema; `panel_slice;
       .bm._time_sec {[p;d] .fc._ema_panel[0.3;p]}[p]];
-    ys:flip p`Y;
     .bm._add[n; `ema; `per_series;
-      .bm._time_sec {[ys;use_p;ch;d] .fc._map_chunked[ema[0.3;]; ys; use_p; ch]}[ys;use_p;.bm.chunk]]];
+      .bm._time_sec {[p;use_p;ch;d]
+        Y:p`Y; stv:p`start; nv:p`n; ni:count p`ids;
+        .fc._map_chunked[{[Y;stv;nv;i]
+          y:Y[(stv i)+til nv i; i];
+          fn:first where not null y;
+          $[null fn; (nv i)#0n; (fn#0n),ema[0.3; fn _ y]]
+         }[Y;stv;nv]; til ni; use_p; ch]
+       }[p;use_p;.bm.chunk]]];
 
   / Release memory between scales
   .Q.gc[];
  };
 
+.bm._warmup:{[]
+  tw:.bm._make_data[16; 24];
+  fo:`freq`threads`chunk!(1D00:00:00; 0b; 8);
+  .fc.forecast[.fc.naive[()!()]; tw; 4; fo];
+  .fc.forecast[.fc.seasonal_naive[(enlist `season_length)!enlist 12]; tw; 4; fo];
+ };
+
 -1 "=== qforecast Benchmarks (T=",string[.bm.T],", h=",string[.bm.H],", engine=",string[.bm.engine],", threads=",string[.bm.threads],") ===";
-.bm._run_n each .bm.ns;
+.bm._res:@[{.bm._warmup[]; .bm._run_n each .bm.ns; `ok}; ::; {[e] (`err; e)}];
+if[not `ok~.bm._res; -2 "ERROR: benchmark failed: ",.bm._res 1; exit 1];
 show .bm.rows;
+-1 "BENCH OK";
 exit 0;

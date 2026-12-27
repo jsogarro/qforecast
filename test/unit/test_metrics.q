@@ -104,8 +104,9 @@
 .tu.crps_yq:(-1 -2f; 1 2f);
 .tu.crps_qs:0.1 0.9;
 .tu.crps_exp:(2f*.fcm.mqloss[.tu.crps_y;.tu.crps_yq;.tu.crps_qs]*2f)%2.220446049250313e-16;
+.tu.crps_got:.fcm.scaled_crps[.tu.crps_y;.tu.crps_yq;.tu.crps_qs];
 .tst.assert["scaled_crps all-zero actuals matches 2*mql*n/eps";
-  1e-12>=abs (.fcm.scaled_crps[.tu.crps_y;.tu.crps_yq;.tu.crps_qs]-.tu.crps_exp)%.tu.crps_exp];
+  (not null .tu.crps_got) and 1e-12>=abs (.tu.crps_got-.tu.crps_exp)%.tu.crps_exp];
 
 / winkler crossing quantiles and invalid level
 .tst.assert_approx["winkler crossing quantiles matches utilsforecast";
@@ -223,3 +224,75 @@
   {.fc.evaluate[.tu.et; `mae; `agg`weights!(`weighted_mean; ([] id:`a`b; weight:1 -1f))]}];
 .tst.assert_throws["evaluate rejects unknown agg";
   {.fc.evaluate[.tu.et; `mae; (enlist `agg)!enlist `bogus]}];
+
+/ Multi-cutoff unsorted evaluate with train slicing and weighted_mean aggregation
+.tu.ecv:([]
+  id:`b`a`b`a`b`a`b`a;
+  ds:4 4 3 3 2 2 1 1;
+  cutoff:2 2 2 2 0 0 0 0;
+  y:24 12 22 10 20 8 18 6f;
+  m1:23 13 21 9 19 9 19 5f);
+.tu.ecv_tr:([]
+  id:`b`b`b`b`b`a`a`a`a`a;
+  ds:2 1 0 -1 -2 2 1 0 -1 -2;
+  y:20 18 16 14 12 8 6 4 2 0f);
+.tu.ecv_res:.fc.evaluate[.tu.ecv; (`mae; `name`seasonality!(`mase; 1)); (enlist `train)!enlist .tu.ecv_tr];
+.tst.assert_equal["evaluate multi-cutoff unsorted order (cutoff, id)";
+  .tu.ecv_res`id; `a`b`a`b`a`b`a`b];
+.tst.assert_equal["evaluate multi-cutoff cutoffs sorted";
+  .tu.ecv_res`cutoff; 0 0 2 2 0 0 2 2];
+.tst.assert_approx["evaluate multi-cutoff mase values";
+  (.tu.ecv_res`m1) where (.tu.ecv_res`metric)=`mase; 0.5 0.5 0.5 0.5; 1e-12];
+.tu.ecv_w:.fc.evaluate[.tu.ecv; `mae; `agg`weights!(`weighted_mean; `auto)];
+.tst.assert_equal["evaluate multi-cutoff weighted_mean cutoffs"; .tu.ecv_w`cutoff; 0 2];
+.tst.assert_approx["evaluate multi-cutoff weighted_mean mae"; .tu.ecv_w`m1; 1 1f; 1e-12];
+
+/ tweedie_deviance allows 0n predictions without throwing
+.tst.assert_approx["tweedie_deviance allows 0n prediction";
+  .fcm.tweedie_deviance[1 2f; 0n 2f; 1.5]; .fcm.tweedie_deviance[enlist 2f; enlist 2f; 1.5]; 1e-12];
+
+/ evaluate validates cutoff_col, promotes compatible int/long & date/timestamp, and guards empty train slice
+.tst.assert_throws["evaluate rejects null cutoff_col";
+  {.fc.evaluate[([] id:`a`a; ds:1 2; cutoff:0 0N; y:1 2f; m1:1 2f); `mae; ()!()]}];
+.tst.assert_throws["evaluate rejects symbol cutoff_col";
+  {.fc.evaluate[([] id:`a`a; ds:1 2; cutoff:`c1`c1; y:1 2f; m1:1 2f); `mae; ()!()]}];
+.tu.ev_i32:([] id:`a`a; ds:3 4; cutoff:2 2i; y:10 12f; m1:9 13f);
+.tu.tr_i64:([] id:`a`a`a; ds:0 1 2; y:4 6 8f);
+.tst.assert_approx["evaluate promotes int cutoff vs long train ds";
+  (.fc.evaluate[.tu.ev_i32; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_i64])`m1; enlist 0.5; 1e-12];
+.tu.ev_dt:([] id:`a`a; ds:2020.01.04 2020.01.05; cutoff:2020.01.03 2020.01.03; y:10 12f; m1:9 13f);
+.tu.tr_ts:([] id:`a`a`a; ds:`timestamp$2020.01.01 2020.01.02 2020.01.03; y:4 6 8f);
+.tst.assert_approx["evaluate promotes date cutoff vs timestamp train ds";
+  (.fc.evaluate[.tu.ev_dt; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_ts])`m1; enlist 0.5; 1e-12];
+.tst.assert_throws["evaluate rejects incompatible cutoff vs train ds types";
+  {.fc.evaluate[([] id:`a`a; ds:3 4; cutoff:2020.01.01 2020.01.01; y:10 12f; m1:9 13f);
+    `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_i64]}];
+.tu.tr_late:([] id:`a`a; ds:3 4; y:10 12f);
+.tst.assert["evaluate returns 0n for scaled metric when cutoff precedes all train rows";
+  all null (.fc.evaluate[.tu.ev_i32; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_late])`m1];
+.tst.assert["evaluate returns 0n for spis when cutoff precedes all train rows";
+  all null (.fc.evaluate[.tu.ev_i32; `spis; (enlist `train)!enlist .tu.tr_late])`m1];
+
+/ Phase 3 edge cases: \P-independent quantile label, enumerated id in evaluate, scaled_crps long-table null-y
+.tu._test_eval_p3:{[]
+  p0:system "P";
+  t99:flip (`id`ds`y`m1,(`$"m1_lo_99.5"),`$"m1_hi_99.5")!(`a`a; 1 2; 10 12f; 9 13f; 7 10f; 11 16f);
+  system "P 2";
+  r:.fc.evaluate[t99; `quantile_loss; (enlist `level)!enlist enlist 99.5];
+  system "P ",string p0;
+  .tst.assert_equal["evaluate quantile_loss label is \\P-independent";
+    distinct r`metric; `quantile_loss_q0.0025`quantile_loss_q0.9975];
+  qfc_ev_sym::`a`b;
+  t_en:update id:`qfc_ev_sym$id from .tu.et;
+  tr_en:update id:`qfc_ev_sym$id from .tu.etr;
+  re:@[{.fc.evaluate[x; `mae`mase; `train`seasonality!(y; 1)]}[t_en]; tr_en; {(`err; x)}];
+  ![`.; (); 0b; enlist `qfc_ev_sym];
+  .tst.assert["evaluate accepts enumerated id in df and train"; 98h=type re];
+  / Long-table scaled_crps with a null y row uses total group length (matching utilsforecast 0.2.17)
+  t_crps:([] id:3#`a; ds:1 2 3; y:10 0n 20f; m1:10 15 20f; m1_lo_80:9 14 19f; m1_hi_80:11 16 21f);
+  r_crps:.fc.evaluate[t_crps; `scaled_crps; (enlist `level)!enlist enlist 80f];
+  exp_crps:(2f*(.fcm.mqloss[10 0n 20f; (9 14 19f; 11 16 21f); 0.1 0.9])*3f)%(30f+.fcm._EPS);
+  .tst.assert_approx["evaluate scaled_crps long-table uses count y matching utilsforecast";
+    first r_crps`m1; exp_crps; 1e-12];
+ };
+.tu._test_eval_p3[];

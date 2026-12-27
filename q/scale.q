@@ -30,7 +30,7 @@
  };
 
 .fc._with_seed:{[s;fn]
-  s0:system "S";
+  s0:1i+first 1?2147483645i;
   r:.[{[ns;fn] system "S ",string ns; (`ok; fn[::])}; (.fc._norm_seed s; fn); {[e] (`err; e)}];
   system "S ",string s0;
   if[`err~first r; 'r 1];
@@ -168,6 +168,7 @@
 
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  .fc.validate[not any als in (ic; tc; `sample_id); "model alias collides with output column"];
   popts:(`X`n_paths`seed`draws`error_distribution`error_params`threads`chunk) _ o;
   p:.fc.panel[t;popts];
   req_x:.fc._needs_union[ms;()!();0b];
@@ -197,13 +198,13 @@
     .fc._with_seed[seed_v; {[ni;d] 1+ni?2147483645}[ni]];
     ni#0N];
 
-  / Pre-draw uniforms on the main thread when peach workers + seed are both active
-  / so workers never invoke system "S" and match sequential seeded output identically.
-  need_pre_u:(not has_draws) and has_seed and use_p and 0<system "s";
+  / Pre-draw uniforms on the main thread when peach workers or seed are active
+  / so workers never invoke system "S" and unseeded workers draw distinct paths per model.
+  need_pre_u:(not has_draws) and (has_seed or (use_p and 0<>system "s"));
   u_len:$[dist~`normal; 2*np*hl; np*hl];
-  u_by_i:$[need_pre_u;
+  seeded_u:$[need_pre_u and has_seed;
     {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
-    ni#enlist (::)];
+    ()];
 
   ctxs:.fc._extract_ctxs p;
   out_ids:raze (np*hl)#/:uids;
@@ -218,6 +219,9 @@
     ps:.fc._fit_per_series[m; ()!(); 0b; ctxs; use_p; ch];
     fst:ps`fitted;
     dm:$[has_draws; d_by_m j; ni#enlist (::)];
+    u_by_i:$[not need_pre_u; ni#enlist (::);
+      has_seed; seeded_u;
+      {[ul;i] ul?1f}[u_len] each til ni];
     scfg:(m; fst; fds_per_id; fx`per_id; hl; np; dm; gseeds; dist; eparams; u_by_i; al);
     sim_per_i:.fc._map_chunked[
       {[c;i]

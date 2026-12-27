@@ -261,3 +261,55 @@
   {.fc.to_ref_names ([] id:`a`b; unique_id:`a`b; ds:1 2)}];
 .tst.assert_throws["from_ref_names rejects id/unique_id collision";
   {.fc.from_ref_names ([] id:`a`b; unique_id:`a`b; ds:1 2)}];
+
+/ ---------------------------------------------------------------------------
+/ 10. In-memory table with enumerated id column (without ids/id_range)
+/ ---------------------------------------------------------------------------
+.tu._test_enum_id:{[]
+  qfc_enum_sym::`s0`s1;
+  t_plain:([] id:`s0`s0`s1`s1; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 2 10 20f);
+  t_enum:([] id:`qfc_enum_sym$`s0`s0`s1`s1; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 2 10 20f);
+  r:@[{.fc.panel[x; ()!()]}; t_enum; {(`err; x)}];
+  r_grid:@[{.fc.id_time_grid[x; 1D00:00:00; ()!()]}; t_enum; {(`err; x)}];
+  r_fill:@[{.fc.fill_gaps[x; 1D00:00:00; ()!()]}; t_enum; {(`err; x)}];
+  r_fut:@[{.fc.future_frame[x; 2; (enlist `freq)!enlist 1D00:00:00]}; t_enum; {(`err; x)}];
+  t_ex_p:update x1:10 20 30 40f from t_plain;
+  t_ex_e:update x1:10 20 30 40f from t_enum;
+  x_fut_p:([] id:`s0`s0`s1`s1; ds:2020.01.03 2020.01.04 2020.01.03 2020.01.04; x1:5 6 7 8f);
+  x_fut_e:([] id:`qfc_enum_sym$`s0`s0`s1`s1; ds:2020.01.03 2020.01.04 2020.01.03 2020.01.04; x1:5 6 7 8f);
+  m_ex:.fc.spec[`ex_en; {[c;o] enlist[`v]!enlist last c`y}; {[f;h;fc;l] enlist[`mean]!enlist (h#f`v)+(fc`X)`x1}; (enlist `needs)!enlist enlist `x1];
+  fc_ex_e:.[{.fc.forecast[enlist x; y; 2; (enlist `X)!enlist z]}; (m_ex; t_ex_e; x_fut_e); {(`err; x)}];
+  fc_ex_p:.fc.forecast[enlist m_ex; t_ex_p; 2; (enlist `X)!enlist x_fut_p];
+  ![`.; (); 0b; enlist `qfc_enum_sym];
+  .tst.assert_equal["panel un-enumerates in-memory enumerated id column";
+    r; .fc.panel[t_plain; ()!()]];
+  if[99h=type r;
+    .tst.assert_equal["panel un-enumerated ids type 11h"; type r`ids; 11h]];
+  .tst.assert_equal["id_time_grid accepts enumerated id column";
+    r_grid; .fc.id_time_grid[t_plain; 1D00:00:00; ()!()]];
+  .tst.assert_equal["fill_gaps accepts enumerated id column";
+    r_fill; .fc.fill_gaps[t_plain; 1D00:00:00; ()!()]];
+  .tst.assert_equal["future_frame accepts enumerated id column";
+    r_fut; .fc.future_frame[t_plain; 2; (enlist `freq)!enlist 1D00:00:00]];
+  .tst.assert_equal["forecast accepts enumerated future X id column"; fc_ex_e; fc_ex_p];
+ };
+.tu._test_enum_id[];
+
+/ _is_level accepts scientific notation levels emitted by _lvl_str
+.tst.assert_equal["_is_level accepts 1e-05"; .fc._is_level "1e-05"; 1b];
+.tst.assert_equal["_is_level accepts 2.5E-06"; .fc._is_level "2.5E-06"; 1b];
+.tst.assert_equal["_is_level rejects 1e"; .fc._is_level "1e"; 0b];
+.tst.assert_equal["_is_level rejects 1e+"; .fc._is_level "1e+"; 0b];
+.tst.assert_equal["_is_level rejects e-05"; .fc._is_level "e-05"; 0b];
+.tst.assert_equal["_is_level rejects 1e-05e2"; .fc._is_level "1e-05e2"; 0b];
+.tst.assert_equal["to_ref_names converts scientific-notation level col";
+  .fc.to_ref_names `$"naive_lo_1e-05"; `$"naive-lo-1e-05"];
+.tst.assert_equal["from_ref_names converts scientific-notation level col";
+  .fc.from_ref_names `$"naive-lo-1e-05"; `$"naive_lo_1e-05"];
+
+/ Phase 3 edge case: 6h int ds wide range widens to long before subtraction (no 32-bit overflow)
+.tu.t_i32_wide:([] id:`a`a; ds:(-2000000000i; 2000000000i); y:1 2f);
+.tst.assert_equal["freq_infer widens 6h int ds before subtraction";
+  .fc.freq_infer .tu.t_i32_wide`ds; 4000000000];
+.tst.assert_equal["_range widens 6h int ds before subtraction";
+  .fc._range[-2000000000i; 2000000000i; 2000000000]; -2000000000 0 2000000000i];

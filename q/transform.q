@@ -90,7 +90,11 @@
   v:.fc._valid_vals[yv; s`skipna];
   if[(0=count v) or any null v; :`offset`scale!(0n;0n)];
   st:s`step;
-  if[st~`standard; :`offset`scale!(avg v; dev v)];
+  if[st~`standard;
+    if[0f=(max v)-min v; :`offset`scale!(first v; 0f)];
+    m:avg v;
+    d:v-m;
+    :`offset`scale!(m; sqrt avg d*d)];
   if[st~`minmax;
     mn:min v;
     :`offset`scale!(mn; (max v)-mn)];
@@ -135,9 +139,9 @@
  };
 
 .fc._diff_fit_one:{[lags;yv]
-  n:count yv; tot:sum lags;
-  .fc.validate[n>=tot;
-    "series length (",string[n],") must be >= sum of lags (",string[tot],")"];
+  n_eff:count .fc._valid_vals[yv; 0b]; tot:sum lags;
+  .fc.validate[n_eff>=tot;
+    "series length (",string[n_eff],") must be >= sum of lags (",string[tot],")"];
   cur:yv;
   tails:enlist (::);
   pres:enlist (::);
@@ -168,7 +172,7 @@
   `y`st!(cur; `lags`tails`pre!(lags; 1_new_tails; 1_new_pres))
  };
 
-.fc._diff_inv_one:{[st;yf;is_fitted]
+.fc._diff_inv_one:{[st;yf;is_fitted;pos]
   lags:st`lags; tails:st`tails; pres:st`pre;
   cur:yf;
   k:(count lags)-1;
@@ -177,7 +181,9 @@
     cur:$[is_fitted;
       [pr:pres k;
        adds:d xprev pr;
-       if[(count adds)>count cur; adds:(neg count cur)#adds];
+       adds:$[not (::)~pos; adds pos;
+         (count adds)>count cur; (neg count cur)#adds;
+         adds];
        cur+adds];
       .fc._inv_diff_one[tails k; cur]];
     k-:1];
@@ -205,10 +211,10 @@
   `y`st!(.fc._scaler_apply[state; ynew]; state)
  };
 
-.fc._local_inv_one:{[s;state;yv;is_fitted]
+.fc._local_inv_one:{[s;state;yv;is_fitted;pos]
   st:s`step;
   if[st~`log; :exp yv];
-  if[st~`diff; :.fc._diff_inv_one[state; yv; is_fitted]];
+  if[st~`diff; :.fc._diff_inv_one[state; yv; is_fitted; pos]];
   .fc._scaler_inv[state; yv]
  };
 
@@ -241,7 +247,7 @@
   `ys`states!(cur; 1_states)
  };
 
-.fc._steps_inv_panel:{[steps;states;uids;ys;is_fitted]
+.fc._steps_inv_panel_pos:{[steps;states;uids;ys;is_fitted;pos_list]
   cnts:count each ys;
   cur:ys;
   j:(count steps)-1;
@@ -252,9 +258,13 @@
        out:`float$s[`inverse][st; flat];
        .fc.validate[(count out)=count flat; "global inverse returned wrong length"];
        cur:.fc._split_by_cnts[out; cnts]];
-      [cur:{[s;st;is_f;u;v] .fc._local_inv_one[s; st u; v; is_f]}[s;st;is_fitted]'[uids; cur]]];
+      [cur:{[s;st;is_f;u;v;ps] .fc._local_inv_one[s; st u; v; is_f; ps]}[s;st;is_fitted]'[uids; cur; pos_list]]];
     j-:1];
   cur
+ };
+
+.fc._steps_inv_panel:{[steps;states;uids;ys;is_fitted]
+  .fc._steps_inv_panel_pos[steps; states; uids; ys; is_fitted; (count uids)#enlist (::)]
  };
 
 / ---------------------------------------------------------------------------
@@ -266,8 +276,9 @@
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
+  t:.fc._unenum_id[t; ic];
   .fc._check_table[t;ic;tc];
-  .fc.validate[(-11h=type yc) and yc in cols t; "missing target_col: ",string yc];
+  .fc.validate[$[-11h=type yc; yc in cols t; 0b]; "missing target_col: ",string yc];
   .fc.validate[(type t yc) in 5 6 7 8 9h; "target column must be numeric"];
   .fc._check_no_dups[t ic; t tc];
 
@@ -276,16 +287,17 @@
   ds:t tc; yv:`float$t yc;
   ix_by_i:{[ds;ix] ix iasc ds ix}[ds] each g uids;
   ys:{[yv;ix] yv ix}[yv] each ix_by_i;
+  ds_by_i:{[ds;ix] ds ix}[ds] each ix_by_i;
 
   res:.fc._steps_fit_panel[ns; uids; ys];
   y_out:@[count[t]#0f; raze ix_by_i; :; raze res`ys];
   cs:cols t;
   t_out:flip cs!@[value flip t; cs?yc; :; y_out];
-  `data`state`steps`ids`id_col`time_col`target_col!(t_out; res`states; ns; uids; ic; tc; yc)
+  `data`state`steps`ids`id_col`time_col`target_col`ds_by_id!(t_out; res`states; ns; uids; ic; tc; yc; uids!ds_by_i)
  };
 
 .fc._check_tf:{[tf]
-  .fc.validate[(99h=type tf) and all `data`state`steps`ids`id_col`time_col`target_col in key tf;
+  .fc.validate[$[99h=type tf; all `data`state`steps`ids`id_col`time_col`target_col in key tf; 0b];
     "tf must be a fitted transform dictionary from .fc.tfm_fit_transform"];
   tf
  };
@@ -295,19 +307,36 @@
   o:.fc._opts[opts;`cols`fitted];
   is_f:.fc._opt_bool[o;`fitted;0b];
   ic:tf`id_col; tc:tf`time_col;
-  .fc.validate[(98h=type t) and 0<count t; "input must be a non-empty unkeyed table"];
+  t:.fc._unenum_id[t; ic];
+  .fc.validate[$[98h=type t; 0<count t; 0b]; "input must be a non-empty unkeyed table"];
   .fc.validate[(ic in cols t) and 11h=type t ic; "missing or invalid id column: ",string ic];
   .fc.validate[all (t ic) in tf`ids; "unknown id in tfm_inverse"];
   inv_cols:$[`cols in key o;
     .fc._norm_syms[o`cols;"cols"];
-    (cols t) except ic,tc,`cutoff];
+    (cols t) except ic,tc,`cutoff,`sample_id];
   .fc.validate[(0<count inv_cols) and all inv_cols in cols t; "invalid inverse column(s)"];
 
-  g:group t ic;
-  uids:asc key g;
   has_tc:tc in cols t;
-  ix_by_i:$[has_tc; {[ds;ix] ix iasc ds ix}[t tc] each g uids; g uids];
+  has_sid:`sample_id in cols t;
+  uids:0#`;
+  ix_by_i:();
+  $[has_sid;
+    [g:group flip `s`i!(t`sample_id; t ic);
+     ks:asc key g;
+     uids:ks`i;
+     ix_by_i:$[has_tc; {[ds;ix] ix iasc ds ix}[t tc] each g ks; g ks]];
+    [g:group t ic;
+     uids:asc key g;
+     ix_by_i:$[has_tc; {[ds;ix] ix iasc ds ix}[t tc] each g uids; g uids]]];
   all_ix:raze ix_by_i;
+  pos_list:$[is_f and has_tc and `ds_by_id in key tf;
+    {[ds;db;u;ix]
+      hds:db u;
+      ps:hds?ds ix;
+      .fc.validate[all ps<count hds; "unknown ds in tfm_inverse fitted:1b"];
+      ps
+     }[t tc; tf`ds_by_id]'[uids; ix_by_i];
+    (count uids)#enlist (::)];
 
   cs:cols t;
   cvals:value flip t;
@@ -317,7 +346,7 @@
     cv:`float$t cn;
     .fc.validate[(type t cn) in 5 6 7 8 9h; "inverse column must be numeric: ",string cn];
     vals:{[cv;ix] cv ix}[cv] each ix_by_i;
-    inv_vals:.fc._steps_inv_panel[tf`steps; tf`state; uids; vals; is_f];
+    inv_vals:.fc._steps_inv_panel_pos[tf`steps; tf`state; uids; vals; is_f; pos_list];
     cvals[cs?cn]:@[count[t]#0f; all_ix; :; raze inv_vals];
     k+:1];
   flip cs!cvals
@@ -326,6 +355,7 @@
 .fc.tfm_update:{[tf;tnew]
   .fc._check_tf tf;
   ic:tf`id_col; tc:tf`time_col; yc:tf`target_col;
+  tnew:.fc._unenum_id[tnew; ic];
   .fc._check_table[tnew;ic;tc];
   .fc.validate[yc in cols tnew; "missing target_col: ",string yc];
   .fc.validate[(type tnew yc) in 5 6 7 8 9h; "target column must be numeric"];
@@ -336,6 +366,7 @@
   uids:asc key g;
   ix_by_i:{[ds;ix] ix iasc ds ix}[tnew tc] each g uids;
   ys:{[yv;ix] yv ix}[`float$tnew yc] each ix_by_i;
+  ds_new:{[ds;ix] ds ix}[tnew tc] each ix_by_i;
   cnts:count each ys;
 
   steps:tf`steps;
@@ -360,15 +391,22 @@
   y_out:@[count[tnew]#0f; raze ix_by_i; :; raze cur];
   cs:cols tnew;
   t_out:flip cs!@[value flip tnew; cs?yc; :; y_out];
-  `data`state`steps`ids`id_col`time_col`target_col!(t_out; 1_new_states; steps; tf`ids; ic; tc; yc)
+  out:`data`state`steps`ids`id_col`time_col`target_col!(t_out; 1_new_states; steps; tf`ids; ic; tc; yc);
+  if[`ds_by_id in key tf;
+    db:tf`ds_by_id;
+    out[`ds_by_id]:db,uids!{[db;u;dn] (db u),dn}[db]'[uids; ds_new]];
+  out
  };
 
 / ---------------------------------------------------------------------------
 / .fc.pipeline[steps;model] — Invertible transform wrapper around any model spec
 / ---------------------------------------------------------------------------
-.fc._pipe_drop:{[yv]
-  fn:first where not null yv;
-  $[null fn; 0; fn]
+.fc._pipe_drop:{[yv_in;yt]
+  fn:first where not null yt;
+  if[null fn;
+    .fc.validate[all null yv_in; "series has no non-null observations after transform"];
+    :0];
+  fn
  };
 
 .fc._pipe_trim_ctx:{[ctx;yv;drop]
@@ -379,14 +417,17 @@
  };
 
 .fc._pipe_order_bounds:{[lo_v;hi_v]
-  (lo_v&hi_v; lo_v|hi_v)
+  bad:(null lo_v) or null hi_v;
+  if[-1h=type bad; :$[bad; (0n;0n); (lo_v&hi_v; lo_v|hi_v)]];
+  (?[bad;0n;lo_v&hi_v]; ?[bad;0n;lo_v|hi_v])
  };
 
 .fc._pipe_fit:{[steps;m;ctx;opts]
   u:ctx`id;
-  res:.fc._steps_fit_panel[steps; enlist u; enlist `float$ctx`y];
+  yv_in:`float$ctx`y;
+  res:.fc._steps_fit_panel[steps; enlist u; enlist yv_in];
   yt:first res`ys;
-  drop:.fc._pipe_drop yt;
+  drop:.fc._pipe_drop[yv_in; yt];
   tctx:.fc._pipe_trim_ctx[ctx; yt; drop];
   inner_f:m[`fit][tctx; m`opts];
   `id`inner`tf_states`drop`n!(u; inner_f; res`states; drop; count ctx`y)
@@ -411,12 +452,18 @@
   ys:{[Y;s;n;i] `float$Y[s+til n; i]}[Y]'[stv; nv; til ni];
   res:.fc._steps_fit_panel[steps; uids; ys];
   yts:res`ys;
-  drops:.fc._pipe_drop each yts;
+  drops:.fc._pipe_drop'[ys; yts];
   nst:stv+drops; nn:nv-drops;
   cols_y:{[nt;st;n;d;yt]
     @[nt#0n; st+til n; :; d _ yt]
    }[nt]'[nst; nn; drops; yts];
-  ptr:`ids`ds`freq`Y`n`start`X!(uids; p`ds; p`freq; flip cols_y; nn; nst; p`X);
+  xks:key p`X;
+  px:$[0=count xks; (0#`)!();
+    xks!{[X;nt;nst;nn;ni;c]
+      M:X c;
+      flip {[M;nt;st;n;i] @[nt#0n; st+til n; :; M[st+til n; i]]}[M;nt]'[nst; nn; til ni]
+     }[p`X;nt;nst;nn;ni] each xks];
+  ptr:`ids`ds`freq`Y`n`start`X!(uids; p`ds; p`freq; flip cols_y; nn; nst; px);
   inner_p:(`panel_fit in key m) and `panel_predict in key m;
   inner_st:$[inner_p;
     m[`panel_fit][ptr; m`opts];
@@ -504,6 +551,7 @@
 
 .fc._pipe_forward:{[steps;m;f;ctx;h;fctx;lvls]
   u:ctx`id;
+  fid:f`id;
   old_states:f`tf_states;
   cur:`float$ctx`y;
   new_states:enlist (::);
@@ -517,12 +565,12 @@
       [dr:.fc._diff_fit_one[s`lags; cur];
        cur:dr`y;
        new_states,:enlist (enlist u)!enlist dr`st];
-      [ur:.fc._local_upd_one[s; st u; cur];
+      [ur:.fc._local_upd_one[s; st fid; cur];
        cur:ur`y;
        new_states,:enlist (enlist u)!enlist ur`st]];
     j+:1];
   ns:1_new_states;
-  drop:.fc._pipe_drop cur;
+  drop:.fc._pipe_drop[`float$ctx`y; cur];
   tctx:.fc._pipe_trim_ctx[ctx; cur; drop];
   pres:m[`forward][f`inner; tctx; h; fctx; lvls];
   mn:first .fc._steps_inv_panel[steps; ns; enlist u; enlist `float$pres`mean; 0b];
@@ -540,14 +588,25 @@
   out
  };
 
+.fc._is_pooled_model:{[m]
+  mo:m`opts;
+  $[`pooled in key mo; 1b~mo`pooled; 0b]
+ };
+
 .fc.pipeline:{[steps;model]
   ns:.fc._norm_steps steps;
   m:.fc._check_spec model;
-  sp_o:`alias`panel_fit`panel_predict!(
-    m`alias;
-    .fc._pipe_panel_fit[ns;m];
-    .fc._pipe_panel_predict[ns;m]);
-  if[`fitted in key m; sp_o[`fitted]:.fc._pipe_fitted[ns;m]];
+  has_global:any {`global~x`scope} each ns;
+  inner_p:(`panel_fit in key m) and `panel_predict in key m;
+  sp_o:`alias`fitted!(m`alias; .fc._pipe_fitted[ns;m]);
+  if[inner_p or has_global;
+    sp_o[`panel_fit]:.fc._pipe_panel_fit[ns;m];
+    sp_o[`panel_predict]:.fc._pipe_panel_predict[ns;m]];
+  po:()!();
+  if[`prediction_intervals in key m`opts;
+    po[`prediction_intervals]:(m`opts)`prediction_intervals];
+  if[has_global; po[`pooled]:1b];
+  if[0<count po; sp_o[`opts]:po];
   if[`forward in key m; sp_o[`forward]:.fc._pipe_forward[ns;m]];
   if[`needs in key m; sp_o[`needs]:m`needs];
   if[`intervals in key m; sp_o[`intervals]:m`intervals];

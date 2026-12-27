@@ -33,11 +33,14 @@
 .fc._quantile_one:{[s;n;p]
   if[n=1; :first s];
   if[p<=0f; :first s];
-  if[p>=1f; :s n-1];
+  if[(p-1f)>=0f; :s n-1];
   pos:(n-1)*p;
-  lo:`long$floor pos;
-  fr:pos-lo;
-  s[lo]+fr*(s[lo+1]-s[lo])
+  lo:0|(n-2)&`long$floor pos;
+  fr:0f|1f&pos-lo;
+  if[0f=fr; :s lo];
+  if[0f=fr-1f; :s lo+1];
+  d:s[lo+1]-s lo;
+  $[0w=abs d; ((1f-fr)*s lo)+fr*s lo+1; s[lo]+fr*d]
  };
 
 .fc._quantile:{[x;ps]
@@ -46,10 +49,13 @@
   .fc.validate[0<count xv; "x must be non-empty"];
   .fc.validate[abs[type ps] in 5 6 7 8 9h; "ps must be numeric"];
   pv:$[0>type ps; enlist `float$ps; `float$ps];
-  .fc.validate[(not any null pv) and all (pv>=0f) and pv<=1f;
+  .fc.validate[(not any null pv) and all (pv>=0f) and (pv-1f)<=0f;
     "probabilities must be in [0, 1]"];
   if[any null xv; :(count pv)#0n];
-  if[.fc.has `.desc.quantile; :`float$.desc.quantile[xv;pv]];
+  near_end:any ((pv>0f) and pv<1e-12) or ((pv-1f)<0f) and (1f-pv)<1e-12;
+  huge_span:0w=abs (max xv)-min xv;
+  if[.fc.has[enlist `.desc.quantile] and (not near_end) and not huge_span;
+    :`float$.desc.quantile[xv;pv]];
   s:asc xv;
   `float$.fc._quantile_one[s;count s] each pv
  };
@@ -97,10 +103,41 @@
    }[m;fb;has_fb;ctx;n;ts;ch] each til eff_nw
  };
 
+.fc._conformity_scores_panel:{[m;p;ci;use_p;ch]
+  ch_h:ci`h; req_nw:ci`n_windows;
+  uids:p`ids; ni:count uids; stv:p`start; nv:p`n;
+  eff_nws:req_nw & (nv-1) div ch_h;
+  .fc.validate[all eff_nws>=2;
+    "Prediction intervals settings require at least ",string[1+2*ch_h]," samples (2h + 1)"];
+  .fc.validate[1=count distinct eff_nws;
+    "pooled conformal calibration requires aligned cutoffs across series"];
+  eff_nw:first eff_nws;
+  ts:eff_nw*ch_h;
+  end_ds:(p`ds) stv+nv-1;
+  .fc.validate[1=count distinct end_ds;
+    "pooled conformal calibration requires aligned cutoffs across series"];
+  win_fn:{[m;p;ni;stv;nv;ts;ch_h;w]
+    uids:p`ids;
+    tr_e:(nv-ts)+w*ch_h;
+    sw:.fc._slice_panel_win[p; ni#0; tr_e; tr_e; ch_h];
+    pr:m[`panel_fit][sw`p; m`opts];
+    ix:.fc._panel_reorder_ix[pr; uids];
+    pres:m[`panel_predict][pr; ch_h; sw`fctx; 0#0f];
+    mm:pres`mean;
+    .fc.validate[(ch_h=count mm) and all ni=count each mm; "panel_predict mean must be h x N"];
+    mm:$[ix~til ni; mm; {x y}[;ix] each mm];
+    Y:p`Y;
+    y_te:flip {[Y;st;te;h;i] `float$Y[(st+te)+til h; i]}[Y]'[stv; tr_e; ni#ch_h; til ni];
+    flip abs (`float$mm)-y_te
+   }[m;p;ni;stv;nv;ts;ch_h];
+  by_w:.fc._map_chunked[win_fn; til eff_nw; use_p; ch];
+  {[by_w;i] {[w_m;i] w_m i}[;i] each by_w}[by_w] each til ni
+ };
+
 .fc._conformity_scores:{[m;ctx;ci]
   mc:.fc._check_spec m;
   cic:.fc._check_conformal ci;
-  .fc.validate[(99h=type ctx) and all `y`ds`X`id in key ctx;
+  .fc.validate[$[99h=type ctx; all `y`ds`X`id in key ctx; 0b];
     "ctx must be a series context dictionary"];
   .fc._conformity_scores_core[mc; ()!(); 0b; ctx; cic; 1b]
  };

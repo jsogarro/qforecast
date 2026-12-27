@@ -200,6 +200,36 @@
 .tst.assert_equal["multi-root crossing parent is not strict";
   .hts.is_strictly_hierarchical[.thtsu.s_cross; .thtsu.tags_cross]; 0b];
 
+/ Crossed levels above an interaction level [1, 2, 2, 4, 8] -> 0b
+.thtsu.t_cross_int:([]
+  Total:8#`All;
+  GroupA:`A1`A1`A1`A1`A2`A2`A2`A2;
+  GroupB:`B1`B1`B2`B2`B1`B1`B2`B2;
+  Store:`S1`S2`S3`S4`S5`S6`S7`S8;
+  ds:8#2021.01.01;
+  y:1 2 3 4 5 6 7 8f);
+.thtsu.r_cross_int:.hts.aggregate[.thtsu.t_cross_int;
+  (`Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB; `Total`GroupA`GroupB`Store); ()!()];
+.tst.assert_equal["crossed levels above interaction level [1,2,2,4,8] is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.r_cross_int`S; .thtsu.r_cross_int`tags]; 0b];
+
+/ Incomplete bottom tags (omits one bottom series) -> 0b
+.thtsu.s_3b:.hts.from_dense[(1 1 1f; 1 0 0f; 0 1 0f; 0 0 1f); `Total`b0`b1`b2];
+.tst.assert_equal["incomplete bottom tags omitting b2 is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_3b; `top`bot!(enlist `Total; `b0`b1)]; 0b];
+
+/ Omitted intermediate level or duplicate id across levels in tags -> 0b
+.thtsu.s_7:.hts.from_dense[(1 1 1 1f; 1 1 0 0f; 0 0 1 1f; 1 0 0 0f; 0 1 0 0f; 0 0 1 0f; 0 0 0 1f); `Tot`R1`R2`c1`c2`c3`c4];
+.tst.assert_equal["omitted intermediate level in tags is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_7; `Top`Bot!(enlist `Tot; `c1`c2`c3`c4)]; 0b];
+.tst.assert_equal["duplicate id across tag levels is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_3b; `L0`L1`L2!(enlist `Total; enlist `Total; `b0`b1`b2)]; 0b];
+
+/ Duplicate exog_vars output columns in .hts.aggregate rejected
+.thtsu.t_dupex:([] C:`A`A; S:`S1`S2; ds:2#2021.01.01; y:10 20f; temp:5 15f);
+.tst.assert_throws["aggregate rejects duplicate exog_vars output columns";
+  {.hts.aggregate[.thtsu.t_dupex; (`C; `C`S); (enlist `exog_vars)!enlist (enlist `temp)!enlist `mean`mean]}];
+
 / Validation on is_strictly_hierarchical
 .tst.assert_throws["is_strictly_hierarchical rejects empty tags";
   {.hts.is_strictly_hierarchical[.thtsu.s_int; (0#`)!()]}];
@@ -227,3 +257,55 @@
 .tst.assert_throws["_sum_up rejects wrong matrix row count"; {.hts._sum_up[.thtsu.s3; (1 2f; 3 4f)]}];
 .tst.assert_throws["_sum_down_t rejects wrong vector length"; {.hts._sum_down_t[.thtsu.s3; 1 2 3f]}];
 .tst.assert_throws["_sum_down_t rejects wrong matrix row count"; {.hts._sum_down_t[.thtsu.s3; (1 2f; 3 4f)]}];
+
+/ ---------------------------------------------------------------------------
+/ 8. Phase 3 edge cases: ID collisions, finiteness, enumerated/short/1-char keys,
+/    exact binary from_dense, 6h S`idx, and compensated summation
+/ ---------------------------------------------------------------------------
+/ Reject "/" delimiter collision within a level and across levels
+.tst.assert_throws["aggregate rejects '/' collision within bottom level";
+  {.hts.aggregate[([] A:(`$"a/b"),`a; B:`c,`$"b/c"; ds:2#2021.01.01; y:10 20f); (`A; `A`B); ()!()]}];
+.tst.assert_throws["aggregate rejects cross-level series ID collision";
+  {.hts.aggregate[([] A:(`$"US/CA"),`US; B:`x`CA; ds:2#2021.01.01; y:10 20f); (`A; `A`B); ()!()]}];
+
+/ Reject non-finite 0w/-0w in target and exog columns
+.tst.assert_throws["aggregate rejects 0w in target column";
+  {.hts.aggregate[([] C:`A`A; S:`S1`S2; ds:2#2021.01.01; y:10 0w); (`C; `C`S); ()!()]}];
+.tst.assert_throws["aggregate rejects -0w in exog column";
+  {.hts.aggregate[([] C:`A`A; S:`S1`S2; ds:2#2021.01.01; y:10 20f; x:1 -0w); (`C; `C`S);
+    (enlist `exog_vars)!enlist (enlist `x)!enlist `mean]}];
+
+/ Accept enumerated symbol keys, 5h short keys, 1-char string keys, and ignore nulls in unreferenced columns
+.thtsu._test_key_variants:{[]
+  qfc_hts_sym::`US`East`West;
+  t_en:([] C:`qfc_hts_sym$`US`US; R:`qfc_hts_sym$`East`West; ds:2#2021.01.01; y:10 20f; unused:0n 0n);
+  r_en:@[{.hts.aggregate[x; (`C; `C`R); ()!()]}; t_en; {(`err; x)}];
+  ![`.; (); 0b; enlist `qfc_hts_sym];
+  .tst.assert["aggregate accepts enumerated keys and ignores nulls in unused column"; 99h=type r_en];
+  if[99h=type r_en; .tst.assert_equal["aggregate un-enumerated Y id type 11h"; type (r_en`Y)`id; 11h]];
+  t_sh:([] C:1 1h; R:10 20h; ds:2#2021.01.01; y:10 20f);
+  .tst.assert["aggregate accepts 5h short keys"; 99h=type @[{.hts.aggregate[x; (`C; `C`R); ()!()]}; t_sh; {(`err; x)}]];
+  t_ch:([] C:"AA"; R:"XY"; ds:2#2021.01.01; y:10 20f);
+  .tst.assert["aggregate accepts 10h char vector keys"; 99h=type @[{.hts.aggregate[x; (`C; `C`R); ()!()]}; t_ch; {(`err; x)}]];
+ };
+.thtsu._test_key_variants[];
+
+/ Exact binary check in from_dense (rejects 1f + 1e-15 despite kdb tolerance)
+.tst.assert_throws["from_dense rejects 1f + 1e-15";
+  {.hts.from_dense[(((1f+1e-15),1f); 1 0f; 0 1f); `t`a`b]}];
+
+/ 6h int S`idx entries work across smatrix, is_strictly_hierarchical, _sum_up, _sum_down_t
+.thtsu.s_i32:`ids`bottom`idx!(`t`a`b; `a`b; (0 1i; enlist 0i; enlist 1i));
+.tst.assert_equal["smatrix accepts 6h int S`idx"; .hts.smatrix .thtsu.s_i32; (1 1f; 1 0f; 0 1f)];
+.tst.assert_equal["is_strictly_hierarchical accepts 6h int S`idx";
+  .hts.is_strictly_hierarchical[.thtsu.s_i32; `T`B!(enlist `t; `a`b)]; 1b];
+.tst.assert_approx["_sum_up accepts 6h int S`idx"; .hts._sum_up[.thtsu.s_i32; 3 4f]; 7 3 4f; 1e-14];
+.tst.assert_approx["_sum_down_t accepts 6h int S`idx"; .hts._sum_down_t[.thtsu.s_i32; 7 3 4f]; 10 11f; 1e-14];
+
+/ Compensated float summation handles cancellation accurately in aggregate & _sum_up
+.thtsu.t_kahan:([] C:4#`All; B:`b0`b1`b2`b3; ds:4#2021.01.01; y:1e16 1 -1e16 2f);
+.thtsu.r_kahan:.hts.aggregate[.thtsu.t_kahan; (`C; `C`B); ()!()];
+.tst.assert_approx["aggregate compensated sum avoids 1e16 cancellation";
+  first ((.thtsu.r_kahan`Y)`y) where ((.thtsu.r_kahan`Y)`id)=`All; 3f; 1e-12];
+.tst.assert_approx["_sum_up matrix matches vector under cancellation";
+  first .hts._sum_up[.thtsu.r_kahan`S; enlist each 1e16 1 -1e16 2f]; enlist 3f; 1e-12];

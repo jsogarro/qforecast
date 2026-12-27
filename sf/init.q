@@ -2,7 +2,7 @@
 / Ensures qforecast core is loaded, loads sf/q/load.q, and exports .sf.
 / Usage (PeachQ >= 0.94, KDB-X): sf:use`qforecast.sf
 
-if[not @[{1b~.fc.has `.fc.spec`.fc.register};::;{0b}]; use`qforecast];
+if[not @[{1b~.fc.has `.fc.spec`.fc.register`.fc.validate`.fc._opts`.fc._pos_int`.fc._norm_levels`.fc._z_scores`.fc._with_model_pi`.fc.naive`.fc.seasonal_naive};::;{0b}]; use`qforecast];
 
 {[p]
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"."];

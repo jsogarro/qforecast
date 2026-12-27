@@ -213,3 +213,155 @@
 .tst.assert_throws["combine bad op signals"; {.mlf.combine[.mlf.expanding_mean[]; .mlf.expanding_min[]; `unknown_op]}];
 .tst.assert_throws["apply_lag_tfm lag=0 signals"; {.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 0; .umlf.c5]}];
 .tst.assert_throws["apply_lag_tfm missing y signals"; {.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 1; ()!()]}];
+
+/ 8. High-offset step-change rolling_std, null-led ewm, \P-safe naming, and interior-0n parity
+.umlf.y_step:1e12 1 2 3 4f;
+.umlf.r_step_b:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist .umlf.y_step];
+.umlf.r_step_b0:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist 4#.umlf.y_step];
+.umlf.r_step_u:.mlf._update_lag_tfm[.mlf.rolling_std[3; ()!()]; .umlf.r_step_b0`state; 4f; ()!()];
+.tst.assert_approx["rolling_std high-offset step change matches exact 1f";
+  last .umlf.r_step_b`values; 1f; 1e-9];
+.tst.assert_approx["rolling_std high-offset step change batch equals update";
+  last .umlf.r_step_b`values; .umlf.r_step_u`value; 1e-9];
+
+/ Post-spike exited-window rolling_std and rolling_mean batch==update parity
+.umlf.y_spk:0 1e12 1 2 3 4f;
+.umlf.rs_spk_b:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist .umlf.y_spk];
+.umlf.rs_spk_b0:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist 5#.umlf.y_spk];
+.umlf.rs_spk_u:.mlf._update_lag_tfm[.mlf.rolling_std[3; ()!()]; .umlf.rs_spk_b0`state; 4f; ()!()];
+.tst.assert_approx["rolling_std post-spike exited window equals exact 1f";
+  last .umlf.rs_spk_b`values; 1f; 1e-9];
+.tst.assert_approx["rolling_std post-spike exited window batch equals update";
+  last .umlf.rs_spk_b`values; .umlf.rs_spk_u`value; 1e-9];
+
+.umlf.y_mspk:0 1e18 10 12 15 20f;
+.umlf.rm_spk_b:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist .umlf.y_mspk];
+.umlf.rm_spk_b0:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist 5#.umlf.y_mspk];
+.umlf.rm_spk_u:.mlf._update_lag_tfm[.mlf.rolling_mean[3; ()!()]; .umlf.rm_spk_b0`state; 20f; ()!()];
+.tst.assert_approx["rolling_mean post-spike exited window equals exact 37/3";
+  last .umlf.rm_spk_b`values; 37f%3f; 1e-9];
+.tst.assert_approx["rolling_mean post-spike exited window batch equals update";
+  last .umlf.rm_spk_b`values; .umlf.rm_spk_u`value; 1e-9];
+
+.umlf.ewm_nl:.mlf._apply_lag_tfm[.mlf.ewm 0.3; 1; (enlist `y)!enlist 0n 10 20f];
+.tst.assert["ewm null-led vector produces all 0n without calling ema on null-led vec";
+  all null .umlf.ewm_nl`values];
+
+.umlf.p_before:system "P";
+.tst.assert["feature_name distinguishes 0.99999999 from 1.0 regardless of default \\P 7";
+  not (.mlf.feature_name[.mlf.expanding_quantile 0.99999999; 1])~.mlf.feature_name[.mlf.expanding_quantile 1.0; 1]];
+.tst.assert_equal["feature_name preserves \\P"; system "P"; .umlf.p_before];
+.tst.assert_equal["feature_name preserves 0.1"; .mlf.feature_name[.mlf.expanding_quantile 0.1; 1]; `expanding_quantile_lag1_p0.1];
+.tst.assert_equal["feature_name preserves 0.25"; .mlf.feature_name[.mlf.expanding_quantile 0.25; 1]; `expanding_quantile_lag1_p0.25];
+.tst.assert_equal["feature_name preserves 0.5"; .mlf.feature_name[.mlf.expanding_quantile 0.5; 1]; `expanding_quantile_lag1_p0.5];
+.tst.assert_equal["feature_name preserves 0.9"; .mlf.feature_name[.mlf.expanding_quantile 0.9; 1]; `expanding_quantile_lag1_p0.9];
+.tst.assert_equal["feature_name preserves 1.0"; .mlf.feature_name[.mlf.expanding_quantile 1.0; 1]; `expanding_quantile_lag1_p1.0];
+
+/ Interior-0n batch-vs-update parity across all 19 lag transforms (0n in initial prefix, inside qbuf at split, & appended stream)
+.umlf.y55_nan:@[.umlf.y55; 10 22 35; :; 0n];
+.umlf._check_nan_eq_update:{[nm;spec;lag;n0;tol]
+  y:.umlf.y55_nan;
+  p1:.umlf.p1_55;
+  p2:.umlf.p2_55;
+  ctx_full:`y`X!(y; `p1`p2!(p1; p2));
+  ctx0:`y`X!(n0#y; `p1`p2!(n0#p1; n0#p2));
+  full:.mlf._apply_lag_tfm[spec; lag; ctx_full];
+  b0:.mlf._apply_lag_tfm[spec; lag; ctx0];
+  st:b0`state;
+  step_vals:0#0f;
+  k:n0;
+  while[k<count y;
+    fctx:(enlist `X)!enlist `p1`p2!(p1 k; p2 k);
+    u:.mlf._update_lag_tfm[spec; st; y k; fctx];
+    step_vals,:u`value;
+    st:u`state;
+    k+:1];
+  .tst.assert_approx["interior-0n update==batch [",nm," lag=",string[lag],"]";
+    (b0`values),step_vals; full`values; tol];
+ };
+{[e] .umlf._check_nan_eq_update[e 0; e 1; 1; 25; e 2]} each .umlf.all_specs;
+{[e] .umlf._check_nan_eq_update[e 0; e 1; 5; 25; e 2]} each .umlf.all_specs;
+
+/ ---------------------------------------------------------------------------
+/ 8. Phase 3 edge cases: LookupLag typed keys & nulls, rolling drift/cancellation,
+/    seasonal update order, elementwise Combine, expanding_std overflow, exact
+/    _fmt_num & boundaries, _check_spec, (::) roll opts
+/ ---------------------------------------------------------------------------
+/ LookupLag: string "1" vs int 1 and embedded 0x1f delimiter do not collide; null keys yield 0n
+.umlf.ll_ctx_sep:`y`X!(10 20 30 40f; `p1`p2!(("a\037b";"a";"a\037b";"a"); ("c";"b\037c";"c";"b\037c")));
+.umlf.ll_sep:.mlf._apply_lag_tfm[.mlf.lookup_lag `p1`p2; 1; .umlf.ll_ctx_sep];
+.tst.assert_approx["LookupLag embedded 0x1f delimiter does not collide across cols";
+  .umlf.ll_sep`values; 0n 0n 10 20f; 1e-12];
+.umlf.ll_ctx_tp:`y`X!(10 20 30 40f; (enlist `p1)!enlist (1; "1"; 1; "1"));
+.umlf.ll_tp:.mlf._apply_lag_tfm[.mlf.lookup_lag `p1; 1; .umlf.ll_ctx_tp];
+.tst.assert_approx["LookupLag distinguishes int 1 from string \"1\"";
+  .umlf.ll_tp`values; 0n 0n 10 20f; 1e-12];
+.umlf.ll_ctx_nul:`y`X!(10 20 30 40f; (enlist `p1)!enlist 0N 1 0N 1);
+.umlf.ll_nul:.mlf._apply_lag_tfm[.mlf.lookup_lag `p1; 1; .umlf.ll_ctx_nul];
+.tst.assert_approx["LookupLag null partition key yields 0n (not bucketed)";
+  .umlf.ll_nul`values; 0n 0n 0n 20f; 1e-12];
+.umlf.ll_nul_u:.mlf._update_lag_tfm[.mlf.lookup_lag `p1; .umlf.ll_nul`state; 50f; (enlist `X)!enlist (enlist `p1)!enlist 0N];
+.tst.assert["LookupLag update null partition key returns 0n"; null .umlf.ll_nul_u`value];
+
+/ rolling_std & rolling_mean accuracy on 5000-pt ramp, high-offset jitter, cancelling window, 1e308 constant
+.umlf.yramp:1f+til 5000;
+.umlf.rs_ramp:(.mlf._apply_lag_tfm[.mlf.rolling_std[5; ()!()]; 1; (enlist `y)!enlist .umlf.yramp])`values;
+.tst.assert_approx["rolling_std 5000-pt ramp exact at tail";
+  last .umlf.rs_ramp; sqrt 2.5; 1e-12];
+.umlf.yoff:1e12+0.2*(til 20) mod 2;
+.umlf.rs_off:(.mlf._apply_lag_tfm[.mlf.rolling_std[5; ()!()]; 1; (enlist `y)!enlist .umlf.yoff])`values;
+.tst.assert_approx["rolling_std high-offset 1e12+0.2 jitter accurate";
+  last .umlf.rs_off; .mlf._stat_slice[`rolling_std; -5#(-1_.umlf.yoff); 5; 0f]; 1e-11];
+.umlf.ycan:1e15 1e8 -1e8 0.02 2f;
+.umlf.rm_can_b:(.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist .umlf.ycan])`values;
+.umlf.rm_can_b0:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist 4#.umlf.ycan];
+.umlf.rm_can_u:.mlf._update_lag_tfm[.mlf.rolling_mean[3; ()!()]; .umlf.rm_can_b0`state; 2f; ()!()];
+.tst.assert_approx["rolling_mean cancelling window batch matches update";
+  last .umlf.rm_can_b; .umlf.rm_can_u`value; 1e-12];
+.umlf.yhuge:5#1e308;
+.tst.assert_approx["rolling_std 1e308 constant does not overflow to 0n/0w";
+  last (.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist .umlf.yhuge])`values; 0f; 1e-12];
+
+/ Seasonal rolling update matches batch with huge window on short buffer
+.umlf.ys_short:10 20 30 40 50f;
+.umlf.sr_sp:.mlf.seasonal_rolling_mean[2; 100000; (enlist `min_samples)!enlist 1];
+.umlf.sr_b:(.mlf._apply_lag_tfm[.umlf.sr_sp; 1; (enlist `y)!enlist .umlf.ys_short])`values;
+.umlf.sr_b0:.mlf._apply_lag_tfm[.umlf.sr_sp; 1; (enlist `y)!enlist 3#.umlf.ys_short];
+.umlf.sr_u1:.mlf._update_lag_tfm[.umlf.sr_sp; .umlf.sr_b0`state; 40f; ()!()];
+.umlf.sr_u2:.mlf._update_lag_tfm[.umlf.sr_sp; .umlf.sr_u1`state; 50f; ()!()];
+.tst.assert_approx["seasonal_rolling update bounded allocation & chronological order";
+  (.umlf.sr_b0`values),(.umlf.sr_u1`value; .umlf.sr_u2`value); .umlf.sr_b; 1e-12];
+
+/ Combine applies custom scalar binary op elementwise in batch and update
+.umlf.comb_sc:.mlf.combine[.mlf.lag[]; .mlf.rolling_mean[2; ()!()]; {[a;b] $[null a; 0n; null b; 0n; a>b; a; b]}];
+.umlf.cb_full:(.mlf._apply_lag_tfm[.umlf.comb_sc; 1; (enlist `y)!enlist 10 5 20 15 30f])`values;
+.umlf.cb_b0:.mlf._apply_lag_tfm[.umlf.comb_sc; 1; (enlist `y)!enlist 10 5 20 15f];
+.umlf.cb_u:.mlf._update_lag_tfm[.umlf.comb_sc; .umlf.cb_b0`state; 30f; ()!()];
+.tst.assert_approx["combine scalar-only custom op works elementwise in batch and update";
+  (.umlf.cb_b0`values),.umlf.cb_u`value; .umlf.cb_full; 1e-12];
+
+/ expanding_std overflow guard matches batch==update (does not turn 0n into 0f)
+.umlf.yovf:1e200 -1e200 1 2 3f;
+.umlf.es_b:(.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; (enlist `y)!enlist .umlf.yovf])`values;
+.umlf.es_b0:.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; (enlist `y)!enlist 2#.umlf.yovf];
+.umlf.es_u1:.mlf._update_lag_tfm[.mlf.expanding_std[]; .umlf.es_b0`state; 1f; ()!()];
+.umlf.es_u2:.mlf._update_lag_tfm[.mlf.expanding_std[]; .umlf.es_u1`state; 2f; ()!()];
+.umlf.es_u3:.mlf._update_lag_tfm[.mlf.expanding_std[]; .umlf.es_u2`state; 3f; ()!()];
+.tst.assert["expanding_std overflow propagates 0n instead of 0f"; all null 2_.umlf.es_b];
+.tst.assert_approx["expanding_std overflow batch matches update";
+  (.umlf.es_b0`values),(.umlf.es_u1`value; .umlf.es_u2`value; .umlf.es_u3`value); .umlf.es_b; 1e-12];
+
+/ Exact _fmt_num round-trip, exact [0,1] boundary, rolling_quantile exact order statistic, _check_spec, (::) opts
+.tst.assert["feature_name distinguishes 0.3 from 0.3 + 4e-17";
+  not (.mlf.feature_name[.mlf.ewm 0.3; 1])~.mlf.feature_name[.mlf.ewm 0.30000000000000004; 1]];
+.tst.assert_throws["ewm rejects alpha = 1 + 1e-13"; {.mlf.ewm 1.0000000000001}];
+.tst.assert_approx["rolling_quantile exact median on -1e308 -1e308 1e308 returns -1e308";
+  last (.mlf._apply_lag_tfm[.mlf.rolling_quantile[0.5; 3; ()!()]; 1; (enlist `y)!enlist -1e308 -1e308 1e308 0f])`values;
+  -1e308; 1e-12];
+.tst.assert_approx["expanding_quantile p=0.9999999999999 does not snap to max";
+  last (.mlf._apply_lag_tfm[.mlf.expanding_quantile 0.9999999999999; 1; (enlist `y)!enlist 0 1e12 1f])`values;
+  999999999999.9; 1e-3];
+.tst.assert_throws["feature_name rejects incomplete rolling_mean spec";
+  {.mlf.feature_name[(enlist `kind)!enlist `rolling_mean; 1]}];
+.tst.assert_equal["rolling_mean accepts (::) opts";
+  (.mlf.rolling_mean[3; (::)])`window_size; 3];

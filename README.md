@@ -32,11 +32,12 @@ export QPATH="$HOME/q/mod"
 ```
 
 ```q
-fc:use`qforecast
-sf:use`qforecast.sf
-hts:use`qforecast.hts
-mlf:use`qforecast.mlf
-p:use`qforecast.prophet
+qs:use`qstats             / required for analytic prediction intervals (.dist.qnorm)
+fc:use`qforecast          / exports `fc`fcm!(.fc;.fcm) -> call fc.fc.forecast, fc.fcm.mae
+sf:use`qforecast.sf       / exports .sf directly -> call sf.rwd
+hts:use`qforecast.hts     / exports .hts directly -> call hts.reconcile
+mlf:use`qforecast.mlf     / exports .mlf directly -> call mlf.preprocess
+p:use`qforecast.prophet   / exports .prophet directly -> call p.model
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -120,14 +121,14 @@ res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitt
 | `sktime` `ExpandingWindowSplitter(fh=1..h, initial_window=w0, step_length=s)` | `` `h`initial`step_size!(h; w0; s) `` (`input_size` null/omitted) |
 | `sktime` `SlidingWindowSplitter(fh=1..h, window_length=w, step_length=s)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
 | `sktime` `SingleWindowSplitter(fh=1..h, window_length=w)` | `` `h`n_windows`input_size!(h; 1; w) `` |
-| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` |
+| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` (runs through the end of the series; filter `.fc.cv_splits` via `sp2:select from sp where cutoff_idx in wanted`, then filter `cv` via `where (id;cutoff) in (sp2`id;sp2`cutoff)`) |
 | `pmdarima` `RollingForecastCV(h=h, step=s, initial=w0)` | `` `h`initial`step_size!(h; w0; s) `` |
 | `pmdarima` `SlidingWindowForecastCV(h=h, step=s, window_size=w)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
-| `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; filter `ds=max ds` per cutoff for `last_points_only`) |
+| `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; use ``select by id, cutoff from `ds xasc cv`` for `last_points_only`) |
 
 ## Conformal Prediction Intervals
 
-`.fc.conformal[opts]` configures distribution-free prediction intervals (`conformal_distribution` or `conformal_error`) calibrated from rolling absolute forecast errors at fit time and wired into `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation` through `opts`intervals`:
+`.fc.conformal[opts]` configures distribution-free prediction intervals (`conformal_distribution` or `conformal_error`) calibrated from rolling absolute forecast errors at fit time. Pass a conformal spec either globally via driver ``opts`intervals`` (applies to every model and overrides any model-level setting) or per model via `prediction_intervals` on `.fc.naive`, `.fc.seasonal_naive`, and `.sf.*` constructors (which lets you mix analytic and conformal models in a single `.fc.forecast`, `.fc.fit`/`.fc.predict`, or `.fc.cross_validation` call):
 
 ```q
 t:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+sin til 20);
@@ -135,6 +136,8 @@ ci:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_distribution)];
 fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.predict[fs; 2; (enlist `level)!enlist 80 95]                                     / uses stored cs
 .fc.forecast[enlist .fc.naive[()!()]; t; 2; `level`intervals!(80 95; ci)]            / one-shot conformal
+.fc.forecast[(.fc.naive[()!()]; .fc.naive[`alias`prediction_intervals!(`nv_ci; ci)]);
+  t; 2; (enlist `level)!enlist 80 95]                                                / analytic + conformal together
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci)]
 ```
 
@@ -157,8 +160,9 @@ cols fe`future                                            / `id`ds`trend`sin1_7`
 ```q
 t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
 .fc.simulate[.fc.naive[()!()]; t; 2; `n_paths`draws!(2; (1 2f; -1 -2f))]
-.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t; 4; `n_paths`seed`threads`chunk!(100; 42; 1b; 50)]
-.fc.panel[t; (enlist `id_range)!enlist `s0`s0]
+t2:t,update id:`s1 from t;
+.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t2; 4; `n_paths`seed`threads`chunk!(100; 42; 1b; 1)]
+.fc.panel[t2; (enlist `id_range)!enlist `s0`s0]
 ```
 
 Run the benchmark scripts for `N = 1,000; 10,000; 100,000` series of 144 daily observations (`h = 12`):
@@ -193,11 +197,17 @@ Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `p
 `qforecast.sf` (`sf/q/load.q` or ``use`qforecast.sf``) provides statsforecast-compatible baseline and simple exponential smoothing models implementing the full model contract (per-series and `panel_fit`/`panel_predict`):
 
 - Analytic normal intervals and in-sample fitted values: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd` (random walk with drift), `.sf.historic_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`.
-- Point forecasts with conformal-only intervals (through `.fc.conformal`) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
+- Point forecasts with conformal-only intervals (via model-level `prediction_intervals` or driver ``opts`intervals``) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
 - Simple exponential smoothing built on native `ema` with in-sample fitted values and conformal-only intervals: `.sf.ses`, `.sf.ses_opt` (golden-section SSE optimisation on `(0.01, 0.99)`), `.sf.seasonal_es`, `.sf.seasonal_es_opt`.
 
 ```q
+\l lib/qstats/src/load.q
+\l q/load.q
 \l sf/q/load.q
+t:([] id:12#`s0; ds:2020.01.01+til 12; y:10f+(1.5*til 12)+sin til 12);
+ci:.fc.conformal[`n_windows`h!(2; 2)];
+ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; ci)]);
+.fc.forecast[ms; t; 2; (enlist `level)!enlist 80 95]
 t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
 ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.ses[(enlist `alpha)!enlist 0.5]; .sf.seasonal_es[`season_length`alpha!(3; 0.5)]);
 .fc.forecast[ms; t; 3; (enlist `fitted)!enlist 1b]
@@ -209,6 +219,7 @@ ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.ses[(enlist `alpha)!enlist 
 `qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, tests strict hierarchy structure, and reconciles base forecasts with single-level methods (`.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`) via `.hts.reconcile`:
 
 ```q
+\l q/load.q
 \l hts/q/load.q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
 r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
@@ -236,6 +247,7 @@ recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportio
 - Preprocessing table: `.mlf.forecaster`, `.mlf.preprocess` (date features, static feature validation, `dropna`, `keep_last_n`, optional `return_state:1b`)
 
 ```q
+\l q/load.q
 \l mlf/q/load.q
 ctx:`y`X!(10 20 30 40 50f; (enlist `p)!enlist `A`B`A`B`A);
 sp:.mlf.combine[.mlf.rolling_max[3; ()!()]; .mlf.rolling_min[3; ()!()]; `sub];
@@ -254,6 +266,7 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`):
 
 ```q
+\l q/load.q
 \l prophet/q/load.q
 m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `absmax; 3)];
 .prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]            / 1 2 3.5

@@ -26,7 +26,12 @@
       deps:m`dependencies;
       if[(99h=type deps) and 0<count key deps;
         .fc._deps:{[d]
-          ks:key d;
-          ks!{[e] $[`tag in key e; e`tag; `ref in key e; e`ref; "pinned"]} each value d
+          str_ok:{[e;k] $[99h=type e; $[k in key e; (10h=type e k) and 0<count e k; 0b]; 0b]};
+          (key d)!{[str_ok;e]
+            $[str_ok[e;`tag]; e`tag;
+              str_ok[e;`commit]; e`commit;
+              str_ok[e;`ref]; e`ref;
+              "pinned"]
+           }[str_ok] each value d
          } deps]]];
  }[{(reverse value x) 2}{}];

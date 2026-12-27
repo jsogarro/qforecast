@@ -46,7 +46,7 @@
   h:(`long$count v) div ns;
   mat:h cut v;
   imp:.hts._sum_up[s; (ns-nb)_mat];
-  ok:all {[g;w] all 1e-9>=abs g-w}'[mat; imp];
+  ok:(not any null v) and .tst._approx_ok[mat; imp; 1e-9];
   .tst.assert[nm; ok];
  };
 
@@ -202,6 +202,12 @@
   (enlist `fitted)!enlist .thts2u.Y_pzero];
 .thts2u._check_coh["partial zero period ap coherent"; .thts2u.res_pzero; .thts2u.S; `m1_top_down_average_proportions];
 .thts2u._check_coh["partial zero period pa coherent"; .thts2u.res_pzero; .thts2u.S; `m1_top_down_proportion_averages];
+/ Expected proportions from dates 2..4 (each summing to 120): 41 75 105 139 % 360
+.thts2u.pz_exp:raze {(120 130f)*x} each (1f; 116f%360f; 244f%360f; 41f%360f; 75f%360f; 105f%360f; 139f%360f);
+.tst.assert_approx["partial zero period ap expected values";
+  .thts2u.res_pzero`m1_top_down_average_proportions; .thts2u.pz_exp; 1e-10];
+.tst.assert_approx["partial zero period pa expected values";
+  .thts2u.res_pzero`m1_top_down_proportion_averages; .thts2u.pz_exp; 1e-10];
 
 / ---------------------------------------------------------------------------
 / 5. Required error guards: middle_level missing, model col missing, fitted absent
@@ -323,3 +329,139 @@
   .thts2u._check_coh["multi-root forest coherent ",string r`name;
     .thts2u.fres; .thts2u.fagg`S; `$"m1_",string r`name];
  } each .thts2u.f_recs;
+.tst.assert_approx["multi-root forest bottom_up expected values";
+  .thts2u.fres`m1_bottom_up; 104 84 32 72 22 62 11 21 31 41 6 16 26 36f; 1e-10];
+.tst.assert_approx["multi-root forest top_down ap expected values";
+  .thts2u.fres`m1_top_down_average_proportions;
+  110 90 33 77 22.5 67.5 11 22 33 44 5.625 16.875 28.125 39.375; 1e-10];
+.tst.assert_approx["multi-root forest top_down pa expected values";
+  .thts2u.fres`m1_top_down_proportion_averages;
+  110 90 33 77 22.5 67.5 11 22 33 44 5.625 16.875 28.125 39.375; 1e-10];
+.tst.assert_approx["multi-root forest middle_out ap expected values";
+  .thts2u.fres`m1_middle_out_Country_State_average_proportions;
+  (110 90 35 75 25 65f),(35f*10 20%30f),(75f*30 40%70f),(25f*5 15%20f),65f*25 35%60f; 1e-10];
+
+/ Model alias containing _lo_ or _hi_ is NOT misclassified as an interval column
+.thts2u.yh_lo:([] id:(.thts2u.S)`ids; ds:7#2021.05.01; my_lo_col:120 45 85 16 28 38 52f);
+.thts2u.res_lo:@[{.hts.reconcile[x; .thts2u.S; .thts2u.tags; .thts2u.bu; ()!()]}; .thts2u.yh_lo; {(`err; x)}];
+.tst.assert["model named my_lo_col is reconciled as a model column";
+  $[98h=type .thts2u.res_lo; `my_lo_col_bottom_up in cols .thts2u.res_lo; 0b]];
+if[98h=type .thts2u.res_lo;
+  .tst.assert_approx["my_lo_col bottom_up values";
+    .thts2u.res_lo`my_lo_col_bottom_up; 134 44 90 16 28 38 52f; 1e-12]];
+
+/ Unbalanced subtree middle_out (average_proportions) aggregates upward AFTER disaggregation
+.thts2u.t_unb:([] Country:11#`US;
+  Region:`R1`R1`R1`R1`R1`R2`R2`R2`R2`R2`R2;
+  City:`C1`C1`C1`C2`C2`C3`C3`C3`C4`C4`C4;
+  ds:2021.01.01 2021.02.01 2021.03.01 2021.02.01 2021.03.01 2021.01.01 2021.02.01 2021.03.01 2021.01.01 2021.02.01 2021.03.01;
+  y:10 10 10 30 30 20 20 20 20 20 20f);
+.thts2u.r_unb:.hts.aggregate[.thts2u.t_unb; (`Country; `Country`Region; `Country`Region`City); ()!()];
+.thts2u.yh_unb:([] id:(.thts2u.r_unb`S)`ids; ds:7#2021.04.01; m1:200 100 100 25 25 25 25f);
+.thts2u.mo_unb:.hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `average_proportions)];
+.thts2u.rec_unb:.hts.reconcile[.thts2u.yh_unb; .thts2u.r_unb`S; .thts2u.r_unb`tags; .thts2u.mo_unb;
+  (enlist `fitted)!enlist .thts2u.r_unb`Y];
+.thts2u._check_coh["unbalanced subtree middle_out ap coherent";
+  .thts2u.rec_unb; .thts2u.r_unb`S; `m1_middle_out_Country_Region_average_proportions];
+.tst.assert_approx["unbalanced subtree middle_out ap expected values";
+  .thts2u.rec_unb`m1_middle_out_Country_Region_average_proportions; 225 125 100 50 75 50 50f; 1e-12];
+
+/ _norm_tags rejects omitted intermediate level and tie-breaks equal-cardinality levels by S row order
+.thts2u.s_omit:.hts.from_dense[(1 1 1 1f; 1 1 0 0f; 0 0 1 1f; 1 0 0 0f; 0 1 0 0f; 0 0 1 0f; 0 0 0 1f); `Tot`R1`R2`c1`c2`c3`c4];
+.tst.assert_throws["reconcile rejects tags omitting intermediate level";
+  {.hts.reconcile[([] id:.thts2u.s_omit`ids; ds:7#2021.01.01; m:120 40 80 15 25 35 45f);
+    .thts2u.s_omit; `Top`Bot!(enlist `Tot; `c1`c2`c3`c4); .thts2u.td_fp; ()!()]}];
+
+.thts2u.s_1to1:.hts.from_dense[(1 1 0 0f; 0 0 1 1f; 1 1 0 0f; 0 0 1 1f; 1 0 0 0f; 0 1 0 0f; 0 0 1 0f; 0 0 0 1f);
+  `C1`C2`R1`R2`b1`b2`b3`b4];
+.thts2u.tags_rev:`Region`Country`City!(`R1`R2; `C1`C2; `b1`b2`b3`b4);
+.thts2u.yh_1to1:([] id:.thts2u.s_1to1`ids; ds:8#2021.01.01; m:100 200 50 50 10 30 20 60f);
+.thts2u.rec_1to1:.hts.reconcile[.thts2u.yh_1to1; .thts2u.s_1to1; .thts2u.tags_rev; .thts2u.td_fp; ()!()];
+.tst.assert_approx["equal-cardinality 1-to-1 levels tie-break by S row order (Country anchors top_down)";
+  .thts2u.rec_1to1`m_top_down_forecast_proportions; 100 200 100 200 25 75 50 150f; 1e-12];
+
+/ Invalid level in .hts.reconcile raises invalid_arg: (not nyi: or silent pass)
+.tst.assert_throws["reconcile rejects negative level with invalid_arg";
+  {.hts.reconcile[.thts2u.yh_lo; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `level)!enlist -10]}];
+.tst.assert_throws["reconcile rejects empty string level with invalid_arg";
+  {.hts.reconcile[.thts2u.yh_lo; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `level)!enlist ""]}];
+
+/ _is_interval_col branches: dash syntax, median suffixes, bare _median/-median
+.tst.assert_equal["_is_interval_col detects dash lo"; .hts._is_interval_col `$"m1-lo-80"; 1b];
+.tst.assert_equal["_is_interval_col detects dash hi"; .hts._is_interval_col `$"m1-hi-95"; 1b];
+.tst.assert_equal["_is_interval_col detects _median"; .hts._is_interval_col `m1_median; 1b];
+.tst.assert_equal["_is_interval_col detects -median"; .hts._is_interval_col `$"m1-median"; 1b];
+.tst.assert_equal["_is_interval_col rejects bare _median"; .hts._is_interval_col `$"_median"; 0b];
+.tst.assert_equal["_is_interval_col rejects bare -median"; .hts._is_interval_col `$"-median"; 0b];
+
+/ ---------------------------------------------------------------------------
+/ 8. Phase 3 edge cases: mismatched timestamps, unordered tags, finiteness,
+/    enumerated ids, raw reconciler validation, scale-invariant fp, overflow
+/ ---------------------------------------------------------------------------
+/ Reject mismatched timestamps across series even when horizon lengths match
+.thts2u.yh_mis:update ds:ds+1 from .thts2u.yhat where id=`US;
+.tst.assert_throws_like["reconcile rejects mismatched timestamps across series in yhat";
+  {.hts.reconcile[.thts2u.yh_mis; .thts2u.S; .thts2u.tags; .thts2u.bu; ()!()]}; "*identical timestamps*"];
+
+/ Unordered tags entries produce identical reconciliation results (top_down and middle_out)
+.thts2u.tags_shuf:(`Country; `$"Country/Region"; `$"Country/Region/City")!(
+  enlist `US;
+  reverse .thts2u.tags `$"Country/Region";
+  reverse .thts2u.tags `$"Country/Region/City");
+.thts2u.res_shuf:.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags_shuf;
+  (.thts2u.td_fp; .thts2u.td_ap; .thts2u.td_pa; .thts2u.mo_fp; .thts2u.mo_ap; .thts2u.mo_pa);
+  (enlist `fitted)!enlist .thts2u.Y];
+.tst.assert_approx["unordered tags top_down fp matches canonical";
+  .thts2u.res_shuf`m1_top_down_forecast_proportions; .thts2u.res_all`m1_top_down_forecast_proportions; 1e-12];
+.tst.assert_approx["unordered tags middle_out ap matches canonical";
+  .thts2u.res_shuf`m1_middle_out_Country_Region_average_proportions;
+  .thts2u.res_all`m1_middle_out_Country_Region_average_proportions; 1e-12];
+.tst.assert_approx["unordered tags middle_out pa matches canonical";
+  .thts2u.res_shuf`m1_middle_out_Country_Region_proportion_averages;
+  .thts2u.res_all`m1_middle_out_Country_Region_proportion_averages; 1e-12];
+
+/ Reject non-finite 0w/-0w in yhat model cols and fitted target col
+.tst.assert_throws["reconcile rejects 0w in yhat model col";
+  {.hts.reconcile[update m1:0w from .thts2u.yhat where i=0; .thts2u.S; .thts2u.tags; .thts2u.bu; ()!()]}];
+.tst.assert_throws["reconcile rejects -0w in fitted target col";
+  {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; .thts2u.td_pa;
+    (enlist `fitted)!enlist update y:-0w from .thts2u.Y where i=0]}];
+
+/ Accept enumerated id columns in yhat and fitted
+.thts2u._test_enum_reconcile:{[]
+  qfc_hts_rsym::(.thts2u.S)`ids;
+  yh_e:update id:`qfc_hts_rsym$id from .thts2u.yhat;
+  y_e:update id:`qfc_hts_rsym$id from .thts2u.Y;
+  r:@[{.hts.reconcile[x; .thts2u.S; .thts2u.tags; .thts2u.td_ap; (enlist `fitted)!enlist y]}[yh_e]; y_e; {(`err; x)}];
+  ![`.; (); 0b; enlist `qfc_hts_rsym];
+  .tst.assert["reconcile accepts enumerated id cols in yhat and fitted"; 98h=type r];
+  if[98h=type r;
+    .tst.assert_approx["reconcile enumerated id values match plain";
+      r`m1_top_down_average_proportions; .thts2u.res_all`m1_top_down_average_proportions; 1e-12]];
+ };
+.thts2u._test_enum_reconcile[];
+
+/ Raw reconciler dicts validate opts through constructor validators
+.tst.assert_throws["reconcile rejects raw top_down dict with invalid method";
+  {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; `name`method`opts!(`bad_td; `top_down; (enlist `method)!enlist `bogus); ()!()]}];
+.tst.assert_throws["reconcile rejects raw middle_out dict missing middle_level";
+  {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; `name`method`opts!(`bad_mo; `middle_out; (enlist `top_down_method)!enlist `forecast_proportions); ()!()]}];
+.tst.assert_throws["reconcile rejects raw bottom_up dict with extra opts";
+  {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; `name`method`opts!(`bad_bu; `bottom_up; (enlist `extra)!enlist 1); ()!()]}];
+
+/ Scale-invariant _td_fp_step preserves proportions on tiny positive forecasts (1e-12)
+.thts2u.s_tiny:.hts.from_dense[(1 1f; 1 0f; 0 1f); `Tot`a`b];
+.thts2u.yh_tiny:([] id:`Tot`a`b; ds:3#2021.05.01; m:4e-12 1e-12 3e-12);
+.thts2u.rec_tiny:.hts.reconcile[.thts2u.yh_tiny; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_fp; ()!()];
+.tst.assert_approx["top_down fp preserves proportions at 1e-12 scale";
+  .thts2u.rec_tiny`m_top_down_forecast_proportions; 4e-12 1e-12 3e-12; 1e-22];
+
+/ proportion_averages rejects overflow in m_bs % m_top
+.thts2u.y_ovf:([] id:`Tot`a`b; ds:3#2021.01.01; y:1e-308 1e300 -1e300);
+.tst.assert_throws["top_down proportion_averages rejects infinite m_bs/m_top ratio";
+  {.hts.reconcile[.thts2u.yh_tiny; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_pa; (enlist `fitted)!enlist .thts2u.y_ovf]}];
+
+/ Overflowing forecast_proportions scaling rejects non-finite reconciled output
+.thts2u.yh_ovf:([] id:`Tot`a`b; ds:3 3 3; m:1e308 2 -1f);
+.tst.assert_throws["reconcile rejects non-finite forecast_proportions overflow";
+  {.hts.reconcile[.thts2u.yh_ovf; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_fp; ()!()]}];

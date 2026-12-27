@@ -11,6 +11,7 @@ permissions:
 jobs:
   test-peachq:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,8 +23,8 @@ jobs:
         with:
           version: '0.94.20261210'
 
-      - name: Install pinned dependencies
-        run: sh scripts/install.sh --deps-only --dir _mod
+      - name: Install qforecast and pinned dependencies
+        run: sh scripts/install.sh --dir _mod
 
       - name: Run test suite on PeachQ
         env:
@@ -33,10 +34,34 @@ jobs:
         run: |
           set -o pipefail
           "$QCMD" test/run_all.q | tee test-output.log
+          [ -s junit.xml ]
           grep 'RESULTS:' test-output.log >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run examples suite on PeachQ
+        env:
+          QPATH: ${{ github.workspace }}/_mod
+          QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
+        run: |
+          set -o pipefail
+          "$QCMD" examples/run_examples.q | tee examples-output.log
+          grep -q '^EXAMPLES OK (' examples-output.log
+
+      - name: Smoke-test benchmarks on PeachQ
+        env:
+          QPATH: ${{ github.workspace }}/_mod
+          QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
+          BENCH_NS: "4"
+          BENCH_T: "24"
+          BENCH_H: "4"
+          BENCH_MAX_PS_N: "4"
+        run: |
+          set -o pipefail
+          "$QCMD" benchmarks/run.q | tee bench-output.log
+          grep -q '^BENCH OK$' bench-output.log
 
   test-peachq-use:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,8 +73,8 @@ jobs:
         with:
           version: '0.94.20261210'
 
-      - name: Install pinned dependencies
-        run: sh scripts/install.sh --deps-only --dir _mod
+      - name: Install qforecast and pinned dependencies
+        run: sh scripts/install.sh --dir _mod
 
       - name: Run PeachQ module packaging tests
         env:
@@ -59,6 +84,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -95,8 +95,8 @@
   .fc.validate[not any null ds; "ds must not contain nulls"];
   u:asc distinct ds;
   .fc.validate[1<count u; "cannot infer freq from fewer than 2 distinct timestamps"];
+  if[tu in 6 7h; :min 1_deltas `long$u];
   df:1_deltas u;
-  if[tu in 6 7h; :`long$min df];
   if[16h=tu; :min df];
   if[tu in 17 18 19h; :`timespan$min df];
   if[13h=tu;
@@ -125,7 +125,7 @@
   td:abs type s;
   fk:.fc._check_time_compat[td;freq];
   if[fk~`long;
-    cnt:1+(`long$e-s) div freq;
+    cnt:1+((`long$e)-`long$s) div freq;
     :.fc.step[s;freq;til cnt]];
   if[fk~`timespan;
     if[14h=td;
@@ -168,10 +168,19 @@
   $[td=7h; `long$val; td=6h; `int$val; val]
  };
 
+.fc._unenum_id:{[t;ic]
+  if[(98h=type t) and -11h=type ic;
+    if[ic in cols t;
+      if[(type t ic) within 20 76h;
+        d:flip t; d[ic]:value d ic; :flip d]]];
+  t
+ };
+
 .fc.id_time_grid:{[t;freq;opts]
   o:.fc._opts[opts;`id_col`time_col`start`end];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   ids:t ic; ds:t tc; td:type ds;
   .fc._check_time_compat[td;freq];
@@ -196,6 +205,7 @@
   o:.fc._opts[opts;`id_col`time_col`start`end];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   .fc._check_no_dups[t ic;t tc];
   grid:.fc.id_time_grid[t;freq;o];
@@ -208,6 +218,7 @@
   o:.fc._opts[opts;`id_col`time_col`freq];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   .fc.validate[((-7h=type h) or -6h=type h) and (not null h) and h>0; "h must be a positive integer"];
   ids:t ic; ds:t tc;
@@ -267,15 +278,10 @@
   qp:@[{.Q.qp x};src;{0}];
   is_mem:(98h=type src) and 0~qp;
   is_par:1b~qp;
-  if[is_mem and 0=count wc; :src];
   sel_cols:$[is_par and not (first cs) in (ic;tc;yc); cs except first cs; cs];
-  proj:$[is_par and (count sel_cols)<count cs; sel_cols!sel_cols; ()];
-  mt:?[src; wc; 0b; proj];
-  if[20h<=type mt ic;
-    d:flip mt;
-    d[ic]:value d ic;
-    mt:flip d];
-  mt
+  proj:$[is_par; sel_cols!sel_cols; ()];
+  mt:$[is_mem and 0=count wc; src; ?[src; wc; 0b; proj]];
+  .fc._unenum_id[mt; ic]
  };
 
 .fc.panel:{[t;opts]
@@ -312,7 +318,7 @@
  };
 
 .fc.unpanel:{[p;m;names]
-  .fc.validate[(99h=type p) and all `ids`ds`freq`Y`n`start`X in key p; "P must be a panel dictionary"];
+  .fc.validate[$[99h=type p; all `ids`ds`freq`Y`n`start`X in key p; 0b]; "P must be a panel dictionary"];
   uids:p`ids; gds:p`ds; stv:p`start; nv:p`n;
   ni:count uids; nt:count gds;
   nms:$[-11h=type names; enlist names;
@@ -338,9 +344,16 @@
 
 .fc._is_level:{[s]
   if[0=count s; :0b];
-  if[not all s in "0123456789."; :0b];
-  if[not any s in "0123456789"; :0b];
-  if[1<sum s="."; :0b];
+  ep:where s in "eE";
+  if[1<count ep; :0b];
+  if[1=count ep;
+    i:first ep;
+    exp_s:(i+1)_s;
+    if[(0<count exp_s) and (first exp_s) in "+-"; exp_s:1_exp_s];
+    if[(0=count exp_s) or not all exp_s in "0123456789"; :0b];
+    s:i#s];
+  if[(0=count s) or not all s in "0123456789."; :0b];
+  if[(not any s in "0123456789") or 1<sum s="."; :0b];
   not ("."=first s) or "."=last s
  };
 
