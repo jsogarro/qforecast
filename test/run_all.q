@@ -142,6 +142,13 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_sf_baseline.q";
   "test/unit/test_sf_baseline.q");
 
+/ Load qforecast.hts
+.tst._load_file {$[count x;x;"hts/q/load.q"]} getenv `QFORECAST_HTS_LIB;
+
+.tst._load_file each (
+  "test/tieout/test_hts_aggregate.q";
+  "test/unit/test_hts_aggregate.q");
+
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
 -1 "\n============================================================";
