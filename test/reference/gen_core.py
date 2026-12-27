@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """Generate reference fixtures for qforecast core tie-out tests.
 
-Uses pinned utilsforecast/pandas/numpy (see requirements.lock) to produce
-ground-truth JSON fixtures under test/reference/. Every reference function is
-called with keyword arguments only.
+Uses pinned utilsforecast/statsforecast/pandas/numpy (see requirements.lock) to
+produce ground-truth JSON fixtures under test/reference/. Every reference
+function is called with keyword arguments only.
 """
 from __future__ import annotations
 
 import json
 import math
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
+import statsforecast
 import utilsforecast
 import utilsforecast.preprocessing as uf_pre
 import utilsforecast.processing as uf_proc
+from statsforecast import StatsForecast
+from statsforecast.models import Naive, SeasonalNaive
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -282,5 +287,211 @@ def gen_panel() -> dict[str, Any]:
     return data
 
 
+def _serialize_any_df(df: pd.DataFrame, kind: str) -> dict[str, Any]:
+    cols = [str(c) for c in df.columns]
+    data: dict[str, list[Any]] = {}
+    for c in cols:
+        if c == "unique_id":
+            data[c] = [str(x) for x in df[c].tolist()]
+        elif c == "ds":
+            data[c] = [_fmt_time(x, kind) for x in df[c].tolist()]
+        else:
+            data[c] = [_fmt_float(x) for x in df[c].tolist()]
+    return {"cols": cols, "data": data}
+
+
+def _build_driver_ragged_df() -> pd.DataFrame:
+    """Build 8 ragged full-season series (n >= 13, including boundary n = 13)."""
+    base_grid = pd.date_range(start="2020-01-01", periods=48, freq="D").tolist()
+    # Series definitions: uid, start offset, length, base level, amplitude.
+    specs = [
+        ("s0", 0, 48, 20.0, 0.80),
+        ("s1", 5, 36, 15.0, 0.65),
+        ("s2", 12, 30, 30.0, 0.90),
+        ("s3", 0, 24, 10.0, 0.50),
+        ("s4", 20, 28, 25.0, 0.70),
+        ("s5", 10, 18, 12.0, 0.60),
+        ("s6", 33, 15, 18.0, 0.55),
+        ("s7", 35, 13, 22.0, 0.45),
+    ]
+    rows: list[dict[str, Any]] = []
+    for s_idx, (uid, start_off, length, base, amp) in enumerate(specs):
+        for j in range(length):
+            t = start_off + j
+            val = (
+                base
+                + 0.04 * j
+                + amp * math.sin(2.0 * math.pi * j / 12.0 + 0.3 * s_idx)
+                + 0.25 * math.cos(2.0 * math.pi * j / 5.0 + 0.5 * s_idx)
+            )
+            rows.append({"unique_id": uid, "ds": base_grid[t], "y": float(val)})
+    df = pd.DataFrame(rows)
+    df["ds"] = pd.to_datetime(df["ds"])
+    return df
+
+
+def _partial_season_case(
+    name: str,
+    n_obs: int,
+    season_length: int,
+    h: int,
+    levels: list[int],
+) -> dict[str, Any]:
+    df = pd.DataFrame(
+        {
+            "unique_id": [name] * n_obs,
+            "ds": pd.date_range(start="2020-01-01", periods=n_obs, freq="D"),
+            "y": [float(i) for i in range(1, n_obs + 1)],
+        }
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+
+        # Mode (a): fitted=False, no fallback -> sigma=0, bounds equal mean
+        sf_a = StatsForecast(
+            models=[SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        fc_a = sf_a.forecast(h=h, df=df, level=levels, fitted=False)
+        sf_a2 = StatsForecast(
+            models=[SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        sf_a2.fit(df=df)
+        pr_a = sf_a2.predict(h=h, level=levels)
+        if not fc_a.equals(pr_a):
+            raise AssertionError(f"mode_a fit/predict mismatch for {name}")
+        mode_a = {
+            "fitted": False,
+            "fallback": None,
+            "fit_predict_equal": True,
+            "forecast": _serialize_any_df(fc_a, "date"),
+        }
+
+        # Mode (b): fitted=True with levels, no fallback -> reference raises AttributeError
+        sf_b = StatsForecast(
+            models=[SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        err_type: str | None = None
+        err_msg: str | None = None
+        try:
+            sf_b.forecast(h=h, df=df, level=levels, fitted=True)
+        except AttributeError as exc:
+            err_type = type(exc).__name__
+            err_msg = str(exc)
+        if err_type != "AttributeError":
+            raise AssertionError(
+                f"Expected AttributeError in mode_b for {name}, got {err_type}: {err_msg}"
+            )
+        mode_b = {
+            "fitted": True,
+            "fallback": None,
+            "expected_error": {"type": err_type, "message": err_msg},
+            "q_signal": "nyi: fitted intervals (seasonal_naive, n <= season_length)",
+        }
+
+        # Mode (c): fitted=True with levels, fallback_model=Naive() -> fallback replaces model
+        sf_c = StatsForecast(
+            models=[SeasonalNaive(season_length=season_length)],
+            freq="D",
+            fallback_model=Naive(),
+        )
+        fc_c = sf_c.forecast(h=h, df=df, level=levels, fitted=True)
+        fv_c = sf_c.forecast_fitted_values()
+        mode_c = {
+            "fitted": True,
+            "fallback": "Naive",
+            "forecast": _serialize_any_df(fc_c, "date"),
+            "fitted_values": _serialize_any_df(fv_c, "date"),
+        }
+
+    return {
+        "name": name,
+        "n": n_obs,
+        "season_length": season_length,
+        "h": h,
+        "levels": levels,
+        "q_freq": "1D00:00:00",
+        "kind": "date",
+        "input": _serialize_table(df, "date"),
+        "mode_a": mode_a,
+        "mode_b": mode_b,
+        "mode_c": mode_c,
+    }
+
+
+def gen_driver() -> dict[str, Any]:
+    """Generate reference fixtures for Wave C3 (model contract & driver)."""
+    season_length = 12
+    levels = [80, 95]
+    df = _build_driver_ragged_df()
+
+    horizons: dict[str, Any] = {}
+    for h in (1, 6, 24):
+        sf = StatsForecast(
+            models=[Naive(), SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        fc = sf.forecast(h=h, df=df, level=levels, fitted=True)
+        fv = sf.forecast_fitted_values()
+
+        sf2 = StatsForecast(
+            models=[Naive(), SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        sf2.fit(df=df)
+        pr = sf2.predict(h=h, level=levels)
+        if not fc.equals(pr):
+            raise AssertionError(f"fit/predict mismatch at h={h}")
+
+        horizons[str(h)] = {
+            "h": h,
+            "fit_predict_equal": True,
+            "forecast": _serialize_any_df(fc, "date"),
+            "fitted_values": _serialize_any_df(fv, "date"),
+        }
+
+    partial_cases = [
+        _partial_season_case(
+            name="partial_5",
+            n_obs=5,
+            season_length=season_length,
+            h=9,
+            levels=levels,
+        ),
+        _partial_season_case(
+            name="exact_12",
+            n_obs=12,
+            season_length=season_length,
+            h=9,
+            levels=levels,
+        ),
+    ]
+
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "full_panel": {
+            "season_length": season_length,
+            "levels": levels,
+            "q_freq": "1D00:00:00",
+            "kind": "date",
+            "input": _serialize_table(df, "date"),
+            "horizons": horizons,
+        },
+        "partial_season_cases": partial_cases,
+    }
+    out_path = OUT_DIR / "driver.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
+    gen_driver()

@@ -102,13 +102,13 @@ if [ -f "$T/repo/test/run_all.q" ]; then
   printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
   printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
   check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
-    env "$PQ" test/run_all.q
+    env QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q
 
   # Known-gaps list: fails when a listed test starts passing (prevents rot)
   mkdir -p "$T/gap_rot"
   cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
   printf 'validate passes on 1b\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_rot/test/peachq-known-gaps.txt"
-  rot_out=$(cd "$T/gap_rot" && "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
+  rot_out=$(cd "$T/gap_rot" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
   rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
   [ "$rot_rc" -ne 0 ] && printf '%s\n' "$rot_out" | grep -q "UNEXPECTED PASS" && rot_ok=OK
   check_val "peachq-known-gaps.txt fails when a listed test unexpectedly passes" "^OK$" "$rot_ok"
