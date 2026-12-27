@@ -61,6 +61,14 @@
  }'[("standard";"minmax";"robust_iqr";"robust_mad");
     (.fc.standard[()!()]; .fc.minmax[()!()]; .fc.robust[(enlist `scale)!enlist `iqr]; .fc.robust[(enlist `scale)!enlist `mad])];
 
+/ High-offset constant series avoids catastrophic cancellation in standard scaler
+.ut.t_bigc:([] id:3#`a; ds:2020.01.01+til 3; y:3#(1e9+0.3f));
+.ut.tf_bigc:.fc.tfm_fit_transform[enlist .fc.standard[()!()]; .ut.t_bigc; ()!()];
+.tst.assert_approx["standard high-offset constant series transformed to 0";
+  (.ut.tf_bigc`data)`y; 3#0f; 1e-12];
+.tst.assert_approx["standard high-offset constant series inverse recovers value";
+  (.fc.tfm_inverse[.ut.tf_bigc; .ut.tf_bigc`data; ()!()])`y; 3#(1e9+0.3f); 1e-6];
+
 / Bare symbol shorthand for standard, minmax, robust
 {[sym;step]
   a:.fc.tfm_fit_transform[sym; .ut.t_pos; ()!()];
@@ -216,6 +224,20 @@
   (enlist `needs)!enlist enlist `x1];
 .ut.p_ex:.fc.pipeline[enlist .fc.standard[()!()]; .ut.ex_stub];
 .tst.assert_equal["pipeline forwards inner model needs"; .ut.p_ex`needs; enlist `x1];
+
+/ 8. Pipeline diff with n == sum lags rejects all-null transformed output and triggers fallback
+.ut.t_d12:([] id:12#`a; ds:2020.01.01+til 12; y:1f+til 12);
+.ut.p_d12:.fc.pipeline[enlist .fc.diff 12; .fc.naive[()!()]];
+.tst.assert_throws["pipeline diff(12) on n=12 without fallback signals invalid_arg";
+  {.fc.forecast[enlist .ut.p_d12; .ut.t_d12; 3; ()!()]}];
+.ut.fc_d12_fb:.fc.forecast[enlist .ut.p_d12; .ut.t_d12; 3; (enlist `fallback)!enlist .fc.naive[()!()]];
+.tst.assert_approx["pipeline diff(12) on n=12 triggers fallback to naive";
+  .ut.fc_d12_fb`naive; 12 12 12f; 1e-12];
+
+/ _pipe_order_bounds propagates null when either bound is null
+.ut.ob_null:.fc._pipe_order_bounds[-5f; 0n];
+.tst.assert["_pipe_order_bounds propagates null on lo=-5f, hi=0n";
+  (null .ut.ob_null 0) and null .ut.ob_null 1];
 
 / ---------------------------------------------------------------------------
 / Exogenous features: unit and edge-case tests

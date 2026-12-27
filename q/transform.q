@@ -90,7 +90,11 @@
   v:.fc._valid_vals[yv; s`skipna];
   if[(0=count v) or any null v; :`offset`scale!(0n;0n)];
   st:s`step;
-  if[st~`standard; :`offset`scale!(avg v; dev v)];
+  if[st~`standard;
+    if[0f=(max v)-min v; :`offset`scale!(first v; 0f)];
+    m:avg v;
+    d:v-m;
+    :`offset`scale!(m; sqrt avg d*d)];
   if[st~`minmax;
     mn:min v;
     :`offset`scale!(mn; (max v)-mn)];
@@ -366,9 +370,12 @@
 / ---------------------------------------------------------------------------
 / .fc.pipeline[steps;model] — Invertible transform wrapper around any model spec
 / ---------------------------------------------------------------------------
-.fc._pipe_drop:{[yv]
-  fn:first where not null yv;
-  $[null fn; 0; fn]
+.fc._pipe_drop:{[yv_in;yt]
+  fn:first where not null yt;
+  if[null fn;
+    .fc.validate[all null yv_in; "series has no non-null observations after transform"];
+    :0];
+  fn
  };
 
 .fc._pipe_trim_ctx:{[ctx;yv;drop]
@@ -379,14 +386,17 @@
  };
 
 .fc._pipe_order_bounds:{[lo_v;hi_v]
-  (lo_v&hi_v; lo_v|hi_v)
+  bad:(null lo_v) or null hi_v;
+  if[-1h=type bad; :$[bad; (0n;0n); (lo_v&hi_v; lo_v|hi_v)]];
+  (?[bad;0n;lo_v&hi_v]; ?[bad;0n;lo_v|hi_v])
  };
 
 .fc._pipe_fit:{[steps;m;ctx;opts]
   u:ctx`id;
-  res:.fc._steps_fit_panel[steps; enlist u; enlist `float$ctx`y];
+  yv_in:`float$ctx`y;
+  res:.fc._steps_fit_panel[steps; enlist u; enlist yv_in];
   yt:first res`ys;
-  drop:.fc._pipe_drop yt;
+  drop:.fc._pipe_drop[yv_in; yt];
   tctx:.fc._pipe_trim_ctx[ctx; yt; drop];
   inner_f:m[`fit][tctx; m`opts];
   `id`inner`tf_states`drop`n!(u; inner_f; res`states; drop; count ctx`y)
@@ -411,7 +421,7 @@
   ys:{[Y;s;n;i] `float$Y[s+til n; i]}[Y]'[stv; nv; til ni];
   res:.fc._steps_fit_panel[steps; uids; ys];
   yts:res`ys;
-  drops:.fc._pipe_drop each yts;
+  drops:.fc._pipe_drop'[ys; yts];
   nst:stv+drops; nn:nv-drops;
   cols_y:{[nt;st;n;d;yt]
     @[nt#0n; st+til n; :; d _ yt]
@@ -522,7 +532,7 @@
        new_states,:enlist (enlist u)!enlist ur`st]];
     j+:1];
   ns:1_new_states;
-  drop:.fc._pipe_drop cur;
+  drop:.fc._pipe_drop[`float$ctx`y; cur];
   tctx:.fc._pipe_trim_ctx[ctx; cur; drop];
   pres:m[`forward][f`inner; tctx; h; fctx; lvls];
   mn:first .fc._steps_inv_panel[steps; ns; enlist u; enlist `float$pres`mean; 0b];

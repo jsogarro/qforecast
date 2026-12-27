@@ -30,7 +30,7 @@
  };
 
 .fc._with_seed:{[s;fn]
-  s0:system "S";
+  s0:1i+first 1?2147483645i;
   r:.[{[ns;fn] system "S ",string ns; (`ok; fn[::])}; (.fc._norm_seed s; fn); {[e] (`err; e)}];
   system "S ",string s0;
   if[`err~first r; 'r 1];
@@ -197,12 +197,14 @@
     .fc._with_seed[seed_v; {[ni;d] 1+ni?2147483645}[ni]];
     ni#0N];
 
-  / Pre-draw uniforms on the main thread when peach workers + seed are both active
-  / so workers never invoke system "S" and match sequential seeded output identically.
-  need_pre_u:(not has_draws) and has_seed and use_p and 0<system "s";
+  / Pre-draw uniforms on the main thread when peach workers or seed are active
+  / so workers never invoke system "S" and unseeded workers draw distinct paths.
+  need_pre_u:(not has_draws) and (has_seed or (use_p and 0<system "s"));
   u_len:$[dist~`normal; 2*np*hl; np*hl];
   u_by_i:$[need_pre_u;
-    {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
+    $[has_seed;
+      {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
+      {[ul;i] ul?1f}[u_len] each til ni];
     ni#enlist (::)];
 
   ctxs:.fc._extract_ctxs p;

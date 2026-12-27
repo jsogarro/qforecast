@@ -223,3 +223,25 @@
   {.fc.evaluate[.tu.et; `mae; `agg`weights!(`weighted_mean; ([] id:`a`b; weight:1 -1f))]}];
 .tst.assert_throws["evaluate rejects unknown agg";
   {.fc.evaluate[.tu.et; `mae; (enlist `agg)!enlist `bogus]}];
+
+/ Multi-cutoff unsorted evaluate with train slicing and weighted_mean aggregation
+.tu.ecv:([]
+  id:`b`a`b`a`b`a`b`a;
+  ds:4 4 3 3 2 2 1 1;
+  cutoff:2 2 2 2 0 0 0 0;
+  y:24 12 22 10 20 8 18 6f;
+  m1:23 13 21 9 19 9 19 5f);
+.tu.ecv_tr:([]
+  id:`b`b`b`b`b`a`a`a`a`a;
+  ds:2 1 0 -1 -2 2 1 0 -1 -2;
+  y:20 18 16 14 12 8 6 4 2 0f);
+.tu.ecv_res:.fc.evaluate[.tu.ecv; (`mae; `name`seasonality!(`mase; 1)); (enlist `train)!enlist .tu.ecv_tr];
+.tst.assert_equal["evaluate multi-cutoff unsorted order (cutoff, id)";
+  .tu.ecv_res`id; `a`b`a`b`a`b`a`b];
+.tst.assert_equal["evaluate multi-cutoff cutoffs sorted";
+  .tu.ecv_res`cutoff; 0 0 2 2 0 0 2 2];
+.tst.assert_approx["evaluate multi-cutoff mase values";
+  (.tu.ecv_res`m1) where (.tu.ecv_res`metric)=`mase; 0.5 0.5 0.5 0.5; 1e-12];
+.tu.ecv_w:.fc.evaluate[.tu.ecv; `mae; `agg`weights!(`weighted_mean; `auto)];
+.tst.assert_equal["evaluate multi-cutoff weighted_mean cutoffs"; .tu.ecv_w`cutoff; 0 2];
+.tst.assert_approx["evaluate multi-cutoff weighted_mean mae"; .tu.ecv_w`m1; 1 1f; 1e-12];

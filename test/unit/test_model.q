@@ -53,6 +53,10 @@
 .tst.assert_throws["register rejects non-symbol pkg"; {.fc.register["sf";`a;0#`;.tm._ctor_ok]}];
 .tst.assert_throws["register rejects non-symbol name"; {.fc.register[`tm;"a";0#`;.tm._ctor_ok]}];
 .tst.assert_throws["register rejects non-callable ctor"; {.fc.register[`tm;`bad;0#`;42]}];
+.fc._registry:(`.tm.reg_ok`.tm.reg_stub`.tm.reg_late) _ .fc._registry;
+![`.tm; (); 0b; `reg_ok`reg_stub`reg_late inter key `.tm];
+.tst.assert["register tests do not pollute .fc._registry with .tm.reg_*";
+  not any `.tm.reg_ok`.tm.reg_stub`.tm.reg_late in key .fc._registry];
 
 / ---------------------------------------------------------------------------
 / 2. Blocker guard: test_panel_ema_ragged

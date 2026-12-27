@@ -85,6 +85,14 @@
 .tst.assert_equal["simulate seed:0 row count"; count .tsc.s0; 20];
 .tst.assert["simulate seed:0 differs from seed:1"; not (.tsc.s0`naive)~.tsc.s1`naive];
 
+/ Seeded calls do not rewind global PRNG so subsequent unseeded simulations stay distinct
+.fc.simulate[.tsc.m_nv; .tsc.t1; 4; `n_paths`seed!(5; 42)];
+.tsc.u1:.fc.simulate[.tsc.m_nv; .tsc.t1; 4; (enlist `n_paths)!enlist 5];
+.fc.simulate[.tsc.m_nv; .tsc.t1; 4; `n_paths`seed!(5; 99)];
+.tsc.u2:.fc.simulate[.tsc.m_nv; .tsc.t1; 4; (enlist `n_paths)!enlist 5];
+.tst.assert["seeded simulate does not freeze subsequent unseeded draws";
+  not (.tsc.u1`naive)~.tsc.u2`naive];
+
 / Bootstrap distribution default path (no draws) uses empirical residuals
 .tsc.boot:.fc.simulate[.tsc.m_nv; .tsc.t1; 3; `n_paths`seed`error_distribution!(50; 42; `bootstrap)];
 .tsc.r1:1_deltas .tsc.t1`y;
@@ -261,9 +269,13 @@
     `ok
    }; (t;sp_path;sp_noslash;p_full_exp;p_rng_exp;p_ids_exp); {[e] (`err; e)}];
 
-  / Restore working directory and clean up temporary HDB
+  / Restore working directory and clean up temporary HDB and root globals
   system "cd ",orig_cwd;
   system "rm -rf ",root;
+  hdb_syms:`sym`date`splay`series`bydate inter key `.;
+  if[0<count hdb_syms; ![`.; (); 0b; hdb_syms]];
   if[not `ok~run_res; 'run_res 1];
  };
 .tsc._test_disk_tables[];
+.tst.assert["disk HDB test cleans up root globals";
+  not any `sym`date`splay`series`bydate in key `.];

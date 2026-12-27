@@ -356,24 +356,28 @@
 
 .fc._eval_groups:{[t;ic;cc;has_co]
   if[not has_co;
-    uids:asc distinct t ic;
-    ixs:{[v;u] where v=u}[t ic] each uids;
-    :`ids`cos`ixs!(uids;0#0;ixs)];
+    g:group t ic;
+    uids:asc key g;
+    :`ids`cos`ixs!(uids;0#0;g uids)];
   kt:flip `co`id!(t cc; t ic);
-  uk:asc distinct kt;
-  ixs:{[kt;k] where kt~\:k}[kt] each uk;
-  `ids`cos`ixs!(uk`id; uk`co; ixs)
+  g:group kt;
+  uk:asc key g;
+  `ids`cos`ixs!(uk`id; uk`co; g uk)
  };
 
 .fc._eval_train_slices:{[tr;ic;tc;yc;grps;has_co]
   trs:(ic,tc) xasc tr;
+  gtr:group trs ic;
+  yv:`float$trs yc;
   uids:grps`ids;
   if[not has_co;
-    :{[trs;ic;yc;u] `float$(trs yc) where (trs ic)=u}[trs;ic;yc] each uids];
-  {[trs;ic;tc;yc;u;co]
-    ix:where ((trs ic)=u) and (trs tc)<=co;
-    `float$(trs yc) ix
-   }[trs;ic;tc;yc]'[uids; grps`cos]
+    :{[yv;gtr;u] yv gtr u}[yv;gtr] each uids];
+  dv:trs tc;
+  {[yv;dv;gtr;u;co]
+    ix:gtr u;
+    k:1+(dv ix) bin co;
+    $[k<=0; 0#0f; k#yv ix]
+   }[yv;dv;gtr]'[uids; grps`cos]
  };
 
 .fc._eval_mk_tbl:{[ctx;mlbl;vals]
@@ -523,9 +527,9 @@
   .fc.validate[all pos<count wt; "weights is missing entries for some evaluation rows"];
   rw:(wt`weight) pos;
   gcols:$[has_co; (cc;`metric); enlist `metric];
-  gk:flip gcols!(res each gcols);
-  ug:asc distinct gk;
-  gixs:{[gk;k] where gk~\:k}[gk] each ug;
+  g:group flip gcols!(res each gcols);
+  ug:asc key g;
+  gixs:g ug;
   mvals:(ctx`models)!{[res;rw;gixs;m]
     mv:res m;
     `float${[mv;rw;ix]
@@ -533,7 +537,7 @@
       if[0=count ok; :0n];
       sw:sum wv ok;
       .fc.validate[not 0f=sw; "sum of weights for non-missing metric values must be non-zero"];
-      (sum v[ok]*wv ok)%sw
+      (wv ok) wavg v ok
      }[mv;rw] each gixs
    }[res;rw;gixs] each ctx`models;
   flip (gcols!ug each gcols),mvals
@@ -545,9 +549,9 @@
   ok_sym:$[-11h=type af; af in `mean`avg`median`med`sum`min`max; 0b];
   .fc.validate[ok_sym or .fc._is_callable af; "unknown agg: ",-3!af];
   gcols:$[ctx`has_co; (ctx`cc;`metric); enlist `metric];
-  gk:flip gcols!(res each gcols);
-  ug:distinct gk;
-  gixs:{[gk;k] where gk~\:k}[gk] each ug;
+  g:group flip gcols!(res each gcols);
+  ug:key g;
+  gixs:value g;
   mvals:(ctx`models)!{[af;res;gixs;m]
     mv:res m;
     `float${[af;mv;ix] .fc._eval_agg_vec[af;mv ix]}[af;mv] each gixs
