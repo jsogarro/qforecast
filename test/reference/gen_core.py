@@ -30,7 +30,8 @@ from sktime.split import (
     SlidingWindowSplitter,
 )
 from statsforecast import StatsForecast
-from statsforecast.models import Naive, SeasonalNaive
+from statsforecast.models import _TS, Naive, SeasonalNaive
+from statsforecast.utils import ConformalIntervals
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -858,7 +859,385 @@ def gen_cv() -> dict[str, Any]:
     return data
 
 
+class _LinearDriftStub(_TS):
+    """Core-only _TS twin without analytic intervals for conformal fixtures."""
+
+    def __init__(
+        self,
+        alias: str = "LinearDriftStub",
+        prediction_intervals: ConformalIntervals | None = None,
+    ) -> None:
+        self.alias = alias
+        self.prediction_intervals = prediction_intervals
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> _LinearDriftStub:
+        arr = np.asarray(y, dtype=np.float64)
+        slope = float((arr[-1] - arr[0]) / (len(arr) - 1)) if len(arr) > 1 else 0.0
+        self.model_ = {"last": float(arr[-1]), "slope": slope}
+        self._store_cs(y=arr, X=X)
+        return self
+
+    def predict(self, h: int, **kwargs: Any) -> dict[str, np.ndarray]:
+        level = kwargs.get("level")
+        steps = np.arange(1, h + 1, dtype=np.float64)
+        res: dict[str, np.ndarray] = {
+            "mean": self.model_["last"] + self.model_["slope"] * steps
+        }
+        if level is None:
+            return res
+        sorted_level = sorted(level)
+        if self.prediction_intervals is not None:
+            return self._add_predict_conformal_intervals(res, sorted_level)
+        raise ValueError("LinearDriftStub does not support analytic intervals")
+
+    def forecast(self, y: np.ndarray, h: int, **kwargs: Any) -> dict[str, np.ndarray]:
+        level = kwargs.get("level")
+        x_hist = kwargs.get("X")
+        arr = np.asarray(y, dtype=np.float64)
+        slope = float((arr[-1] - arr[0]) / (len(arr) - 1)) if len(arr) > 1 else 0.0
+        steps = np.arange(1, h + 1, dtype=np.float64)
+        res: dict[str, np.ndarray] = {"mean": arr[-1] + slope * steps}
+        if level is None:
+            return res
+        sorted_level = sorted(level)
+        if self.prediction_intervals is not None:
+            return self._add_conformal_intervals(fcst=res, y=arr, X=x_hist, level=sorted_level)
+        raise ValueError("LinearDriftStub does not support analytic intervals")
+
+
+def _build_conformal_ragged_df() -> pd.DataFrame:
+    """Build 4 ragged series (lengths 48, 42, 36, 30) for conformal fixtures."""
+    base_grid = pd.date_range(start="2020-01-01", periods=48, freq="D").tolist()
+    specs = [
+        ("s0", 0, 48, 25.0, 0.22, 2.4),
+        ("s1", 6, 42, 40.0, -0.14, 1.8),
+        ("s2", 12, 36, 15.0, 0.31, 3.1),
+        ("s3", 10, 30, 60.0, 0.08, 1.5),
+    ]
+    rows: list[dict[str, Any]] = []
+    for s_idx, (uid, start_off, length, base, trend, amp) in enumerate(specs):
+        for j in range(length):
+            t = start_off + j
+            val = (
+                base
+                + trend * j
+                + amp * math.sin(2.0 * math.pi * j / 12.0 + 0.5 * s_idx)
+                + 0.7 * math.cos(2.0 * math.pi * j / 5.0 + 0.3 * s_idx)
+            )
+            rows.append({"unique_id": uid, "ds": base_grid[t], "y": float(val)})
+    df = pd.DataFrame(rows)
+    df["ds"] = pd.to_datetime(df["ds"])
+    return df
+
+
+def _build_series_df(uid: str, n_obs: int) -> pd.DataFrame:
+    dates = pd.date_range(start="2020-01-01", periods=n_obs, freq="D").tolist()
+    vals = [
+        20.0
+        + 0.25 * i
+        + 2.2 * math.sin(2.0 * math.pi * i / 7.0)
+        + 0.8 * math.cos(2.0 * math.pi * i / 4.0)
+        for i in range(n_obs)
+    ]
+    df = pd.DataFrame({"unique_id": [uid] * n_obs, "ds": dates, "y": vals})
+    df["ds"] = pd.to_datetime(df["ds"])
+    return df
+
+
+def _conformal_forecast_cases(
+    df_panel: pd.DataFrame,
+    season_length: int,
+    h: int,
+    levels: list[int],
+) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    uids = sorted(df_panel["unique_id"].unique().tolist())
+    for method in ("conformal_distribution", "conformal_error"):
+        for n_windows in (2, 5):
+            pi = ConformalIntervals(n_windows=n_windows, h=h, method=method)
+            sf_fc = StatsForecast(
+                models=[
+                    Naive(),
+                    SeasonalNaive(season_length=season_length),
+                    _LinearDriftStub(),
+                ],
+                freq="D",
+            )
+            fc = sf_fc.forecast(h=h, df=df_panel, level=levels, prediction_intervals=pi)
+
+            sf_fp = StatsForecast(
+                models=[
+                    Naive(),
+                    SeasonalNaive(season_length=season_length),
+                    _LinearDriftStub(),
+                ],
+                freq="D",
+            )
+            sf_fp.fit(df=df_panel, prediction_intervals=pi)
+            pr = sf_fp.predict(h=h, level=levels)
+            if not fc.equals(pr):
+                raise AssertionError(
+                    f"fit+predict mismatch for method={method}, n_windows={n_windows}"
+                )
+
+            cs_by_model: dict[str, dict[str, list[list[float | None]]]] = {}
+            for m_idx, alias in enumerate(("Naive", "SeasonalNaive", "LinearDriftStub")):
+                cs_by_model[alias] = {
+                    uid: [
+                        [_fmt_float(v) for v in row]
+                        for row in sf_fp.fitted_[u_idx, m_idx]._cs.tolist()
+                    ]
+                    for u_idx, uid in enumerate(uids)
+                }
+
+            cases.append(
+                {
+                    "name": f"{method}_w{n_windows}",
+                    "method": method,
+                    "n_windows": n_windows,
+                    "h": h,
+                    "levels": levels,
+                    "fit_predict_equal": True,
+                    "forecast": _serialize_any_df(fc, "date"),
+                    "conformity_scores": cs_by_model,
+                }
+            )
+    return cases
+
+
+def _conformal_short_cases(df_short: pd.DataFrame, h: int) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for method in ("conformal_distribution", "conformal_error"):
+        pi_short = ConformalIntervals(n_windows=5, h=h, method=method)
+        sf_short = StatsForecast(models=[Naive(), _LinearDriftStub()], freq="D")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            fc_short = sf_short.forecast(
+                h=h,
+                df=df_short,
+                level=[80, 95],
+                prediction_intervals=pi_short,
+            )
+        warn_msgs = [str(w.message) for w in caught]
+        if not any("16" in msg for msg in warn_msgs):
+            raise AssertionError(f"Expected warning mentioning 16 samples, got {warn_msgs}")
+        cases.append(
+            {
+                "name": f"short_warn_{method}",
+                "method": method,
+                "n_windows": 5,
+                "effective_windows": 2,
+                "h": h,
+                "levels": [80, 95],
+                "warnings": warn_msgs,
+                "forecast": _serialize_any_df(fc_short, "date"),
+            }
+        )
+    return cases
+
+
+def _conformal_cv_cases(df40: pd.DataFrame, season_length: int) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for method in ("conformal_distribution", "conformal_error"):
+        pi_cv = ConformalIntervals(n_windows=2, h=3, method=method)
+        sf_cv = StatsForecast(
+            models=[
+                Naive(),
+                SeasonalNaive(season_length=season_length),
+                _LinearDriftStub(),
+            ],
+            freq="D",
+        )
+        cv_df = sf_cv.cross_validation(
+            h=3,
+            df=df40,
+            n_windows=2,
+            level=[80],
+            prediction_intervals=pi_cv,
+        )
+        cases.append(
+            {
+                "name": f"cv40_{method}",
+                "method": method,
+                "h": 3,
+                "n_windows": 2,
+                "step_size": 1,
+                "refit": True,
+                "conformal_n_windows": 2,
+                "conformal_h": 3,
+                "levels": [80],
+                "models": ["Naive", "SeasonalNaive", "LinearDriftStub"],
+                "cv": _serialize_any_df(cv_df, "date"),
+            }
+        )
+
+    for refit_val, tag in ((False, "refit_false"), (2, "refit_2")):
+        pi_rf = ConformalIntervals(n_windows=2, h=3, method="conformal_error")
+        sf_rf = StatsForecast(
+            models=[Naive(), SeasonalNaive(season_length=season_length)],
+            freq="D",
+        )
+        cv_rf = sf_rf.cross_validation(
+            h=3,
+            df=df40,
+            n_windows=3,
+            step_size=3,
+            refit=refit_val,
+            level=[80, 95],
+            prediction_intervals=pi_rf,
+        )
+        cases.append(
+            {
+                "name": f"cv40_{tag}",
+                "method": "conformal_error",
+                "h": 3,
+                "n_windows": 3,
+                "step_size": 3,
+                "refit": refit_val,
+                "conformal_n_windows": 2,
+                "conformal_h": 3,
+                "levels": [80, 95],
+                "models": ["Naive", "SeasonalNaive"],
+                "cv": _serialize_any_df(cv_rf, "date"),
+            }
+        )
+    return cases
+
+
+def _capture_value_error(fn: Any) -> dict[str, str]:
+    try:
+        fn()
+    except ValueError as exc:
+        return {"type": type(exc).__name__, "message": str(exc)}
+    raise AssertionError("Expected ValueError was not raised")
+
+
+def _conformal_exceptions(df40: pd.DataFrame) -> dict[str, Any]:
+    df10 = _build_series_df("s0", 10)
+    df6 = _build_series_df("s0", 6)
+    return {
+        "cv_too_short_10": {
+            "n": 10,
+            "h": 3,
+            "n_windows": 2,
+            "conformal_n_windows": 2,
+            "conformal_h": 3,
+            "levels": [80],
+            "min_samples": 11,
+            "input": _serialize_table(df10, "date"),
+            "error": _capture_value_error(
+                lambda: StatsForecast(models=[Naive()], freq="D").cross_validation(
+                    h=3,
+                    df=df10,
+                    n_windows=2,
+                    level=[80],
+                    prediction_intervals=ConformalIntervals(n_windows=2, h=3),
+                )
+            ),
+        },
+        "cv_no_level": {
+            "h": 3,
+            "n_windows": 2,
+            "conformal_n_windows": 2,
+            "conformal_h": 3,
+            "error": _capture_value_error(
+                lambda: StatsForecast(models=[Naive()], freq="D").cross_validation(
+                    h=3,
+                    df=df40,
+                    n_windows=2,
+                    prediction_intervals=ConformalIntervals(n_windows=2, h=3),
+                )
+            ),
+        },
+        "forecast_too_short_6": {
+            "n": 6,
+            "h": 3,
+            "conformal_n_windows": 2,
+            "conformal_h": 3,
+            "levels": [80],
+            "min_samples": 7,
+            "input": _serialize_table(df6, "date"),
+            "error": _capture_value_error(
+                lambda: StatsForecast(models=[Naive()], freq="D").forecast(
+                    h=3,
+                    df=df6,
+                    level=[80],
+                    prediction_intervals=ConformalIntervals(n_windows=2, h=3),
+                )
+            ),
+        },
+        "forecast_no_level": {
+            "h": 3,
+            "conformal_n_windows": 2,
+            "conformal_h": 3,
+            "error": _capture_value_error(
+                lambda: StatsForecast(models=[Naive()], freq="D").forecast(
+                    h=3,
+                    df=df40,
+                    prediction_intervals=ConformalIntervals(n_windows=2, h=3),
+                )
+            ),
+        },
+        "n_windows_lt_2": {
+            "n_windows": 1,
+            "h": 3,
+            "error": _capture_value_error(lambda: ConformalIntervals(n_windows=1, h=3)),
+        },
+    }
+
+
+def gen_conformal() -> dict[str, Any]:
+    """Generate reference fixtures for Wave C5 (conformal prediction intervals)."""
+    season_length = 12
+    h = 3
+    levels = [80, 90, 95]
+    df_panel = _build_conformal_ragged_df()
+    df_short = _build_series_df("s_short", 8)
+    df40 = _build_series_df("s0", 40)
+
+    q_x = [3.5, 1.2, 7.8, 2.4, 5.1, 0.9]
+    q_ps = [0.0, 0.025, 0.05, 0.1, 0.5, 0.8, 0.9, 0.95, 0.975, 1.0]
+    quantile_check = {
+        "x": q_x,
+        "ps": q_ps,
+        "expected": [float(v) for v in np.quantile(np.array(q_x, dtype=float), q_ps).tolist()],
+    }
+
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "quantile_check": quantile_check,
+        "panel": {
+            "season_length": season_length,
+            "q_freq": "1D00:00:00",
+            "kind": "date",
+            "input": _serialize_table(df_panel, "date"),
+        },
+        "forecast_cases": _conformal_forecast_cases(df_panel, season_length, h, levels),
+        "short_warning": {
+            "kind": "date",
+            "input": _serialize_table(df_short, "date"),
+            "cases": _conformal_short_cases(df_short, h),
+        },
+        "cv40": {
+            "season_length": season_length,
+            "kind": "date",
+            "input": _serialize_table(df40, "date"),
+            "cases": _conformal_cv_cases(df40, season_length),
+        },
+        "exceptions": _conformal_exceptions(df40),
+    }
+    out_path = OUT_DIR / "conformal.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
     gen_driver()
     gen_cv()
+    gen_conformal()
