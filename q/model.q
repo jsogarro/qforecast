@@ -88,7 +88,13 @@
 
 .fc._z_scores:{[lvls]
   .fc.need[enlist `.dist.qnorm;"analytic intervals"];
-  `float$.dist.qnorm[0.5+lvls%200f;0f;1f]
+  p:0.5+lvls%200f;
+  z:`float$.dist.qnorm[p;0f;1f];
+  / One Halley step refines Acklam-era .dist.qnorm to full float64 precision.
+  if[.fc.has `.dist.pnorm`.dist.dnorm;
+    u:(.dist.pnorm[z;0f;1f]-p)%.dist.dnorm[z;0f;1f];
+    z:z-u%1f+0.5*z*u];
+  z
  };
 
 .fc._use_threads:{[o]
@@ -508,8 +514,7 @@
   if[`fitted in key f;
     .fc.validate[0=count lvls; "model ",(string al)," does not provide fitted intervals"];
     :enlist[`fitted]!enlist f`fitted];
-  .fc.validate[0b; "model ",(string al)," does not provide fitted values"];
-  ()!()
+  '"nyi: fitted (",string[al],")";
  };
 
 .fc._build_fitted_tbl:{[fs;lvls;fcols_by_model]

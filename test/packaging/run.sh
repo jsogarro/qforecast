@@ -53,11 +53,11 @@ main(){ printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n' "$2" "$T/smoke.q" > "$1";
 mkdir -p "$T/repo" "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast" "$T/other" "$T/qh_clean"
 cp "$QHOME/q.k" "$T/qh_clean/"
 cp "$W/test/packaging/smoke.q" "$T/smoke.q"
-for f in q init.q qpkg.json VERSION LICENSE scripts test; do
+for f in q sf init.q qpkg.json VERSION LICENSE scripts test; do
   [ -e "$W/$f" ] && cp -R "$W/$f" "$T/repo/"
 done
 for d in "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast"; do
-  for f in q init.q qpkg.json VERSION; do
+  for f in q sf init.q qpkg.json VERSION; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -75,6 +75,43 @@ check_exact "vendored: absolute path from /" / "SMOKE OK" q_clean q "$T/abs.q" -
 check_exact "space in path: in-repo load" "$T/sp ace/lib/qforecast" "SMOKE OK" q_clean q "$T/in.q" -q
 cp "$T/proj/main.q" "$T/sp ace/main.q"
 check_exact "space in path: vendored relative path" "$T/sp ace" "SMOKE OK" q_clean q main.q -q
+
+echo "== qforecast.sf loader"
+cat <<'EOF' > "$T/sf_smoke.q"
+ok:all (
+  `rwd~(.sf.rwd[()!()])`alias;
+  `historic_average~(.sf.historic_average[()!()])`alias;
+  `window_average~(.sf.window_average[(enlist `window_size)!enlist 3])`alias;
+  `seasonal_window_average~(.sf.seasonal_window_average[`season_length`window_size!(4;2)])`alias;
+  `constant~(.sf.constant[(enlist `constant)!enlist 5f])`alias;
+  `zero~(.sf.zero[()!()])`alias;
+  `nan~(.sf.nan[()!()])`alias;
+  `naive~(.sf.naive[()!()])`alias;
+  `seasonal_naive~(.sf.seasonal_naive[(enlist `season_length)!enlist 4])`alias;
+  .t.cwd~system "cd"
+ );
+-1 $[ok;"SF SMOKE OK";"SF SMOKE FAIL"];
+exit $[ok;0;1];
+EOF
+printf '.t.cwd:system "cd";\n\\l q/load.q\n\\l sf/q/load.q\n\\l %s\n' "$T/sf_smoke.q" > "$T/sf_in.q"
+check_exact "sf loader: in-repo load sf/q/load.q (quiet)" "$T/repo" "SF SMOKE OK" q_clean q "$T/sf_in.q" -q
+
+printf '.t.cwd:system "cd";\n\\l lib/qforecast/q/load.q\n\\l lib/qforecast/sf/q/load.q\n\\l %s\n' "$T/sf_smoke.q" > "$T/proj/sf_main.q"
+check_exact "sf loader: vendored relative path" "$T/proj" "SF SMOKE OK" q_clean q sf_main.q -q
+
+printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n\\l %s\n' "$T/proj/lib/qforecast/q/load.q" "$T/proj/lib/qforecast/sf/q/load.q" "$T/sf_smoke.q" > "$T/sf_abs.q"
+check_exact "sf loader: absolute path from /" / "SF SMOKE OK" q_clean q "$T/sf_abs.q" -q
+
+cp "$T/proj/sf_main.q" "$T/sp ace/sf_main.q"
+check_exact "sf loader: space in path" "$T/sp ace" "SF SMOKE OK" q_clean q sf_main.q -q
+
+cat <<'EOF' > "$T/sf_nocore.q"
+r:@[{system "l sf/q/load.q";"OK"};::;{x}];
+ok:r like "qforecast.sf needs qforecast core*";
+-1 $[ok;"NOCORE OK";"NOCORE FAIL ",-3!r];
+exit $[ok;0;1];
+EOF
+check_exact "sf loader: refuses load when core absent" "$T/repo" "NOCORE OK" q_clean q "$T/sf_nocore.q" -q
 
 echo "== .fc.require with qstats absent and present"
 cat <<'EOF' > "$T/req_absent.q"
@@ -125,7 +162,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error in a loaded test file must cause non-zero exit
   mkdir -p "$T/bad_runner"
-  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
   printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
