@@ -1176,12 +1176,12 @@ def _eval_stan_log_prob(
     csm: cmdstanpy.CmdStanModel,
     par: dict[str, Any],
     dat_json: dict[str, Any],
-    n_cp: int,
-    n_reg: int,
     *,
     jacobian: bool = False,
     sig_figs: int | None = 17,
 ) -> tuple[float, dict[str, Any]]:
+    n_cp = len(par["delta"])
+    n_reg = len(par["beta"])
     kwargs: dict[str, Any] = {
         "params": _to_stan_json(par),
         "data": dat_json,
@@ -1220,8 +1220,6 @@ def _make_perturbations(
     init_par: dict[str, Any],
     fit_par: dict[str, Any],
     growth: str,
-    n_cp: int,
-    n_reg: int,
     seed: int,
 ) -> list[tuple[str, dict[str, Any]]]:
     rng = np.random.default_rng(seed)
@@ -1229,6 +1227,8 @@ def _make_perturbations(
     m0 = float(fit_par["m"])
     d0 = np.asarray(fit_par["delta"], dtype=np.float64)
     b0 = np.asarray(fit_par["beta"], dtype=np.float64)
+    n_cp = len(d0)
+    n_reg = len(b0)
 
     def _safe_delta(scale: float, sparse: bool = False) -> list[float]:
         raw = rng.uniform(low=-scale, high=scale, size=n_cp)
@@ -1359,7 +1359,7 @@ def _run_logpost_case(
     points_spec: list[tuple[str, dict[str, Any]]] = [
         ("initial", init_par),
         ("fitted", fit_par),
-        *_make_perturbations(init_par, fit_par, m_prep.growth, n_cp, n_reg, seed),
+        *_make_perturbations(init_par, fit_par, m_prep.growth, seed),
     ]
 
     points_out: list[dict[str, Any]] = []
@@ -1368,8 +1368,6 @@ def _run_logpost_case(
             csm=csm,
             par=par,
             dat_json=dat_json,
-            n_cp=n_cp,
-            n_reg=n_reg,
             jacobian=False,
             sig_figs=17,
         )
@@ -1499,21 +1497,19 @@ def gen_prophet_logpost() -> dict[str, Any]:
         raise AssertionError("daily_731 sentinel case missing")
     scase = sentinel_src["case"]
     sdat = sentinel_src["dat_json"]
-    n_cp = int(scase["data_summary"]["S"])
-    n_reg = int(scase["data_summary"]["K"])
     pt_a = scase["points"][0]
     pt_b = scase["points"][1]
     lp_def_sig_a, _ = _eval_stan_log_prob(
-        csm=csm, par=pt_a["params"], dat_json=sdat, n_cp=n_cp, n_reg=n_reg, jacobian=False, sig_figs=None
+        csm=csm, par=pt_a["params"], dat_json=sdat, jacobian=False, sig_figs=None
     )
     lp_def_sig_b, _ = _eval_stan_log_prob(
-        csm=csm, par=pt_b["params"], dat_json=sdat, n_cp=n_cp, n_reg=n_reg, jacobian=False, sig_figs=None
+        csm=csm, par=pt_b["params"], dat_json=sdat, jacobian=False, sig_figs=None
     )
     lp_def_jac_a, _ = _eval_stan_log_prob(
-        csm=csm, par=pt_a["params"], dat_json=sdat, n_cp=n_cp, n_reg=n_reg, jacobian=True, sig_figs=17
+        csm=csm, par=pt_a["params"], dat_json=sdat, jacobian=True, sig_figs=17
     )
     lp_def_jac_b, _ = _eval_stan_log_prob(
-        csm=csm, par=pt_b["params"], dat_json=sdat, n_cp=n_cp, n_reg=n_reg, jacobian=True, sig_figs=17
+        csm=csm, par=pt_b["params"], dat_json=sdat, jacobian=True, sig_figs=17
     )
     diff_sig17 = pt_b["lp"] - pt_a["lp"]
     diff_def_sig = lp_def_sig_b - lp_def_sig_a
