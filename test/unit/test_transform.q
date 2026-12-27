@@ -10,8 +10,9 @@
 .ut._no_mlf_refs:{
   qfiles:`$string key `:q;
   qfiles:qfiles where (string qfiles) like "*.q";
-  paths:(enlist `:init.q),{hsym `$"q/",string x} each qfiles;
-  all {[p]
+  paths:{hsym `$"q/",string x} each qfiles;
+  if[-11h=type key `:init.q; paths,:enlist `:init.q];
+  (0<count paths) and all {[p]
     txt:"\n" sv read0 p;
     (0=count ss[txt;".mlf"]) and 0=count ss[txt;"`mlf"]
    } each paths
@@ -128,12 +129,13 @@
   .ut.pr_ln`log_naive_lo_80; (.ut.fc_ln`forecast)`log_naive_lo_80; 1e-12];
 .tst.assert_approx["pipeline log+naive fitted values equal prev y";
   (.ut.fc_ln`fitted)`log_naive; 0n 1.5 2.4 3.8 5.1 7.2 0n 10 25 40 80f; 1e-10];
+.ut.fc_ln_t:.ut.fc_ln`forecast;
 .tst.assert["pipeline log+naive analytic intervals positive and ordered";
-  all ((.ut.fc_ln`forecast)`log_naive_lo_95 < (.ut.fc_ln`forecast)`log_naive_lo_80) and
-      ((.ut.fc_ln`forecast)`log_naive_lo_80 < (.ut.fc_ln`forecast)`log_naive) and
-      ((.ut.fc_ln`forecast)`log_naive < (.ut.fc_ln`forecast)`log_naive_hi_80) and
-      ((.ut.fc_ln`forecast)`log_naive_hi_80 < (.ut.fc_ln`forecast)`log_naive_hi_95) and
-      0f < (.ut.fc_ln`forecast)`log_naive_lo_95];
+  all ((.ut.fc_ln_t`log_naive_lo_95) < .ut.fc_ln_t`log_naive_lo_80) and
+      ((.ut.fc_ln_t`log_naive_lo_80) < .ut.fc_ln_t`log_naive) and
+      ((.ut.fc_ln_t`log_naive) < .ut.fc_ln_t`log_naive_hi_80) and
+      ((.ut.fc_ln_t`log_naive_hi_80) < .ut.fc_ln_t`log_naive_hi_95) and
+      0f < .ut.fc_ln_t`log_naive_lo_95];
 
 / 2. Diff(1) + Naive: extrapolates last increment, works in CV with refit:1b and refit:0b
 .ut.t_lin:([] id:10#`s0; ds:2020.01.01+til 10; y:10 12 15 19 24 30 37 45 54 64f);
