@@ -162,11 +162,17 @@ cat <<'EOF' > "$T/mlf_smoke.q"
 .t.mr:.mlf._apply_lag_tfm[.mlf.rolling_mean[2; ()!()]; 1; .t.mc];
 .t.mu:.mlf._update_lag_tfm[.mlf.rolling_mean[2; ()!()]; .t.mr`state; 50f; ()!()];
 .t.ml:.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; .t.mc];
+.t.mt:([] id:4#`a; ds:2020.01.01+til 4; y:10 12 15 19f);
+.t.mfc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; enlist 1; enlist `dayofweek; enlist .mlf.differences 1)];
+.t.mpp:.mlf.preprocess[.t.mfc; .t.mt; (enlist `dropna)!enlist 1b];
 ok:all (
   `rolling_mean_lag1_window_size2~.t.mr`name;
   (0n 0n 15 25f)~.t.mr`values;
   35f~.t.mu`value;
   (0n 0n 10 20f)~.t.ml`values;
+  `id`ds`y`lag1`dayofweek~cols .t.mpp;
+  3 4f~.t.mpp`y;
+  2 3f~.t.mpp`lag1;
   .t.cwd~system "cd"
  );
 -1 $[ok;"MLF SMOKE OK";"MLF SMOKE FAIL"];
