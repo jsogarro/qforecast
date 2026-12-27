@@ -176,6 +176,10 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
   pfr:.t.p._features[pfm; psr`df];
   pig:.t.p._init_growth[pfm; psr`df];
   pfm[`params]:`k`m`delta!(pig`k; pig`m; (count pfm`changepoints_t)#0f);
+  pdat:.t.p._data[pm; pt];
+  ppar:.t.p._init_par[pdat`model; pdat];
+  plp:.t.p.logpost[pdat; ppar];
+  pg:.t.p.logpost_grad[pdat; ppar];
   ok:all (
     m~m2;
     (asc key m)~asc key .prophet;
@@ -188,6 +192,8 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
     all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds; x1:pt`x1; flag:pt`flag)]-pt`y;
     (10; 4)~(count .t.p.fourier_series[pt`ds; 7f; 2]; count first .t.p.fourier_series[pt`ds; 7f; 2]);
     (`custom_w_delim_1`custom_w_delim_2`custom_w_delim_3`custom_w_delim_4,(`$"promo_delim_+0"),`x1)~pfr`cols;
+    (not null plp) and 0w>abs plp;
+    `k`m`delta`sigma_obs`beta~key pg;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE PROPHET OK";"USE PROPHET FAIL"];
