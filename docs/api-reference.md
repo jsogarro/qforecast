@@ -336,7 +336,7 @@ Fits and predicts in one call without retaining the fitted set.
   - `t`: long-format input table
   - `h`: positive integer forecast horizon
   - `opts`: dictionary accepting all `.fc.fit` and `.fc.predict` options plus `fitted` (boolean, default `0b`)
-- **Returns**: forecast table when `fitted` is `0b` or omitted; dictionary `` `forecast`fitted `` holding both the forecast table and the in-sample fitted values table (with fitted intervals when `level` is non-empty) when `fitted:1b`.
+- **Returns**: forecast table when `fitted` is `0b` or omitted; dictionary `` `forecast`fitted `` holding both the forecast table and the in-sample fitted values table (including fitted intervals when `level` is non-empty for analytic models that supply them; conformal models return point fitted values only) when `fitted:1b`.
 - **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `intervals` is provided without `level` or with `h` differing from the conformal spec's `h`; `nyi: fitted (<alias>)` when `fitted:1b` is requested for a model that does not supply fitted values, or `nyi: fitted intervals (...)` when fitted intervals are requested on an unsupported short/singleton series without `fallback`.
 
 ```q
@@ -347,7 +347,7 @@ t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f
 
 ### `.fc.fitted_values[x]`
 
-Extracts in-sample fitted values as a long-format table with columns `(id_col; time_col; target_col)` followed by one column per model alias (and fitted interval columns when extracted from a `.fc.forecast[..., fitted:1b]` result with `level`).
+Extracts in-sample fitted values as a long-format table with columns `(id_col; time_col; target_col)` followed by one column per model alias (plus fitted interval columns for analytic models when extracted from a `.fc.forecast[..., fitted:1b]` result with `level`; conformal models emit point fitted values only).
 
 - **Arguments**: `x` — either a fitted set returned by `.fc.fit` or a `` `forecast`fitted `` result dictionary returned by `.fc.forecast` with `fitted:1b`.
 - **Returns**: unkeyed table of in-sample fitted values.
@@ -751,7 +751,7 @@ Re-export of `.fc.naive[opts]`. Carries the last observation forward with analyt
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided).
-- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (rwd, n <= 1)` unless a `fallback` model is provided.
+- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (naive, n <= 1)` unless a `fallback` model is provided.
 
 ```q
 t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
@@ -789,11 +789,11 @@ t:([] id:5#`s0; ds:2020.01.01+til 5; y:10 12 14 16 18f);
 
 ### `.sf.historic_average[opts]`
 
-Historic average (mean method): forecasts the sample mean of all historical observations across every step, with constant analytic normal intervals using `sigmah = sigma * sqrt(1 + 1 / n)` for both forecast and fitted intervals. Propagates `0n` when any observation in `y` is null.
+Historic average (mean method): forecasts the sample mean of all historical observations across every step, with constant analytic normal intervals using `sigmah = sigma * sqrt(1 + 1 / n)` for both forecast and fitted intervals. Propagates `0n` when any observation in `y` is null; on a finite singleton series (`n = 1`), `sigma = 0f` yields zero-width forecast and fitted intervals.
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `historic_average ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided). Per-series `fit` returns `` `model`params`mean_val`n`fitted`resid`sigma`sigmah ``.
-- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (rwd, n <= 1)` unless a `fallback` model is provided.
+- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`.
 
 ```q
 t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
@@ -1137,7 +1137,7 @@ Multi-Quantile Loss divided by the seasonal naive training MAE.
 
 ### `.fcm.scaled_crps[y;YQ;qs]`
 
-Scaled Continuous Ranked Probability Score (`utilsforecast` convention): `2 * mqloss * count[y] % ((sum abs y) + eps)`, where `eps = 2.220446049250313e-16` (float64 machine epsilon). Scales by evaluated actuals, not `ytrain`.
+Scaled Continuous Ranked Probability Score: direct calls compute `2 * mqloss * (sum not null y) % ((sum abs y) + eps)` per series (ignoring `0n` panel padding), where `eps = 2.220446049250313e-16` (float64 machine epsilon). Scales by evaluated actuals, not `ytrain`. (In `.fc.evaluate`, long-table groups follow `utilsforecast`'s `2 * mqloss * count[y] % ((sum abs y) + eps)` convention.)
 
 - **Arguments**: `y` (vector or `T x N` matrix); `YQ` (list of `count qs` vectors or `T x N` matrices); `qs` (non-empty numeric vector in `[0, 1]`)
 - **Returns**: float scalar or float `N`-vector
@@ -1208,7 +1208,7 @@ Evaluates one or more forecast metrics across series (and cross-validation cutof
   - `t`: unkeyed long table with `id_col`, `time_col`, `target_col`, optional `cutoff_col`, model forecast columns, and optional `<model>_lo_<level>` / `<model>_hi_<level>` columns
   - `metrics`: symbol atom, symbol list, specification dictionary, or list of symbols/dictionaries. Built-in metric symbols cover all 25 `.fcm.*` names. Specification dictionaries accept `` `name `` plus optional `seasonality`, `baseline`, `a`, `p`, `alias`, or custom `fn` (`{[y;yhat] ...}`)
   - `opts`: dictionary accepting `models` (default: all non-index, non-interval columns), `train` (required for `spis`, `mase`, `msse`, `rmsse`, `scaled_quantile_loss`, `scaled_mqloss`; automatically filtered to `time_col <= cutoff_col` when cutoffs are present), `level` (required for quantile/interval metrics), `agg` (`` `mean ``/`` `avg ``, `` `median ``/`` `med ``, `` `sum ``, `` `min ``, `` `max ``, `` `weighted_mean ``, or a callable), `weights` (`` `auto `` or weight table with `id_col`, optional `cutoff_col`, and `weight`; valid only with ``agg:`weighted_mean``), `id_col`, `time_col`, `target_col`, `cutoff_col`, `seasonality`, `baseline`, `a`, `p`
-- **Returns**: unkeyed table with columns `id`, optional `cutoff`, `metric`, and one float column per model (or `metric` / `(cutoff; metric)` plus model columns when `agg` is set). Quantile metrics expand to `<name>_q<q>` and interval metrics expand to `<name>_level<lvl>`; `rmae` names `<name>_<baseline>` unless `alias` is given.
+- **Returns**: unkeyed table with columns `id`, optional `cutoff`, `metric`, and one float column per model (or `metric` / `(cutoff; metric)` plus model columns when `agg` is set). Quantile metrics expand to `<name>_q<q>` and interval metrics expand to `<name>_level<lvl>`; `rmae` names `<name>_<baseline>` unless `alias` is given. For `scaled_crps`, `.fc.evaluate` scales each long-table group by `count y` (matching `utilsforecast`), whereas direct `.fcm.scaled_crps` scales by `sum not null y`.
 - **Errors**: `invalid_arg` on unknown options, empty/unknown metrics, missing `train`/series/interval columns/`level`/`seasonality`/`baseline`, invalid `agg`/`weights` combinations, missing or duplicate weights, or zero effective weight sums.
 
 ```q
@@ -1314,9 +1314,9 @@ Constructs a Bottom-Up reconciler specification matching `hierarchicalforecast.m
 
 Constructs a Top-Down reconciler specification matching `hierarchicalforecast.methods.TopDown` (and `TopDownSparse`). Disaggregates top-level forecasts down a strictly hierarchical tree using one of three proportion rules:
 
-- `` `forecast_proportions ``: recursively disaggregates level by level using ratios of base forecasts (falling back to equal sibling splits when a sibling sum has magnitude below `1e-8`); does not require `fitted`.
-- `` `average_proportions ``: computes bottom-to-top proportions as the mean across historical periods of `y_bottom / y_top` (skipping `0/0` and null periods); requires `fitted`.
-- `` `proportion_averages ``: computes proportions as `avg(y_bottom) / avg(y_top)`; requires `fitted`.
+- `` `forecast_proportions ``: recursively disaggregates level by level using ratios of base forecasts (falling back to equal sibling splits when `abs sum v <= 1e-8 * max abs v` across sibling forecasts `v`); does not require `fitted`.
+- `` `average_proportions ``: computes bottom-to-top proportions as the mean across historical periods of `y_bottom / y_top` (skipping `0/0` and null periods per leaf, matching `hierarchicalforecast` 1.5.3; exact root preservation requires complete bottom coverage); requires `fitted`.
+- `` `proportion_averages ``: computes proportions as `avg(y_bottom) / avg(y_top)` (skipping nulls per leaf, matching `hierarchicalforecast` 1.5.3); requires `fitted`.
 
 - **Arguments**: `opts` dictionary requiring `method` (one of `` `forecast_proportions`average_proportions`proportion_averages ``) and accepting optional `name` (non-null symbol atom, default `` `top_down_<method> ``).
 - **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`top_down ``.
@@ -1360,7 +1360,7 @@ Applies one or more reconciler specifications to every base model column in `yha
     - `level`: confidence levels (signals `nyi: probabilistic reconciliation intervals` when non-empty)
     - `temporal`: boolean atom (signals `nyi: temporal reconciliation` when `1b`)
 - **Returns**: unkeyed table aligned by `(S`ids` order, `time_col` ascending) containing all original columns of `yhat` followed by one float column `<model>_<reconciler>` per reconciler and model. Every reconciled column satisfies the coherence invariant `y_tilde = S y_tilde_bottom` to `1e-9`.
-- **Errors**: `invalid_arg` on invalid `yhat`/`S`/`tags`/`reconcilers`/`opts`, missing or non-numeric/null model columns, series mismatch or unequal horizons, duplicate `(id, ds)`, non-strict hierarchy for `top_down`/`middle_out`, missing `fitted` when required, zero historical totals for historical proportion rules, `middle_level` not in `tags`, or column name collisions.
+- **Errors**: `invalid_arg` on invalid `yhat`/`S`/`tags`/`reconcilers`/`opts`, missing or non-numeric/null model columns, series mismatch or unequal horizons, duplicate `(id, ds)`, non-strict hierarchy for `top_down`/`middle_out`, missing `fitted` when required, zero historical totals for historical proportion rules, `middle_level` not in `tags`, non-finite reconciled forecasts, or column name collisions.
 
 ```q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);

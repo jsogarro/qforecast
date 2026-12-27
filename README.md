@@ -121,10 +121,10 @@ res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitt
 | `sktime` `ExpandingWindowSplitter(fh=1..h, initial_window=w0, step_length=s)` | `` `h`initial`step_size!(h; w0; s) `` (`input_size` null/omitted) |
 | `sktime` `SlidingWindowSplitter(fh=1..h, window_length=w, step_length=s)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
 | `sktime` `SingleWindowSplitter(fh=1..h, window_length=w)` | `` `h`n_windows`input_size!(h; 1; w) `` |
-| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` (runs through the end of the series; filter `where cutoff_idx in wanted` for a finite cutoff list) |
+| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` (runs through the end of the series; filter `.fc.cv_splits` via `sp2:select from sp where cutoff_idx in wanted`, then filter `cv` via `where (id;cutoff) in (sp2`id;sp2`cutoff)`) |
 | `pmdarima` `RollingForecastCV(h=h, step=s, initial=w0)` | `` `h`initial`step_size!(h; w0; s) `` |
 | `pmdarima` `SlidingWindowForecastCV(h=h, step=s, window_size=w)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
-| `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; filter `ds=max ds` per cutoff for `last_points_only`) |
+| `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; use ``select by id, cutoff from `ds xasc cv`` for `last_points_only`) |
 
 ## Conformal Prediction Intervals
 

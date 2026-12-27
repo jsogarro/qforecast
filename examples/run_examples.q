@@ -175,6 +175,9 @@ if[not .fc.has `.dist.qnorm;
 .ex.fs_ci:.fc.fit[enlist .fc.naive[()!()]; .ex.t6; (enlist `intervals)!enlist .ex.ci];
 .ex.pr_ci:.fc.predict[.ex.fs_ci; 2; (enlist `level)!enlist 80 95];
 .ex.fc_ci:.fc.forecast[enlist .fc.naive[()!()]; .ex.t6; 2; `level`intervals!(80 95; .ex.ci)];
+.ex.fc_ci_fit:.fc.forecast[enlist .fc.naive[()!()]; .ex.t6; 2; `level`fitted`intervals!(80 95; 1b; .ex.ci)];
+.ex.check["conformal fitted table has point values only";
+  cols .ex.fc_ci_fit`fitted; `id`ds`y`naive];
 .ex.check["conformal predict cols";
   cols .ex.pr_ci; `id`ds`naive`naive_lo_95`naive_lo_80`naive_hi_80`naive_hi_95];
 .ex.check["conformal fit+predict equals forecast"; .ex.pr_ci; .ex.fc_ci];
@@ -482,5 +485,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.predict_trend logistic bounds";
   $[2=count .ex.pl_out; (not any null .ex.pl_out) and all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 0b]; 1b];
 
--1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
+.ex.expected:156;
+.ex.ok:.ex.ok and .ex.cnt=.ex.expected;
+-1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];
