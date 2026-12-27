@@ -28,7 +28,7 @@
     .fc.validate[(0<count svs) and (not any null svs) and (count svs)=count distinct svs;
       "each tags level must contain distinct non-null symbols"];
     .fc.validate[all svs in sids; "tags contains unknown series id"];
-    sids?svs
+    asc sids?svs
    }[sids] each value tags;
   all_r:raze ridxs;
   .fc.validate[((count all_r)=count sids) and (count distinct all_r)=count sids;
@@ -86,9 +86,12 @@
   chs:lvc each value g;
   upd:{[yh;rec;p;ch]
     fp:rec p;
-    cs:$[1=count ch; yh first ch; sum yh ch];
+    yv:yh ch;
+    cs:$[1=count ch; first yv; .hts._kahan each flip yv];
+    mx:$[1=count ch; abs first yv; max abs yv];
+    zero_d:(0f=cs) or 0f>=(abs cs)-1e-8*mx;
     eq:fp%`float$count ch;
-    {[fp;cs;eq;v] ?[1e-8>abs cs; eq; (v*fp)%cs]}[fp;cs;eq] each yh ch
+    {[fp;cs;zero_d;eq;v] ?[zero_d; eq; fp*v%cs]}[fp;cs;zero_d;eq] each yv
    }[yh;rec]'[ps; chs];
   @[rec; raze chs; :; raze upd]
  };
@@ -110,7 +113,9 @@
   .fc.validate[not 0f=m_top; "zero historical total for top_down proportions"];
   m_bs:avg each y_blist;
   .fc.validate[not any (null m_bs) or (abs m_bs)=0w; "all-null or non-finite bottom series in fitted table"];
-  m_bs%m_top
+  props:m_bs%m_top;
+  .fc.validate[not any (null props) or (abs props)=0w; "non-finite top_down proportions"];
+  props
  };
 
 .hts._fp_top_down:{[s;yh;yi;tags;opts]
@@ -155,15 +160,18 @@
   nb:count s`bottom;
   h:count first yh;
   rec:@[ns#enlist h#0f; cut_nodes; :; yh cut_nodes];
+  b2k:@[nb#0N; raze ix cut_nodes; :; raze {[k;c] c#k}'[til count cut_nodes; count each ix cut_nodes]];
   if[mid_i<(count lvls)-1;
     sub_lnms:mid_i _ lnms;
     sub_lvls_all:mid_i _ lvls;
+    parts:{[b2k;ix;lv] group b2k first each ix lv}[b2k;ix] each -1_sub_lvls_all;
     td_opts:(enlist `method)!enlist tdm;
     k:0;
     while[k<count cut_nodes;
       m:cut_nodes k;
-      leaves:ix m;
-      sub_lv_rows:{[ix;leaves;lv] lv where (first each ix lv) in leaves}[ix;leaves] each sub_lvls_all;
+      leaves:asc `long$ix m;
+      sub_up:{[lv;g;k] lv g k}'[-1_sub_lvls_all; parts; (count parts)#k];
+      sub_lv_rows:sub_up,enlist (ns-nb)+leaves;
       sub_nodes:raze sub_lv_rows;
       sub_ix:{[leaves;r] leaves?r}[leaves] each ix sub_nodes;
       sub_s:`ids`bottom`idx!(sids sub_nodes; (s`bottom) leaves; sub_ix);
@@ -173,11 +181,11 @@
       rec:@[rec; sub_nodes; :; sub_rec];
       k+:1]];
   if[mid_i>0;
-    b2m:@[nb#0N; raze ix cut_nodes; :; raze {[m;c] c#m}'[cut_nodes; count each ix cut_nodes]];
+    b2m:cut_nodes b2k;
     ancs:raze mid_i#lvls;
     anc_vals:{[ix;rec;b2m;a]
       ms:distinct b2m ix a;
-      $[1=count ms; rec first ms; sum rec ms]
+      $[1=count ms; rec first ms; .hts._kahan each flip rec ms]
      }[ix;rec;b2m] each ancs;
     rec:@[rec; ancs; :; anc_vals]];
   rec

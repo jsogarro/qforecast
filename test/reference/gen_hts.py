@@ -482,7 +482,7 @@ def _run_single_case(
                 diff = float(
                     np.max(np.abs(reconciled_d[cd].to_numpy() - reconciled_s[cs].to_numpy()))
                 )
-                if diff > 1e-10:
+                if not np.isfinite(diff) or diff > 1e-10:
                     raise AssertionError(
                         f"dense/sparse value mismatch on {cd} vs {cs} in {name}: {diff}"
                     )
@@ -510,7 +510,7 @@ def _run_single_case(
     for col in q_rec_cols:
         mat = reconciled_q[col].to_numpy(dtype=np.float64).reshape(n_series, -1)
         coh_err = float(np.max(np.abs(mat - S_mat @ mat[n_series - n_bottom :])))
-        if coh_err > 1e-9:
+        if not np.isfinite(coh_err) or coh_err > 1e-9:
             raise AssertionError(
                 f"Reference fixture incoherent on {name}.{col}: {coh_err}"
             )

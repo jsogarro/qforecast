@@ -2,7 +2,7 @@
 / Ensures qforecast core is loaded, loads hts/q/load.q, and exports .hts.
 / Usage (PeachQ >= 0.94, KDB-X): hts:use`qforecast.hts
 
-if[not @[{1b~.fc.has `.fc.validate`.fc.panel`.fc.register};::;{0b}]; use`qforecast];
+if[not @[{1b~.fc.has `.fc.validate`.fc._opts`.fc._norm_syms`.fc._TIME_TYPES`.fc._is_interval_col`.fc._is_level`.fc._norm_levels`.fc._unenum_id`.fc.register};::;{0b}]; use`qforecast];
 
 {[p]
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"."];
