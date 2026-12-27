@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- Conformal prediction intervals module (`q/conformal.q`): `.fc.conformal`, `.fc._quantile`, `.fc._conformity_scores`, `.fc._conformal_distribution`, and `.fc._conformal_error`, wired into `.fc.fit`, `.fc.predict`, `.fc.forecast`, and `.fc.cross_validation` via `opts`intervals`.
+- Conformal prediction reference fixtures (`test/reference/conformal.json`, updated `test/reference/gen_core.py`), tie-out tests (`test/tieout/test_conformal.q`), and unit/guard tests (`test/unit/test_conformal.q`).
 - Temporal cross-validation and backtesting module (`q/cv.q`): `.fc.cv_splits` (end-anchored expanding/sliding and start-anchored `initial` splits), `.fc.cross_validation` (`refit` boolean/integer scheduling, `forward` state propagation, exogenous slicing, fallback, `level`, `fitted`, `threads`), and `.fc.cv_fitted_values`.
 - Cross-validation reference fixtures (`test/reference/cv.json`, updated `test/reference/gen_core.py` and `test/reference/requirements.lock`), tie-out tests (`test/tieout/test_cv.q`), and unit tests (`test/unit/test_cv.q`).
 - Model contract, capability registry, built-in baselines, and many-series driver (`q/model.q`, `q/require.q`): `.fc.spec`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.has`, `.fc.need`, `.fc.register`, and `.fc._ema_panel`.

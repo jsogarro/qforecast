@@ -291,7 +291,7 @@ Fits one or more models across every series in long-format table `t`. Uses `pane
 - **Arguments**:
   - `models`: single model spec dictionary or non-empty list of model spec dictionaries (aliases must be unique)
   - `t`: long-format table matching the `.fc.panel` contract
-  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `fallback` (model spec used per series when primary fit signals), `threads` (boolean or positive integer enabling `peach` over series), `intervals` (conformal spec dictionary)
+  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `fallback` (model spec used per series when primary fit signals), `threads` (boolean or positive integer enabling `peach` over series), `intervals` (conformal spec from `.fc.conformal`: validates at least `2h + 1` samples per series, warns below `n_windows * h + 1`, computes conformity scores at fit time, and stores them under `cs` in each fitted model/panel state)
 - **Returns**: fitted set dictionary containing `` `models`ids`last_ds`freq`fitted `` and metadata required by `.fc.predict` and `.fc.fitted_values`.
 - **Errors**: `invalid_arg` on invalid/duplicate model specs, unknown keys, missing required exogenous columns (`needs`), or bad options; propagates model fit errors when no `fallback` is given.
 
@@ -310,8 +310,8 @@ Generates `h`-step-ahead forecasts from a fitted set `fs`.
   - `fs`: fitted set dictionary returned by `.fc.fit`
   - `h`: positive integer forecast horizon
   - `opts`: dictionary accepting `level` (numeric scalar or list of confidence levels in `(0, 100)`), `X` (future exogenous table covering every `(id, ds)` in the forecast frame), `threads` (boolean or positive integer)
-- **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty.
-- **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
+- **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty (conformal intervals emit `lo` in descending level order and `hi` in ascending level order; analytic intervals emit both ascending).
+- **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level`, `h` mismatching the conformal spec's `h`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
 
 ```q
 t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
@@ -330,7 +330,7 @@ Fits and predicts in one call without retaining the fitted set.
   - `h`: positive integer forecast horizon
   - `opts`: dictionary accepting all `.fc.fit` and `.fc.predict` options plus `fitted` (boolean, default `0b`)
 - **Returns**: forecast table when `fitted` is `0b` or omitted; dictionary `` `forecast`fitted `` holding both the forecast table and the in-sample fitted values table (with fitted intervals when `level` is non-empty) when `fitted:1b`.
-- **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `fitted:1b` is requested for a model that does not supply fitted values.
+- **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `intervals` is provided without `level` or with `h` differing from the conformal spec's `h`, or when `fitted:1b` is requested for a model that does not supply fitted values.
 
 ```q
 t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
@@ -399,7 +399,7 @@ Runs temporal cross-validation for one or more models over long-format table `t`
     - `fitted`: boolean (default `0b`); when `1b`, collects in-sample fitted values for every window
     - `fallback`: model spec used per series when primary fit signals (must implement `forward` when `refit` is not `1b`)
     - `threads`: boolean or positive integer enabling `peach` (over series, and across windows when `refit:1b`)
-    - `intervals`: conformal interval spec dictionary (requires `level`)
+    - `intervals`: conformal interval spec from `.fc.conformal` (requires `level` and `h = intervals.h`; checks at least `2 * intervals.h + 1` observations in each series' shortest training window — `2h + 1 + test_size` in end-anchored mode — warns below `n_windows * h + 1 + test_size`, and calibrates each CV window on its own training slice)
 - **Returns**:
   - When `fitted` is `0b` or omitted: unkeyed table sorted by `(id_col, cutoff, time_col)` ascending with columns ``(id_col; time_col; `cutoff; target_col)`` followed by `<alias>` (and `<alias>_lo_<level>`, `<alias>_hi_<level>` when `level` is non-empty) per model.
   - When `fitted:1b`: dictionary `` `cv`fitted `` holding the CV forecast table (`cv`) and the in-sample fitted table (`fitted`, ordered by `(window, id_col, time_col)` with columns ``(id_col; time_col; `cutoff; target_col)`` plus one column per model alias).
@@ -425,4 +425,25 @@ t:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
 res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitted!(2; 2; 2; 1b)];
 count .fc.cv_fitted_values res
 / -> 14
+```
+
+## Conformal Prediction Intervals
+
+### `.fc.conformal[opts]`
+
+Constructs a validated conformal prediction interval specification consumed via the `intervals` option of `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation`.
+
+- **Arguments**: `opts` dictionary accepting optional keys:
+  - `n_windows`: integer `>= 2`, number of rolling calibration windows (default `2`)
+  - `h`: positive integer calibration horizon (default `1`); must match the prediction/CV horizon `h` when intervals are requested
+  - `method`: symbol atom, either `` `conformal_distribution `` (default; symmetric forecast-path quantiles at `(100 - level) / 200` and `1 - (100 - level) / 200`) or `` `conformal_error `` (error quantiles at `level / 100` added/subtracted around the point forecast)
+- **Returns**: dictionary `` `n_windows`h`method `` with `long` values for `n_windows` and `h` and a symbol atom for `method`.
+- **Errors**: `invalid_arg` on non-dictionary `opts`, unknown keys, `n_windows < 2`, `h < 1`, non-integer/null counts, or unsupported `method`. At fit/CV time, any series with fewer than `2h + 1` training observations (or `2h + 1 + test_size` in end-anchored CV) signals `invalid_arg`; series with fewer than `n_windows * h + 1` observations emit a warning and calibrate on `min(n_windows, (n - 1) div h)` windows.
+
+```q
+ci:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_distribution)];
+t:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+sin til 20);
+fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
+cols .fc.predict[fs; 2; (enlist `level)!enlist 80 95]
+/ -> `id`ds`naive`naive_lo_95`naive_lo_80`naive_hi_80`naive_hi_95
 ```

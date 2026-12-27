@@ -120,5 +120,21 @@ if[.fc.has `.dist.qnorm;
     `id`ds`cutoff`y`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
  ];
 
+/ .fc.conformal with .fc.fit, .fc.predict, .fc.forecast, and .fc.cross_validation
+.ex.ci:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_distribution)];
+.ex.check["conformal spec"; .ex.ci; `n_windows`h`method!(3; 2; `conformal_distribution)];
+.ex.t6:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+sin til 20);
+.ex.fs_ci:.fc.fit[enlist .fc.naive[()!()]; .ex.t6; (enlist `intervals)!enlist .ex.ci];
+.ex.pr_ci:.fc.predict[.ex.fs_ci; 2; (enlist `level)!enlist 80 95];
+.ex.fc_ci:.fc.forecast[enlist .fc.naive[()!()]; .ex.t6; 2; `level`intervals!(80 95; .ex.ci)];
+.ex.check["conformal predict cols";
+  cols .ex.pr_ci; `id`ds`naive`naive_lo_95`naive_lo_80`naive_hi_80`naive_hi_95];
+.ex.check["conformal fit+predict equals forecast"; .ex.pr_ci; .ex.fc_ci];
+.ex.ci_err:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_error)];
+.ex.cv_ci:.fc.cross_validation[enlist .fc.naive[()!()]; .ex.t6;
+  `h`n_windows`level`intervals!(2; 2; enlist 80f; .ex.ci_err)];
+.ex.check["conformal cross_validation cols";
+  cols .ex.cv_ci; `id`ds`cutoff`y`naive`naive_lo_80`naive_hi_80];
+
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
