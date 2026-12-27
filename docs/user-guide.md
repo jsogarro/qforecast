@@ -162,6 +162,10 @@ Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:
   - Both return `0n` forecasts when a series is shorter than the required window (`window_size` or `season_length * window_size`).
   - Neither provides in-sample fitted values; calling `.fc.fitted_values` or `.fc.forecast[..., fitted:1b]` signals `nyi: fitted (<alias>)`.
   - Pass a `.fc.conformal` specification via `opts`intervals` to compute prediction intervals for these models.
+- **Simple exponential smoothing (`.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`)**:
+  - Built on native `ema` (with panel fits for `.sf.ses` using `.fc._ema_panel`); all four provide in-sample fitted values (`0n, -1 _ e`) and use conformal prediction intervals through `.fc.conformal`.
+  - `.sf.ses` and `.sf.seasonal_es` require `alpha` strictly in `(0, 1)`. `.sf.ses_opt` and `.sf.seasonal_es_opt` optimise `alpha` over `(0.01, 0.99)` via golden-section search on one-step SSE (`.sf._ses_opt_alpha`).
+  - Seasonal variants drop any incomplete leading season (`n mod season_length` leading points), fit each seasonal phase independently, and return `0n` forecasts when `n < season_length`.
 
 ```q
 \l sf/q/load.q
@@ -169,7 +173,7 @@ t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
 ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]);
 res:.fc.forecast[ms; t; 3; `level`fitted!(80 95; 1b)];
 ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
-.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 6]; t; 3; `level`intervals!(80 95; ci)]
+.fc.forecast[(.sf.window_average[(enlist `window_size)!enlist 6]; .sf.ses_opt[()!()]; .sf.seasonal_es_opt[(enlist `season_length)!enlist 4]); t; 3; `level`intervals!(80 95; ci)]
 ```
 
 ## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)

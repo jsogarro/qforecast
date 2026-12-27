@@ -864,6 +864,62 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 / -> 0n 0nf
 ```
 
+### `.sf.ses[opts]`
+
+Simple Exponential Smoothing with fixed smoothing constant `alpha` built on native `ema` (`e = ema[alpha; y]`, forecast `h # last e`, in-sample fitted values `0n, -1 _ e`, propagating `0n` from the first observed null).
+
+- **Arguments**: `opts` dictionary requiring `alpha` (finite numeric scalar strictly in `(0, 1)`) and accepting optional `alias` (default `` `ses ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit` (via `.fc._ema_panel`), `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`level`alpha`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on missing or out-of-range `alpha` (`<= 0`, `>= 1`, null, infinite, or non-scalar), unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals (`fitted:1b` with `level`).
+
+```q
+t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
+(.fc.forecast[enlist .sf.ses[(enlist `alpha)!enlist 0.5]; t; 2; ()!()])`ses
+/ -> 31.25 31.25
+```
+
+### `.sf.ses_opt[opts]`
+
+Simple Exponential Smoothing with `alpha` optimised over `(0.01; 0.99)` by golden-section search minimizing one-step-ahead SSE (`.sf._ses_opt_alpha`).
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `ses_opt ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`level`alpha`n`fitted`resid`sigma `` with `alpha` in `[0.01, 0.99]`.
+- **Errors**: `invalid_arg` on unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.ses_opt[()!()]; t; 2; ()!()])`ses_opt
+/ -> 7.989899 7.989899
+```
+
+### `.sf.seasonal_es[opts]`
+
+Seasonal Exponential Smoothing with fixed smoothing constant `alpha`: drops the leading incomplete season (`n mod season_length` observations), applies SES independently to each of the `season_length` phase sub-series, and repeats the resulting seasonal forecasts cyclically for `h` steps. Returns `0n` forecasts and `0n` fitted values when `n < season_length`.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and `alpha` (finite numeric scalar strictly in `(0, 1)`), and accepting optional `alias` (default `` `seasonal_es ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`season_vals`season_length`alpha`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on missing/invalid `season_length` or `alpha`, unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3; 0.5)]; t; 3; ()!()])`seasonal_es
+/ -> 4.5 5.5 6.5
+```
+
+### `.sf.seasonal_es_opt[opts]`
+
+Seasonal Exponential Smoothing with per-phase `alpha` optimised independently over `(0.01; 0.99)` by golden-section search minimizing each phase sub-series' one-step-ahead SSE. Drops the leading incomplete season (`n mod season_length` observations) and returns `0n` forecasts and `0n` fitted values when `n < season_length`.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_es_opt ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`season_vals`season_length`alpha`n`fitted`resid`sigma `` where `alpha` is a float vector of length `season_length`.
+- **Errors**: `invalid_arg` on missing/invalid `season_length`, unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; t; 3; ()!()])`seasonal_es_opt
+/ -> 4.5 5.5 6.5
+```
+
 ## Forecast Metrics (`.fcm`) and Evaluation (`.fc.evaluate`)
 
 All 25 `.fcm.*` functions accept either non-empty numeric vectors (returning a float scalar) or `T x N` time-major numeric panel matrices (returning a float `N`-vector, one score per series, ignoring `0n` front-padding). Conventions follow `utilsforecast` 0.2.17: `bias` and `cfe` use `yhat - y`, `mape` drops zero actuals, `smape` is scaled to `[0, 1]` with `0/0 -> 0f`, `scaled_crps` scales by `(sum abs y) + 2.220446049250313e-16`, and `mase`/`msse`/`rmsse`/`spis` return `0w` (or `0n` for `0/0`) when the training scale is zero.
