@@ -941,3 +941,79 @@ r:.hts.aggregate[t; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`
 .hts.is_strictly_hierarchical[r`S; r`tags]
 / -> 0b
 ```
+
+### `.hts.bottom_up[]` / `.hts.bottom_up[opts]`
+
+Constructs a Bottom-Up reconciler specification matching `hierarchicalforecast.methods.BottomUp` (and `BottomUpSparse`). Sums bottom-level base forecasts through `S` to produce coherent aggregates; works on both strictly hierarchical and grouped structures and requires no in-sample table.
+
+- **Arguments**: optional `opts` dictionary (omit as `.hts.bottom_up[]` or pass `()!()`) accepting optional `name` (non-null symbol atom, default `` `bottom_up ``).
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`bottom_up ``.
+- **Errors**: `invalid_arg` on non-dictionary argument, unknown option keys, or invalid `name`.
+
+```q
+.hts.bottom_up[]
+/ -> `name`method`opts!(`bottom_up; `bottom_up; (`symbol$())!())
+```
+
+### `.hts.top_down[opts]`
+
+Constructs a Top-Down reconciler specification matching `hierarchicalforecast.methods.TopDown` (and `TopDownSparse`). Disaggregates top-level forecasts down a strictly hierarchical tree using one of three proportion rules:
+
+- `` `forecast_proportions ``: recursively disaggregates level by level using ratios of base forecasts (falling back to equal sibling splits when a sibling sum has magnitude below `1e-8`); does not require `fitted`.
+- `` `average_proportions ``: computes bottom-to-top proportions as the mean across historical periods of `y_bottom / y_top` (skipping `0/0` and null periods); requires `fitted`.
+- `` `proportion_averages ``: computes proportions as `avg(y_bottom) / avg(y_top)`; requires `fitted`.
+
+- **Arguments**: `opts` dictionary requiring `method` (one of `` `forecast_proportions`average_proportions`proportion_averages ``) and accepting optional `name` (non-null symbol atom, default `` `top_down_<method> ``).
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`top_down ``.
+- **Errors**: `invalid_arg` on missing/unknown `method`, unknown option keys, or invalid `name`. At reconcile time, signals `invalid_arg` on non-strict hierarchies, missing `fitted` (for historical proportion rules), or zero historical totals.
+
+```q
+.hts.top_down[(enlist `method)!enlist `forecast_proportions]
+/ -> `name`method`opts!(`top_down_forecast_proportions; `top_down; (enlist `method)!enlist `forecast_proportions)
+```
+
+### `.hts.middle_out[opts]`
+
+Constructs a Middle-Out reconciler specification matching `hierarchicalforecast.methods.MiddleOut` (and `MiddleOutSparse`). Anchors base forecasts at `middle_level`, aggregates upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down using `top_down_method`. Requires a strictly hierarchical structure.
+
+- **Arguments**: `opts` dictionary requiring:
+  - `middle_level`: non-null symbol atom naming a level present in `tags`
+  - `top_down_method`: one of `` `forecast_proportions`average_proportions`proportion_averages ``
+  - optional `name`: non-null symbol atom (default `` `middle_out_<sanitized_middle_level>_<top_down_method> `` with `/`, `-`, and spaces replaced by `_`)
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`middle_out ``.
+- **Errors**: `invalid_arg` on missing/invalid `middle_level` or `top_down_method`, unknown option keys, or invalid `name`. At reconcile time, signals `invalid_arg` on non-strict hierarchies, `middle_level` absent from `tags`, missing `fitted` (for historical proportion rules), or zero historical subtree totals.
+
+```q
+.hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]
+/ -> `name`method`opts!(`middle_out_Country_Region_forecast_proportions; `middle_out; `middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions))
+```
+
+### `.hts.reconcile[yhat;S;tags;reconcilers;opts]`
+
+Applies one or more reconciler specifications to every base model column in `yhat`, matching `hierarchicalforecast.core.HierarchicalReconciliation.reconcile`.
+
+- **Arguments**:
+  - `yhat`: non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null model column (plus optional `_lo_`/`_hi_`/`_median` interval columns, which are preserved untouched). Every series in `S`ids` must be present with the same forecast horizon `h > 0` and no duplicate `(id, ds)` rows.
+  - `S`: valid summing structure `` `ids`bottom`idx `` whose bottom `count S`bottom` rows form the identity matrix.
+  - `tags`: non-empty level-to-ids dictionary whose ids belong to `S`ids`.
+  - `reconcilers`: single reconciler spec dictionary or non-empty list of reconciler specs with distinct `name` values.
+  - `opts`: dictionary accepting optional keys:
+    - `fitted`: unkeyed in-sample table with `id_col`, `time_col`, and `target_col` (required by reconcilers that use historical data)
+    - `models`: symbol atom or non-empty symbol list restricting which base model columns in `yhat` are reconciled
+    - `id_col`, `time_col`, `target_col`: custom column names (defaults `` `id`ds`y ``)
+    - `intervals_method`: one of `` `normality`bootstrap`permbu`conformal ``
+    - `level`: confidence levels (signals `nyi` until probabilistic reconciliation lands)
+    - `temporal`: boolean atom (signals `nyi` when `1b` until temporal reconciliation lands)
+- **Returns**: unkeyed table aligned by `(S`ids` order, `time_col` ascending) containing all original columns of `yhat` followed by one float column `<model>_<reconciler>` per reconciler and model. Every reconciled column satisfies the coherence invariant `y_tilde = S y_tilde_bottom` to `1e-9`.
+- **Errors**: `invalid_arg` on invalid `yhat`/`S`/`tags`/`reconcilers`/`opts`, missing or non-numeric/null model columns, series mismatch or unequal horizons, duplicate `(id, ds)`, non-strict hierarchy for `top_down`/`middle_out`, missing `fitted` when required, zero historical totals for historical proportion rules, `middle_level` not in `tags`, or column name collisions.
+
+```q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
+r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
+recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportions];
+  .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]);
+rec:.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y];
+(first rec`naive_bottom_up; first rec`naive_middle_out_Country_Region_forecast_proportions)
+/ -> 120 130f
+```
