@@ -174,7 +174,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_prophet_trend.q";
   "test/unit/test_prophet_trend.q";
   "test/tieout/test_prophet_features.q";
-  "test/unit/test_prophet_features.q");
+  "test/unit/test_prophet_features.q";
+  "test/tieout/test_prophet_logpost.q";
+  "test/unit/test_prophet_logpost.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
