@@ -877,8 +877,12 @@ class _LinearDriftStub(_TS):
         self._store_cs(y=arr, X=X)
         return self
 
-    def predict(self, h: int, **kwargs: Any) -> dict[str, np.ndarray]:
-        level = kwargs.get("level")
+    def predict(
+        self,
+        h: int,
+        level: list[int | float] | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, np.ndarray]:
         steps = np.arange(1, h + 1, dtype=np.float64)
         res: dict[str, np.ndarray] = {
             "mean": self.model_["last"] + self.model_["slope"] * steps
@@ -890,8 +894,13 @@ class _LinearDriftStub(_TS):
             return self._add_predict_conformal_intervals(res, sorted_level)
         raise ValueError("LinearDriftStub does not support analytic intervals")
 
-    def forecast(self, y: np.ndarray, h: int, **kwargs: Any) -> dict[str, np.ndarray]:
-        level = kwargs.get("level")
+    def forecast(
+        self,
+        y: np.ndarray,
+        h: int,
+        level: list[int | float] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, np.ndarray]:
         x_hist = kwargs.get("X")
         arr = np.asarray(y, dtype=np.float64)
         slope = float((arr[-1] - arr[0]) / (len(arr) - 1)) if len(arr) > 1 else 0.0
