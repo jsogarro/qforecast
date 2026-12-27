@@ -169,6 +169,10 @@ Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:
   - Both return `0n` forecasts when a series is shorter than the required window (`window_size` or `season_length * window_size`).
   - Neither provides in-sample fitted values; calling `.fc.fitted_values` or `.fc.forecast[..., fitted:1b]` signals `nyi: fitted (<alias>)`.
   - Pass a `.fc.conformal` specification either on the model constructor (`prediction_intervals`) — enabling mixed analytic and conformal models in a single driver call — or globally via driver ``opts`intervals`` (which overrides `prediction_intervals`).
+- **Simple exponential smoothing (`.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`)**:
+  - Built on native `ema` (with panel fits for `.sf.ses` using `.fc._ema_panel`); all four provide in-sample fitted values (`0n, -1 _ e`) and use conformal prediction intervals through `.fc.conformal`.
+  - `.sf.ses` and `.sf.seasonal_es` require `alpha` strictly in `(0, 1)`. `.sf.ses_opt` and `.sf.seasonal_es_opt` optimise `alpha` over `(0.01, 0.99)` via golden-section search on one-step SSE (`.sf._ses_opt_alpha`).
+  - Seasonal variants drop any incomplete leading season (`n mod season_length` leading points), fit each seasonal phase independently, and return `0n` forecasts when `n < season_length`.
 
 ```q
 \l lib/qstats/src/load.q
@@ -178,6 +182,7 @@ t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
 ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
 ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(6; ci)]);
 .fc.forecast[ms; t; 3; (enlist `level)!enlist 80 95]
+.fc.forecast[(.sf.window_average[(enlist `window_size)!enlist 6]; .sf.ses_opt[()!()]; .sf.seasonal_es_opt[(enlist `season_length)!enlist 4]); t; 3; `level`intervals!(80 95; ci)]
 ```
 
 ## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)
@@ -336,15 +341,19 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 - **Scaling modes**: `.prophet._setup` drops rows with null `y` before scaling (requiring at least 2 non-null rows). `absmax` scales by `max abs y` with `floor = 0f` (or `max abs (y - floor)` for logistic growth with a `floor` column); `minmax` scales by `max y - min y` with `floor = min y` (or `max cap - min floor` for logistic growth with `floor`). Zero scale defaults to `1f`. Because `floor` is a q keyword, build logistic tables with `` flip `ds`y`cap`floor!(...) ``.
 - **Changepoints**: `changepoint_range` accepts either a fraction in `[0, 1]` or a 2-element `(start; end)` date/timestamp pair. Explicit `changepoints` are sorted chronologically; automatic `n_changepoints` is capped at `hist_size - 1`, positions use banker's rounding on evenly spaced indices matching NumPy, and zero-changepoint models place a dummy `0f` in `changepoints_t`.
 - **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables (preserving `future`'s original row order) and rescales to the original target scale.
+- **Seasonality, holiday, and regressor features**: `.prophet.fourier_series[t; period; order]` computes epoch-anchored Fourier design matrices (`1970-01-01` phase origin). `.prophet.add_seasonality` registers custom, conditional, or overridden built-in seasonalities, and `.prophet.add_regressor` registers external regressors (``standardize: `auto`` standardizes non-binary, non-constant regressors with sample standard deviation during `.prophet._setup`). `.prophet._auto_seasonalities` applies Prophet's automatic span and Nyquist-limit rules (730-day threshold for yearly, 14-day/7-day rules for weekly, 2-day/1-day rules for daily), and `.prophet._features` assembles the full feature matrix `X`, column names `cols`, prior-scale vector `prior_scales`, binary component indicator table `component_cols`, and additive/multiplicative `modes` (including holiday window indicators and the `zeros` fallback when no features are active).
+- **Stan log posterior and analytic gradient**: `.prophet._data[m; t]` drops null `y` rows (requiring at least 2 observations), runs setup, seasonalities, features, and changepoints, and builds the Stan data dictionary with cached `A`, `X_sa`, and `X_sm` matrices. `.prophet._init_par[m; data]` computes Prophet's initial parameter dictionary (`k`, `m`, zero `delta`, `sigma_obs = 1`, zero `beta`). `.prophet.logpost[data; par]` evaluates the exact `prophet.stan` MAP objective (`jacobian=False`, data-only constants dropped), and `.prophet.logpost_grad[data; par]` returns the natural-scale analytic gradient (multiply `g`sigma_obs` by `par`sigma_obs` to compare against Stan's unconstrained `log(sigma_obs)` gradient).
 
 ```q
 \l q/load.q
 \l prophet/q/load.q
-m:.prophet.model[`growth`scaling`changepoint_range!(`linear; `minmax; 2020.01.03 2020.01.08)];
-t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+hol:([] holiday:enlist `promo; ds:enlist 2020.01.10; lower_window:enlist -1; upper_window:enlist 1; prior_scale:enlist 5f);
+m:.prophet.model[`holidays`weekly_seasonality!(hol; 0b)];
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+t:([] ds:2020.01.01+til 20; y:10f+til 20; x1:100f+2f*til 20; active:20#10b);
 sr:.prophet._setup[m; t; 1b];
-fm:.prophet._changepoints[sr`model];
-ig:.prophet._init_growth[fm; sr`df];
-fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
-.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
+fm:.prophet._changepoints[.prophet._auto_seasonalities[sr`model]];
+feat:.prophet._features[fm; sr`df];
+feat`cols
 ```

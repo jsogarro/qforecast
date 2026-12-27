@@ -8,10 +8,10 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 |-----------|-------|---------|
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.evaluate`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`, `.fc.simulate` |
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
-| `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
+| `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
-| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend` |
+| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad` |
 
 ## Installation
 
@@ -192,12 +192,13 @@ Observed single-thread wall-clock seconds (`T = 144`, `h = 12`; kdb+ 4.1 and Pea
 
 Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `panel_predict` (avoids allocating `N` per-series dictionaries at `N = 100,000` and is ~3x faster than per-series on PeachQ at `N = 10,000`); `ema`-based recursions default to per-series unpadded `ema` under chunked `peach` (10–20x faster than `.fc._ema_panel` at `N = 10,000`).
 
-## Baselines and Analytic Intervals (`.sf`)
+## Baselines and Simple Exponential Smoothing (`.sf`)
 
-`qforecast.sf` (`sf/q/load.q` or ``use`qforecast.sf``) provides statsforecast-compatible baseline models implementing the full model contract (per-series and `panel_fit`/`panel_predict`):
+`qforecast.sf` (`sf/q/load.q` or ``use`qforecast.sf``) provides statsforecast-compatible baseline and simple exponential smoothing models implementing the full model contract (per-series and `panel_fit`/`panel_predict`):
 
 - Analytic normal intervals and in-sample fitted values: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd` (random walk with drift), `.sf.historic_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`.
 - Point forecasts with conformal-only intervals (via model-level `prediction_intervals` or driver ``opts`intervals``) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
+- Simple exponential smoothing built on native `ema` with in-sample fitted values and conformal-only intervals: `.sf.ses`, `.sf.ses_opt` (golden-section SSE optimisation on `(0.01, 0.99)`), `.sf.seasonal_es`, `.sf.seasonal_es_opt`.
 
 ```q
 \l lib/qstats/src/load.q
@@ -207,6 +208,10 @@ t:([] id:12#`s0; ds:2020.01.01+til 12; y:10f+(1.5*til 12)+sin til 12);
 ci:.fc.conformal[`n_windows`h!(2; 2)];
 ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; ci)]);
 .fc.forecast[ms; t; 2; (enlist `level)!enlist 80 95]
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.ses[(enlist `alpha)!enlist 0.5]; .sf.seasonal_es[`season_length`alpha!(3; 0.5)]);
+.fc.forecast[ms; t; 3; (enlist `fitted)!enlist 1b]
+.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; t; 3; ()!()]
 ```
 
 ## Hierarchical Aggregation and Reconciliation (`.hts`)
@@ -256,9 +261,9 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 .mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)]
 ```
 
-## Prophet Trend and Changepoints (`.prophet`)
+## Prophet Trend, Features, and Log Posterior (`.prophet`)
 
-`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling and changepoint selection, and trend evaluation functions (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`):
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`):
 
 ```q
 \l q/load.q
@@ -267,12 +272,20 @@ m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `absmax; 3)];
 .prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]            / 1 2 3.5
 .prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0#0f; 2f; 0.5; 0#0f]         / saturating logistic curve
 .prophet.flat_trend[0 0.5 1f; 4f]                                             / 4 4 4f
-t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+.prophet.fourier_series[2020.01.01+til 5; 7f; 3]                              / 5 x 6 Fourier matrix
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode!(6f; `multiplicative)];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize!(4f; `auto)];
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10; x1:100f+2f*til 10);
 sr:.prophet._setup[m; t; 1b];
-fm:.prophet._changepoints[sr`model];
+fm:.prophet._changepoints[.prophet._auto_seasonalities[sr`model]];
+feat:.prophet._features[fm; sr`df];                                           / `X`cols`prior_scales`component_cols`modes`model
 ig:.prophet._init_growth[fm; sr`df];
 fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
-.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]                     / 30 32f
+.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12; x1:120 122f)]        / 30 32f
+dat:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; ([] ds:2020.01.01+til 10; y:10f+2f*til 10)];
+par:.prophet._init_par[dat`model; dat];
+.prophet.logpost[dat; par]                                                    / -2.010816 (Stan lp__)
+(.prophet.logpost_grad[dat; par])`sigma_obs                                   / -14f (natural-scale grad)
 ```
 
 ## Dependency Checks and Capability Registry

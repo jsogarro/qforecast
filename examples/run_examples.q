@@ -288,6 +288,16 @@ if[not .fc.has `.dist.qnorm;
   7.5 7.5f];
 .ex.check["sf.zero"; (.fc.forecast[enlist .sf.zero[()!()]; .ex.tsf7; 2; ()!()])`zero; 0 0f];
 .ex.check["sf.nan"; all null (.fc.forecast[enlist .sf.nan[()!()]; .ex.tsf7; 2; ()!()])`nan; 1b];
+/ qforecast.sf simple exponential smoothing: .sf.ses, .sf.ses_opt, .sf.seasonal_es, .sf.seasonal_es_opt
+.ex.tsf8:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+.ex.check["sf.ses";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.ses[(enlist `alpha)!enlist 0.5]; .ex.tsf4; 2; ()!()])`ses)-31.25 31.25; 1b];
+.ex.sf_so:.fc.forecast[enlist .sf.ses_opt[()!()]; .ex.tsf8; 2; (enlist `fitted)!enlist 1b];
+.ex.check["sf.ses_opt monotonic"; all 7.9<(.ex.sf_so`forecast)`ses_opt; 1b];
+.ex.check["sf.seasonal_es";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3; 0.5)]; .ex.tsf8; 3; ()!()])`seasonal_es)-4.5 5.5 6.5; 1b];
+.ex.check["sf.seasonal_es_opt";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; .ex.tsf8; 3; ()!()])`seasonal_es_opt)-4.5 5.5 6.5; 1b];
 .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
   .ex.t6; 2; `level`fitted!(80 95; 1b)];
 .ex.check["sf analytic intervals cols";
@@ -485,7 +495,38 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.predict_trend logistic bounds";
   $[2=count .ex.pl_out; (not any null .ex.pl_out) and all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 0b]; 1b];
 
-.ex.expected:156;
+/ qforecast.prophet seasonality, holiday, and regressor features: .prophet.fourier_series,
+/ .prophet.add_seasonality, .prophet.add_regressor
+.ex.pfs:.prophet.fourier_series[2020.01.01+til 5; 7f; 3];
+.ex.check["prophet.fourier_series shape"; (count .ex.pfs; count first .ex.pfs); 5 6];
+.ex.phol:([] holiday:enlist `promo; ds:enlist 2020.01.10; lower_window:enlist -1; upper_window:enlist 1; prior_scale:enlist 5f);
+.ex.pm2:.prophet.model[`holidays`weekly_seasonality!(.ex.phol; 0b)];
+.ex.pm2:.prophet.add_seasonality[.ex.pm2; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+.ex.pm2:.prophet.add_regressor[.ex.pm2; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+.ex.pt2:([] ds:2020.01.01+til 20; y:10f+til 20; x1:100f+2f*til 20; active:20#10b);
+.ex.psr2:.prophet._setup[.ex.pm2; .ex.pt2; 1b];
+.ex.pfm2:.prophet._auto_seasonalities[.ex.psr2`model];
+.ex.pfeat:.prophet._features[.ex.pfm2; .ex.psr2`df];
+.ex.check["prophet features cols";
+  .ex.pfeat`cols;
+  `monthly_delim_1`monthly_delim_2`monthly_delim_3`monthly_delim_4,(`$"promo_delim_",/:("+0";"+1";"-1")),`x1];
+.ex.check["prophet features prior_scales"; .ex.pfeat`prior_scales; 6 6 6 6 5 5 5 4f];
+.ex.check["prophet features component_cols names";
+  cols .ex.pfeat`component_cols;
+  `additive_terms`extra_regressors_additive`holidays`monthly`multiplicative_terms`promo`x1];
+
+/ qforecast.prophet Stan log posterior and analytic gradient: .prophet.logpost, .prophet.logpost_grad
+.ex.pdat:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; .ex.pt];
+.ex.ppar:.prophet._init_par[.ex.pdat`model; .ex.pdat];
+.ex.plp:.prophet.logpost[.ex.pdat; .ex.ppar];
+.ex.pgrad:.prophet.logpost_grad[.ex.pdat; .ex.ppar];
+.ex.check["prophet.logpost exact linear zero-residual";
+  1e-12>abs .ex.plp-neg (0.02*(.ex.ppar`k)*.ex.ppar`k)+(0.02*(.ex.ppar`m)*.ex.ppar`m)+2f; 1b];
+.ex.check["prophet.logpost_grad keys"; key .ex.pgrad; `k`m`delta`sigma_obs`beta];
+.ex.check["prophet.logpost_grad sigma_obs at residual 0";
+  1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
+
+.ex.expected:167;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];

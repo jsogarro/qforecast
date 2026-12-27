@@ -4,7 +4,7 @@
 {[p]
   if[not @[{1b~.fc.has `.fc.validate`.fc.panel`.fc.register};::;{0b}];
     '"qforecast.prophet needs qforecast core (load q/load.q first)"];
-  ms:enlist "trend.q"; ld:{system each "l ",/:x};
+  ms:("trend.q";"features.q";"logpost.q"); ld:{system each "l ",/:x};
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"prophet/q"];
   da:$[d~enlist "/";"";d];
   a:$[("/"=first d) or d like "./*";da;"./",da];

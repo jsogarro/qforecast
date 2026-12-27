@@ -91,6 +91,12 @@ ok:all (
   `nan~(.sf.nan[()!()])`alias;
   `naive~(.sf.naive[()!()])`alias;
   `seasonal_naive~(.sf.seasonal_naive[(enlist `season_length)!enlist 4])`alias;
+  `ses~(.sf.ses[(enlist `alpha)!enlist 0.3])`alias;
+  `ses_opt~(.sf.ses_opt[()!()])`alias;
+  `seasonal_es~(.sf.seasonal_es[`season_length`alpha!(3;0.5)])`alias;
+  `seasonal_es_opt~(.sf.seasonal_es_opt[(enlist `season_length)!enlist 3])`alias;
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3;0.5)];
+    ([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8); 3; ()!()])`seasonal_es)-4.5 5.5 6.5;
   .t.cwd~system "cd"
  );
 -1 $[ok;"SF SMOKE OK";"SF SMOKE FAIL"];
@@ -203,15 +209,21 @@ check_exact "mlf loader: refuses load when core absent" "$T/repo" "MLF NOCORE OK
 
 echo "== qforecast.prophet loader"
 cat <<'EOF' > "$T/prophet_smoke.q"
-.t.pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
-.t.pm:.prophet.model[(enlist `n_changepoints)!enlist 3];
+.t.pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10; x1:1f+til 10; flag:10#10b);
+.t.pm:.prophet.model[`n_changepoints`holidays!(3; ([] holiday:enlist `promo; ds:enlist 2020.01.05))];
+.t.pm:.prophet.add_seasonality[.t.pm; `custom_w; 7f; 2; (enlist `condition_name)!enlist `flag];
+.t.pm:.prophet.add_regressor[.t.pm; `x1; (enlist `prior_scale)!enlist 3f];
 .t.psr:.prophet._setup[.t.pm; .t.pt; 1b];
-.t.pfm:.prophet._changepoints[.t.psr`model];
+.t.pfm:.prophet._changepoints[.prophet._auto_seasonalities[.t.psr`model]];
+.t.pfr:.prophet._features[.t.pfm; .t.psr`df];
 .t.pig:.prophet._init_growth[.t.pfm; .t.psr`df];
 .t.pfm[`params]:`k`m`delta!(.t.pig`k; .t.pig`m; (count .t.pfm`changepoints_t)#0f);
 .t.p_lin:.prophet.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f];
 .t.p_log:.prophet.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f];
-.t.p_prd:.prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds)];
+.t.pdat:.prophet._data[.t.pm; .t.pt];
+.t.ppar:.prophet._init_par[.t.pdat`model; .t.pdat];
+.t.plp:.prophet.logpost[.t.pdat; .t.ppar];
+.t.pg:.prophet.logpost_grad[.t.pdat; .t.ppar];
 ok:all (
   `linear~.t.pm`growth;
   28f~.t.pfm`y_scale;
@@ -219,7 +231,11 @@ ok:all (
   (not any null .t.p_lin) and all 1e-12>abs .t.p_lin-3 4 5f;
   (not any null .t.p_log) and all 1e-12>abs .t.p_log-enlist 5f;
   2 2f~.prophet.flat_trend[0 1f; 2f];
-  (not any null .t.p_prd) and all 1e-10>abs .t.p_prd-.t.pt`y;
+  all 1e-10>abs .prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds; x1:.t.pt`x1; flag:.t.pt`flag)]-.t.pt`y;
+  (10; 4)~(count .prophet.fourier_series[.t.pt`ds; 7f; 2]; count first .prophet.fourier_series[.t.pt`ds; 7f; 2]);
+  (`custom_w_delim_1`custom_w_delim_2`custom_w_delim_3`custom_w_delim_4,(`$"promo_delim_+0"),`x1)~.t.pfr`cols;
+  (not null .t.plp) and 0w>abs .t.plp;
+  `k`m`delta`sigma_obs`beta~key .t.pg;
   .t.cwd~system "cd"
  );
 -1 $[ok;"PROPHET SMOKE OK";"PROPHET SMOKE FAIL"];

@@ -871,6 +871,62 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 / -> 0n 0nf
 ```
 
+### `.sf.ses[opts]`
+
+Simple Exponential Smoothing with fixed smoothing constant `alpha` built on native `ema` (`e = ema[alpha; y]`, forecast `h # last e`, in-sample fitted values `0n, -1 _ e`, propagating `0n` from the first observed null).
+
+- **Arguments**: `opts` dictionary requiring `alpha` (finite numeric scalar strictly in `(0, 1)`) and accepting optional `alias` (default `` `ses ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit` (via `.fc._ema_panel`), `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`level`alpha`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on missing or out-of-range `alpha` (`<= 0`, `>= 1`, null, infinite, or non-scalar), unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals (`fitted:1b` with `level`).
+
+```q
+t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
+(.fc.forecast[enlist .sf.ses[(enlist `alpha)!enlist 0.5]; t; 2; ()!()])`ses
+/ -> 31.25 31.25
+```
+
+### `.sf.ses_opt[opts]`
+
+Simple Exponential Smoothing with `alpha` optimised over `(0.01; 0.99)` by golden-section search minimizing one-step-ahead SSE (`.sf._ses_opt_alpha`).
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `ses_opt ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`level`alpha`n`fitted`resid`sigma `` with `alpha` in `[0.01, 0.99]`.
+- **Errors**: `invalid_arg` on unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.ses_opt[()!()]; t; 2; ()!()])`ses_opt
+/ -> 7.989899 7.989899
+```
+
+### `.sf.seasonal_es[opts]`
+
+Seasonal Exponential Smoothing with fixed smoothing constant `alpha`: drops the leading incomplete season (`n mod season_length` observations), applies SES independently to each of the `season_length` phase sub-series, and repeats the resulting seasonal forecasts cyclically for `h` steps. Returns `0n` forecasts and `0n` fitted values when `n < season_length`.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and `alpha` (finite numeric scalar strictly in `(0, 1)`), and accepting optional `alias` (default `` `seasonal_es ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`season_vals`season_length`alpha`n`fitted`resid`sigma ``.
+- **Errors**: `invalid_arg` on missing/invalid `season_length` or `alpha`, unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3; 0.5)]; t; 3; ()!()])`seasonal_es
+/ -> 4.5 5.5 6.5
+```
+
+### `.sf.seasonal_es_opt[opts]`
+
+Seasonal Exponential Smoothing with per-phase `alpha` optimised independently over `(0.01; 0.99)` by golden-section search minimizing each phase sub-series' one-step-ahead SSE. Drops the leading incomplete season (`n mod season_length` observations) and returns `0n` forecasts and `0n` fitted values when `n < season_length`.
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_es_opt ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`none``. Per-series `fit` returns `` `model`params`season_vals`season_length`alpha`n`fitted`resid`sigma `` where `alpha` is a float vector of length `season_length`.
+- **Errors**: `invalid_arg` on missing/invalid `season_length`, unknown options, requesting `level` without `.fc.conformal` `intervals`, or requesting fitted intervals.
+
+```q
+t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+(.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; t; 3; ()!()])`seasonal_es_opt
+/ -> 4.5 5.5 6.5
+```
+
 ## Forecast Metrics (`.fcm`) and Evaluation (`.fc.evaluate`)
 
 All 25 `.fcm.*` functions accept either non-empty numeric vectors (returning a float scalar) or `T x N` time-major numeric panel matrices (returning a float `N`-vector, one score per series, ignoring `0n` front-padding). Conventions follow `utilsforecast` 0.2.17: `bias` and `cfe` use `yhat - y`, `mape` drops zero actuals, `smape` is scaled to `[0, 1]` with `0/0 -> 0f`, `scaled_crps` scales by `(sum abs y) + 2.220446049250313e-16`, and `mase`/`msse`/`rmsse`/`spis` return `0w` (or `0n` for `0/0`) when the training scale is zero.
@@ -1801,7 +1857,7 @@ Constructs a validated Prophet model specification dictionary matching `prophet.
   - `interval_width`: finite float strictly in `(0, 1)` (default `0.8`)
   - `uncertainty_samples`: non-negative integer or `0b` (default `1000`)
   - `scaling`: `` `absmax `` (default) or `` `minmax ``
-- **Returns**: model specification dictionary carrying all option fields plus initialized state slots (`start`, `t_scale`, `y_min`, `y_scale`, `logistic_floor`, `changepoints_t`, `seasonalities`, `extra_regressors`, `history`, `params`).
+- **Returns**: model specification dictionary carrying all option fields plus initialized state slots (`start`, `t_scale`, `y_min`, `y_scale`, `logistic_floor`, `changepoints_t`, `seasonalities`, `extra_regressors`, `train_holiday_names`, `train_component_cols`, `component_cols`, `component_modes`, `history`, `params`).
 - **Errors**: `invalid_arg` on unknown keys (including `stan_backend`), non-zero `mcmc_samples`, out-of-range parameters, invalid `changepoint_range`, or malformed `holidays` tables (including reserved names or names containing `"_delim_"`).
 
 ```q
@@ -1867,4 +1923,100 @@ ig:.prophet._init_growth[fm; sr`df];
 fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
 .prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
 / -> 30 32f
+```
+
+### `.prophet.fourier_series[t;period;order]`
+
+Generates Prophet's Fourier seasonality design matrix over dates or timestamps measured in days since the Unix epoch (`1970-01-01`), matching `Prophet.fourier_series`.
+
+- **Arguments**:
+  - `t`: non-empty date (`14h`) or timestamp (`12h`) vector without nulls.
+  - `period`: positive finite numeric period in days (for example `365.25` for yearly, `7f` for weekly, `1f` for daily, `30.5` for monthly).
+  - `order`: positive integer Fourier order (`>= 1`).
+- **Returns**: row-major `(count t) x (2 * order)` float matrix with columns alternating `sin(2 * pi * k * days / period)` and `cos(2 * pi * k * days / period)` for `k = 1..order`.
+- **Errors**: `invalid_arg` on empty/non-temporal/null `t`, non-positive or non-finite `period`, or non-positive/non-integer `order`.
+
+```q
+f:.prophet.fourier_series[2020.01.01+til 5; 7f; 3];
+(count f; count first f)
+/ -> 5 6
+```
+
+### `.prophet.add_seasonality[m;name;period;fourier_order;opts]`
+
+Registers a custom or overridden seasonality component on an unfitted Prophet model dictionary, matching `Prophet.add_seasonality`.
+
+- **Arguments**:
+  - `m`: unfitted Prophet model dictionary (`(::)~m`history`).
+  - `name`: non-empty symbol or string component name. Built-in names (`daily`, `weekly`, `yearly`) overwrite the built-in entry and suppress automatic seasonality selection when left on `` `auto ``; repeating a custom name overwrites its entry.
+  - `period`: positive finite numeric period in days.
+  - `fourier_order`: positive integer Fourier order (`>= 1`).
+  - `opts`: dictionary accepting optional keys:
+    - `prior_scale`: positive finite float (defaults to `m`seasonality_prior_scale`).
+    - `mode`: `` `additive `` or `` `multiplicative `` (defaults to `m`seasonality_mode`).
+    - `condition_name`: `(::)` (default) or non-empty symbol/string naming a boolean column required in training and future tables to mask the seasonality.
+- **Returns**: updated model dictionary with `m[`seasonalities; `$name]` populated (`period`, `fourier_order`, `prior_scale`, `mode`, `condition_name`).
+- **Errors**: `invalid_arg` on fitted `m`, invalid/unknown options, reserved `name` (other than `daily`, `weekly`, `yearly`), `name` containing `"_delim_"`, `name` colliding with a holiday or added regressor, invalid/colliding `condition_name`, or non-positive `period`/`fourier_order`/`prior_scale`.
+
+```q
+m:.prophet.model[()!()];
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+(m[`seasonalities; `monthly])`period`fourier_order`mode`condition_name
+/ -> (30.5; 2; `multiplicative; `active)
+```
+
+### `.prophet.add_regressor[m;name;opts]`
+
+Registers an external regressor column on an unfitted Prophet model dictionary, matching `Prophet.add_regressor`.
+
+- **Arguments**:
+  - `m`: unfitted Prophet model dictionary (`(::)~m`history`).
+  - `name`: non-empty symbol or string column name required in both training and future tables.
+  - `opts`: dictionary accepting optional keys:
+    - `prior_scale`: positive finite float (defaults to `m`holidays_prior_scale`).
+    - `standardize`: `` `auto `` (default; standardizes using sample standard deviation unless the column is binary `{0, 1}` or constant), `1b`, or `0b`.
+    - `mode`: `` `additive `` or `` `multiplicative `` (defaults to `m`seasonality_mode`).
+- **Returns**: updated model dictionary with `m[`extra_regressors; `$name]` populated (`prior_scale`, `standardize`, `mu`, `std`, `mode`).
+- **Errors**: `invalid_arg` on fitted `m`, invalid/unknown options, reserved `name`, `name` containing `"_delim_"`, `name` colliding with a holiday or seasonality, non-positive `prior_scale`, or invalid `standardize`/`mode`.
+
+```q
+m:.prophet.model[()!()];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+(m[`extra_regressors; `x1])`prior_scale`standardize`mode
+/ -> (4f; `auto; `additive)
+```
+
+### `.prophet.logpost[data;par]`
+
+Evaluates Prophet's Stan log posterior `lp__` (matching `CmdStanModel(prophet_model.bin).log_prob(params, data, jacobian=False, sig_figs=17)` with data-only normalizing constants dropped) across linear (`trend_indicator=0`), logistic (`trend_indicator=1`), and flat (`trend_indicator=2`) growth models.
+
+- **Arguments**:
+  - `data`: Stan data dictionary (typically produced by `.prophet._data[m; t]`) containing `T` (positive int), `S` (non-negative int), `K` (positive int), `tau` (positive float), `trend_indicator` (`0`, `1`, or `2`), `y` (`T`-float), `t` (`T`-float), `cap` (`T`-float), `t_change` (`S`-float), `X` (`T x K` float matrix), `sigmas` (`K` positive floats), `s_a` (`K`-float additive mask), and `s_m` (`K`-float multiplicative mask). Optional cached `A`, `X_sa`, and `X_sm` matrices are reused when present.
+  - `par`: parameter dictionary on the natural (constrained) scale with keys `k` (finite scalar), `m` (finite scalar), `delta` (`S`-float vector), `sigma_obs` (strictly positive finite scalar), and `beta` (`K`-float vector).
+- **Returns**: float scalar (`-9h`) log posterior value `lp__`.
+- **Errors**: `invalid_arg` on missing or malformed `data`/`par` keys, `sigma_obs <= 0` or non-finite parameters, invalid `trend_indicator`, non-positive `tau` or `sigmas`, dimension mismatches, or a zero logistic segment growth rate.
+
+```q
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+d:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; t];
+p:.prophet._init_par[d`model; d];
+.prophet.logpost[d; p]
+/ -> -2.010816
+```
+
+### `.prophet.logpost_grad[data;par]`
+
+Computes the exact closed-form analytic gradient of `.prophet.logpost[data; par]` with respect to the natural (constrained) parameters `k`, `m`, `delta`, `sigma_obs`, and `beta`, including the reverse-mode adjoint through the piecewise-logistic continuity offsets `gamma`.
+
+- **Arguments**: identical to `.prophet.logpost[data; par]`.
+- **Returns**: dictionary `` `k`m`delta`sigma_obs`beta!(g_k; g_m; g_delta; g_sigma_obs; g_beta) `` with scalar float partials for `k`, `m`, and `sigma_obs`, an `S`-float vector for `delta` (using subgradient `0` at `delta = 0`, matching Stan's autodiff of `fabs`), and a `K`-float vector for `beta`. Multiply `g_sigma_obs` by `par`sigma_obs` to obtain the unconstrained-scale gradient with respect to `log(sigma_obs)` reported by Stan `log_prob`.
+- **Errors**: same `invalid_arg` checks as `.prophet.logpost`.
+
+```q
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+d:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; t];
+p:.prophet._init_par[d`model; d];
+g:.prophet.logpost_grad[d; p];
+(key g; g`sigma_obs)
+/ -> (`k`m`delta`sigma_obs`beta; -14f)
 ```

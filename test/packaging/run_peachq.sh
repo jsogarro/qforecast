@@ -88,6 +88,12 @@ cat <<'EOF' > "$T/use_sf_smoke.q"
     `nan~(.t.sf.nan[()!()])`alias;
     `naive~(.t.sf.naive[()!()])`alias;
     `seasonal_naive~(.t.sf.seasonal_naive[(enlist `season_length)!enlist 4])`alias;
+    `ses~(.t.sf.ses[(enlist `alpha)!enlist 0.3])`alias;
+    `ses_opt~(.t.sf.ses_opt[()!()])`alias;
+    `seasonal_es~(.t.sf.seasonal_es[`season_length`alpha!(3;0.5)])`alias;
+    `seasonal_es_opt~(.t.sf.seasonal_es_opt[(enlist `season_length)!enlist 3])`alias;
+    all 1e-12>abs ((.fc.forecast[enlist .t.sf.seasonal_es[`season_length`alpha!(3;0.5)];
+      ([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8); 3; ()!()])`seasonal_es)-4.5 5.5 6.5;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE SF OK";"USE SF FAIL"];
@@ -174,15 +180,21 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
 {
   m:.t.p;
   m2:use`qforecast.prophet;
-  pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
-  pm:.t.p.model[(enlist `n_changepoints)!enlist 3];
+  pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10; x1:1f+til 10; flag:10#10b);
+  pm:.t.p.model[`n_changepoints`holidays!(3; ([] holiday:enlist `promo; ds:enlist 2020.01.05))];
+  pm:.t.p.add_seasonality[pm; `custom_w; 7f; 2; (enlist `condition_name)!enlist `flag];
+  pm:.t.p.add_regressor[pm; `x1; (enlist `prior_scale)!enlist 3f];
   psr:.t.p._setup[pm; pt; 1b];
-  pfm:.t.p._changepoints[psr`model];
+  pfm:.t.p._changepoints[.t.p._auto_seasonalities[psr`model]];
+  pfr:.t.p._features[pfm; psr`df];
   pig:.t.p._init_growth[pfm; psr`df];
   pfm[`params]:`k`m`delta!(pig`k; pig`m; (count pfm`changepoints_t)#0f);
   p_lin:.t.p.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f];
   p_log:.t.p.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f];
-  p_prd:.t.p.predict_trend[pfm; ([] ds:pt`ds)];
+  pdat:.t.p._data[pm; pt];
+  ppar:.t.p._init_par[pdat`model; pdat];
+  plp:.t.p.logpost[pdat; ppar];
+  pg:.t.p.logpost_grad[pdat; ppar];
   ok:all (
     m~m2;
     (asc key m)~asc key .prophet;
@@ -192,7 +204,11 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
     (not any null p_lin) and all 1e-12>abs p_lin-3 4 5f;
     (not any null p_log) and all 1e-12>abs p_log-enlist 5f;
     2 2f~.t.p.flat_trend[0 1f; 2f];
-    (not any null p_prd) and all 1e-10>abs p_prd-pt`y;
+    all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds; x1:pt`x1; flag:pt`flag)]-pt`y;
+    (10; 4)~(count .t.p.fourier_series[pt`ds; 7f; 2]; count first .t.p.fourier_series[pt`ds; 7f; 2]);
+    (`custom_w_delim_1`custom_w_delim_2`custom_w_delim_3`custom_w_delim_4,(`$"promo_delim_+0"),`x1)~pfr`cols;
+    (not null plp) and 0w>abs plp;
+    `k`m`delta`sigma_obs`beta~key pg;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE PROPHET OK";"USE PROPHET FAIL"];
