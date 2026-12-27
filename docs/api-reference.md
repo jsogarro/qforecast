@@ -1792,7 +1792,7 @@ Constructs a validated Prophet model specification dictionary matching `prophet.
   - `interval_width`: finite float strictly in `(0, 1)` (default `0.8`)
   - `uncertainty_samples`: non-negative integer or `0b` (default `1000`)
   - `scaling`: `` `absmax `` (default) or `` `minmax ``
-- **Returns**: model specification dictionary carrying all option fields plus initialized state slots (`start`, `t_scale`, `y_min`, `y_scale`, `logistic_floor`, `changepoints_t`, `seasonalities`, `extra_regressors`, `history`, `params`).
+- **Returns**: model specification dictionary carrying all option fields plus initialized state slots (`start`, `t_scale`, `y_min`, `y_scale`, `logistic_floor`, `changepoints_t`, `seasonalities`, `extra_regressors`, `train_holiday_names`, `train_component_cols`, `component_cols`, `component_modes`, `history`, `params`).
 - **Errors**: `invalid_arg` on unknown keys (including `stan_backend`), non-zero `mcmc_samples`, out-of-range parameters, invalid `changepoint_range`, or malformed `holidays` tables (including reserved names or names containing `"_delim_"`).
 
 ```q
@@ -1858,4 +1858,65 @@ ig:.prophet._init_growth[fm; sr`df];
 fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
 .prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
 / -> 30 32f
+```
+
+### `.prophet.fourier_series[t;period;order]`
+
+Generates Prophet's Fourier seasonality design matrix over dates or timestamps measured in days since the Unix epoch (`1970-01-01`), matching `Prophet.fourier_series`.
+
+- **Arguments**:
+  - `t`: non-empty date (`14h`) or timestamp (`12h`) vector without nulls.
+  - `period`: positive finite numeric period in days (for example `365.25` for yearly, `7f` for weekly, `1f` for daily, `30.5` for monthly).
+  - `order`: positive integer Fourier order (`>= 1`).
+- **Returns**: row-major `(count t) x (2 * order)` float matrix with columns alternating `sin(2 * pi * k * days / period)` and `cos(2 * pi * k * days / period)` for `k = 1..order`.
+- **Errors**: `invalid_arg` on empty/non-temporal/null `t`, non-positive or non-finite `period`, or non-positive/non-integer `order`.
+
+```q
+f:.prophet.fourier_series[2020.01.01+til 5; 7f; 3];
+(count f; count first f)
+/ -> 5 6
+```
+
+### `.prophet.add_seasonality[m;name;period;fourier_order;opts]`
+
+Registers a custom or overridden seasonality component on an unfitted Prophet model dictionary, matching `Prophet.add_seasonality`.
+
+- **Arguments**:
+  - `m`: unfitted Prophet model dictionary (`(::)~m`history`).
+  - `name`: non-empty symbol or string component name. Built-in names (`daily`, `weekly`, `yearly`) overwrite the built-in entry and suppress automatic seasonality selection when left on `` `auto ``; repeating a custom name overwrites its entry.
+  - `period`: positive finite numeric period in days.
+  - `fourier_order`: positive integer Fourier order (`>= 1`).
+  - `opts`: dictionary accepting optional keys:
+    - `prior_scale`: positive finite float (defaults to `m`seasonality_prior_scale`).
+    - `mode`: `` `additive `` or `` `multiplicative `` (defaults to `m`seasonality_mode`).
+    - `condition_name`: `(::)` (default) or non-empty symbol/string naming a boolean column required in training and future tables to mask the seasonality.
+- **Returns**: updated model dictionary with `m[`seasonalities; `$name]` populated (`period`, `fourier_order`, `prior_scale`, `mode`, `condition_name`).
+- **Errors**: `invalid_arg` on fitted `m`, invalid/unknown options, reserved `name` (other than `daily`, `weekly`, `yearly`), `name` containing `"_delim_"`, `name` colliding with a holiday or added regressor, invalid/colliding `condition_name`, or non-positive `period`/`fourier_order`/`prior_scale`.
+
+```q
+m:.prophet.model[()!()];
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+(m[`seasonalities; `monthly])`period`fourier_order`mode`condition_name
+/ -> (30.5; 2; `multiplicative; `active)
+```
+
+### `.prophet.add_regressor[m;name;opts]`
+
+Registers an external regressor column on an unfitted Prophet model dictionary, matching `Prophet.add_regressor`.
+
+- **Arguments**:
+  - `m`: unfitted Prophet model dictionary (`(::)~m`history`).
+  - `name`: non-empty symbol or string column name required in both training and future tables.
+  - `opts`: dictionary accepting optional keys:
+    - `prior_scale`: positive finite float (defaults to `m`holidays_prior_scale`).
+    - `standardize`: `` `auto `` (default; standardizes using sample standard deviation unless the column is binary `{0, 1}` or constant), `1b`, or `0b`.
+    - `mode`: `` `additive `` or `` `multiplicative `` (defaults to `m`seasonality_mode`).
+- **Returns**: updated model dictionary with `m[`extra_regressors; `$name]` populated (`prior_scale`, `standardize`, `mu`, `std`, `mode`).
+- **Errors**: `invalid_arg` on fitted `m`, invalid/unknown options, reserved `name`, `name` containing `"_delim_"`, `name` colliding with a holiday or seasonality, non-positive `prior_scale`, or invalid `standardize`/`mode`.
+
+```q
+m:.prophet.model[()!()];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+(m[`extra_regressors; `x1])`prior_scale`standardize`mode
+/ -> (4f; `auto; `additive)
 ```

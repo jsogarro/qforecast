@@ -326,14 +326,17 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 - **Scaling modes**: `absmax` scales by `max abs y` with `floor = 0f` (or `max abs y - floor` for logistic growth with a `floor` column); `minmax` scales by `max y - min y` with `floor = min y` (or `max cap - min floor` for logistic growth with `floor`). Zero scale defaults to `1f`. Because `floor` is a q keyword, build logistic tables with `` flip `ds`y`cap`floor!(...) ``.
 - **Changepoints**: `changepoint_range` accepts either a fraction in `[0, 1]` or a 2-element `(start; end)` date/timestamp pair. `n_changepoints` is capped at `hist_size - 1`, positions use banker's rounding on evenly spaced indices matching NumPy, and zero-changepoint models place a dummy `0f` in `changepoints_t`.
 - **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables and rescales to the original target scale.
+- **Seasonality, holiday, and regressor features**: `.prophet.fourier_series[t; period; order]` computes epoch-anchored Fourier design matrices (`1970-01-01` phase origin). `.prophet.add_seasonality` registers custom, conditional, or overridden built-in seasonalities, and `.prophet.add_regressor` registers external regressors (``standardize: `auto`` standardizes non-binary, non-constant regressors with sample standard deviation during `.prophet._setup`). `.prophet._auto_seasonalities` applies Prophet's automatic span and Nyquist-limit rules (730-day threshold for yearly, 14-day/7-day rules for weekly, 2-day/1-day rules for daily), and `.prophet._features` assembles the full feature matrix `X`, column names `cols`, prior-scale vector `prior_scales`, binary component indicator table `component_cols`, and additive/multiplicative `modes` (including holiday window indicators and the `zeros` fallback when no features are active).
 
 ```q
 \l prophet/q/load.q
-m:.prophet.model[`growth`scaling`changepoint_range!(`linear; `minmax; 2020.01.03 2020.01.08)];
-t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+hol:([] holiday:enlist `promo; ds:enlist 2020.01.10; lower_window:enlist -1; upper_window:enlist 1; prior_scale:enlist 5f);
+m:.prophet.model[`holidays`weekly_seasonality!(hol; 0b)];
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+t:([] ds:2020.01.01+til 20; y:10f+til 20; x1:100f+2f*til 20; active:20#10b);
 sr:.prophet._setup[m; t; 1b];
-fm:.prophet._changepoints[sr`model];
-ig:.prophet._init_growth[fm; sr`df];
-fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
-.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
+fm:.prophet._changepoints[.prophet._auto_seasonalities[sr`model]];
+feat:.prophet._features[fm; sr`df];
+feat`cols
 ```

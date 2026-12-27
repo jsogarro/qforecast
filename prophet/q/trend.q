@@ -109,6 +109,23 @@
   h
  };
 
+.prophet._put_reg:{[d;k;v]
+  ks:key d;
+  if[0=count ks;
+    t:flip `prior_scale`standardize`mu`std`mode!(
+      enlist v`prior_scale; 1_((::); v`standardize); enlist v`mu; enlist v`std; enlist v`mode);
+    :(enlist k)!t];
+  t:value d;
+  ps_c:t`prior_scale; st_c:t`standardize; mu_c:t`mu; sd_c:t`std; md_c:t`mode;
+  ix:ks?k;
+  $[ix<count ks;
+    [ps_c[ix]:v`prior_scale; st_c:1_@[((::),st_c); 1+ix; :; v`standardize];
+     mu_c[ix]:v`mu; sd_c[ix]:v`std; md_c[ix]:v`mode;
+     ks!flip `prior_scale`standardize`mu`std`mode!(ps_c; st_c; mu_c; sd_c; md_c)];
+    (ks,k)!flip `prior_scale`standardize`mu`std`mode!(
+      ps_c,v`prior_scale; 1_((::),st_c,enlist v`standardize); mu_c,v`mu; sd_c,v`std; md_c,v`mode)]
+ };
+
 .prophet.model:{[opts]
   o:.fc._opts[opts;.prophet._MODEL_OPTS];
   ks:key o;
@@ -150,12 +167,14 @@
    `yearly_seasonality`weekly_seasonality`daily_seasonality`holidays,
    `seasonality_mode`holidays_mode`seasonality_prior_scale`holidays_prior_scale`changepoint_prior_scale,
    `mcmc_samples`interval_width`uncertainty_samples`scaling,
-   `start`t_scale`y_min`y_scale`logistic_floor`changepoints_t`seasonalities`extra_regressors`history`params)!(
+   `start`t_scale`y_min`y_scale`logistic_floor`changepoints_t`seasonalities`extra_regressors,
+   `train_holiday_names`train_component_cols`component_cols`component_modes`history`params)!(
     g; cp; ncp; spec_cp; cr;
     ys; ws; ds_s; hol;
     sm; hm; `float$sps; `float$hps; `float$cps;
     0; `float$iw; us; sc;
-    0Np; 0Nn; 0n; 0n; 0b; 0#0f; (0#`)!(); (0#`)!(); (::); (0#`)!())
+    0Np; 0Nn; 0n; 0n; 0b; 0#0f; (0#`)!(); (0#`)!();
+    (::); (::); (::); (::); (::); (0#`)!())
  };
 
 .prophet._check_model_dict:{[m]
@@ -187,6 +206,18 @@
   if[init_scales;
     .fc.validate[has_y; "y column required when initializing scales"];
     .fc.validate[not all null t`y; "y column must have non-null values"]];
+  rnames:key m`extra_regressors;
+  {[t;rn]
+    .fc.validate[rn in cols t; "regressor ",string[rn]," missing from table"];
+    .prophet._check_finite_col[t; rn];
+   }[t] each rnames;
+  snames:key m`seasonalities;
+  {[m;t;sn]
+    cn:(m[`seasonalities; sn])`condition_name;
+    if[(-11h=type cn) and not null cn;
+      .fc.validate[cn in cols t; "condition ",string[cn]," missing from table"];
+      .fc.validate[1h=type t cn; "condition column ",string[cn]," must be boolean"]];
+   }[m;t] each snames;
   df:t iasc t`ds;
   if[init_scales;
     yf:`float$df`y;
@@ -208,7 +239,20 @@
     ts_all:`timestamp$df`ds;
     t_sc:(max ts_all)-min ts_all;
     .fc.validate[t_sc>0D00:00:00; "ds must span a positive time range"];
-    m[`t_scale]:t_sc];
+    m[`t_scale]:t_sc;
+    i:0;
+    while[i<count rnames;
+      rn:rnames i;
+      rp:m[`extra_regressors; rn];
+      rv:`float$df rn;
+      uv:distinct rv;
+      stdz:rp`standardize;
+      do_std:$[2>count uv; 0b; stdz~`auto; not all uv in 0 1f; 1b~stdz];
+      if[do_std;
+        rp[`mu]:avg rv;
+        rp[`std]:sdev rv;
+        m[`extra_regressors]:.prophet._put_reg[m`extra_regressors; rn; rp]];
+      i+:1]];
   if[not init_scales;
     .fc.validate[(not null m`y_scale) and (not null m`t_scale) and not null m`start;
       "model scales are not initialized"]];
@@ -230,6 +274,12 @@
     yf:`float$df`y;
     upd[`y]:yf;
     upd[`y_scaled]:(yf-fl)%m`y_scale];
+  j:0;
+  while[j<count rnames;
+    rn:rnames j;
+    rp:m[`extra_regressors; rn];
+    upd[rn]:((`float$df rn)-rp`mu)%rp`std;
+    j+:1];
   df:.prophet._set_cols[df;upd];
   if[init_scales; m[`history]:df];
   `model`df!(m;df)
