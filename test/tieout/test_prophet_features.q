@@ -5,6 +5,12 @@
 
 -1 "\ntieout: prophet seasonality, holiday, and regressor features";
 
+.tpf._is_jnull:{[x]
+  if[(::)~x; :1b];
+  if[-9h=type x; :null x];
+  0b
+ };
+
 .tpf._parse_time:{[vals;kind]
   if[0=count vals; :$[kind~"timestamp"; 0#0Np; 0#2000.01.01]];
   $[kind~"timestamp";
@@ -30,7 +36,9 @@
 .tpf._assert_mat_approx:{[lbl;actual;expected;tol]
   ok:$[(count actual)=count expected;
     all {[a;e;tol]
-      ((count a)=count e) and (not any null a) and all tol>=abs (`float$a)-`float$e
+      $[(count a)=count e;
+        (not any null a) and all tol>=abs (`float$a)-`float$e;
+        0b]
      }[;;tol]'[actual;expected];
     0b];
   .tst._record[lbl; ok; "shape actual=",(-3!(count actual; count first actual)),
@@ -44,7 +52,7 @@
  };
 
 .tpf._build_holidays:{[hrows;kind]
-  if[(::)~hrows; :(::)];
+  if[.tpf._is_jnull hrows; :(::)];
   if[0=count hrows; :(::)];
   r0:first hrows;
   ks:key r0;
@@ -53,7 +61,7 @@
     d[`lower_window]:`long${x`lower_window} each hrows;
     d[`upper_window]:`long${x`upper_window} each hrows];
   if[`prior_scale in ks;
-    d[`prior_scale]:{v:x`prior_scale; $[(::)~v; 0nf; `float$v]} each hrows];
+    d[`prior_scale]:{v:x`prior_scale; $[.tpf._is_jnull v; 0nf; `float$v]} each hrows];
   flip d
  };
 
@@ -70,7 +78,7 @@
  };
 
 .tpf._build_model_opts:{[mo;hol]
-  o:(0#`)!();
+  o:(enlist `)!enlist (::);
   ks:key mo;
   if[`growth in ks; o[`growth]:`$mo`growth];
   if[`scaling in ks; o[`scaling]:`$mo`scaling];
@@ -82,28 +90,28 @@
   if[`seasonality_prior_scale in ks; o[`seasonality_prior_scale]:`float$mo`seasonality_prior_scale];
   if[`holidays_prior_scale in ks; o[`holidays_prior_scale]:`float$mo`holidays_prior_scale];
   if[not (::)~hol; o[`holidays]:hol];
-  o
+  1_o
  };
 
 .tpf._apply_added_seas:{[m;sp]
-  o:(0#`)!();
+  o:(enlist `)!enlist (::);
   ks:key sp;
   if[`prior_scale in ks; o[`prior_scale]:`float$sp`prior_scale];
   if[`mode in ks; o[`mode]:`$sp`mode];
   if[`condition_name in ks;
-    if[not (::)~sp`condition_name; o[`condition_name]:`$sp`condition_name]];
-  .prophet.add_seasonality[m; `$sp`name; `float$sp`period; `long$sp`fourier_order; o]
+    if[not .tpf._is_jnull sp`condition_name; o[`condition_name]:`$sp`condition_name]];
+  .prophet.add_seasonality[m; `$sp`name; `float$sp`period; `long$sp`fourier_order; 1_o]
  };
 
 .tpf._apply_added_reg:{[m;rp]
-  o:(0#`)!();
+  o:(enlist `)!enlist (::);
   ks:key rp;
   if[`prior_scale in ks; o[`prior_scale]:`float$rp`prior_scale];
   if[`standardize in ks;
     stdv:rp`standardize;
     o[`standardize]:$[10h=type stdv; `$stdv; `boolean$stdv]];
   if[`mode in ks; o[`mode]:`$rp`mode];
-  .prophet.add_regressor[m; `$rp`name; o]
+  .prophet.add_regressor[m; `$rp`name; 1_o]
  };
 
 .tpf._check_feature_block:{[lbl;res;fb]
@@ -162,7 +170,7 @@
     .tst.assert_equal[lbl," seas[",string[sk],"] order"; g`fourier_order; `long$e`fourier_order];
     .tst.assert_approx[lbl," seas[",string[sk],"] prior_scale"; g`prior_scale; `float$e`prior_scale; 1e-12];
     .tst.assert_equal[lbl," seas[",string[sk],"] mode"; g`mode; `$e`mode];
-    ec:$[(::)~e`condition_name; `; `$e`condition_name];
+    ec:$[.tpf._is_jnull e`condition_name; `; `$e`condition_name];
     gc:$[(::)~g`condition_name; `; g`condition_name];
     .tst.assert_equal[lbl," seas[",string[sk],"] condition_name"; gc; ec];
    }[lbl;m1`seasonalities;exp_s] each exp_sord;
@@ -185,7 +193,7 @@
 
   / Check train_holiday_names
   exp_thn:c`train_holiday_names;
-  $[(::)~exp_thn;
+  $[.tpf._is_jnull exp_thn;
     .tst.assert[lbl," train_holiday_names unset"; (::)~m2`train_holiday_names];
     .tst.assert_equal[lbl," train_holiday_names"; m2`train_holiday_names; .tpf._parse_syms exp_thn]];
 

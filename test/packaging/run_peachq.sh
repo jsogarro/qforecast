@@ -161,10 +161,13 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
 {
   m:.t.p;
   m2:use`qforecast.prophet;
-  pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
-  pm:.t.p.model[(enlist `n_changepoints)!enlist 3];
+  pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10; x1:1f+til 10; flag:10#10b);
+  pm:.t.p.model[`n_changepoints`holidays!(3; ([] holiday:enlist `promo; ds:enlist 2020.01.05))];
+  pm:.t.p.add_seasonality[pm; `custom_w; 7f; 2; (enlist `condition_name)!enlist `flag];
+  pm:.t.p.add_regressor[pm; `x1; (enlist `prior_scale)!enlist 3f];
   psr:.t.p._setup[pm; pt; 1b];
-  pfm:.t.p._changepoints[psr`model];
+  pfm:.t.p._changepoints[.t.p._auto_seasonalities[psr`model]];
+  pfr:.t.p._features[pfm; psr`df];
   pig:.t.p._init_growth[pfm; psr`df];
   pfm[`params]:`k`m`delta!(pig`k; pig`m; (count pfm`changepoints_t)#0f);
   ok:all (
@@ -176,7 +179,9 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
     all 1e-12>abs .t.p.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f]-3 4 5f;
     all 1e-12>abs .t.p.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f]-enlist 5f;
     2 2f~.t.p.flat_trend[0 1f; 2f];
-    all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds)]-pt`y;
+    all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds; x1:pt`x1; flag:pt`flag)]-pt`y;
+    (10; 4)~(count .t.p.fourier_series[pt`ds; 7f; 2]; count first .t.p.fourier_series[pt`ds; 7f; 2]);
+    (`custom_w_delim_1`custom_w_delim_2`custom_w_delim_3`custom_w_delim_4,(`$"promo_delim_+0"),`x1)~pfr`cols;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE PROPHET OK";"USE PROPHET FAIL"];
