@@ -22,8 +22,8 @@ jobs:
         with:
           version: '0.94.20261210'
 
-      - name: Install pinned dependencies
-        run: sh scripts/install.sh --deps-only --dir _mod
+      - name: Install qforecast and pinned dependencies
+        run: sh scripts/install.sh --dir _mod
 
       - name: Run test suite on PeachQ
         env:
@@ -33,6 +33,7 @@ jobs:
         run: |
           set -o pipefail
           "$QCMD" test/run_all.q | tee test-output.log
+          [ -s junit.xml ]
           grep 'RESULTS:' test-output.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run examples suite on PeachQ
@@ -40,6 +41,12 @@ jobs:
           QPATH: ${{ github.workspace }}/_mod
           QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
         run: '"$QCMD" examples/run_examples.q'
+
+      - name: Smoke-test benchmarks on PeachQ
+        env:
+          QPATH: ${{ github.workspace }}/_mod
+          QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
+        run: N=4 T=24 H=4 REPS=1 "$QCMD" benchmarks/run.q >/dev/null
 
   test-peachq-use:
     runs-on: ubuntu-latest
@@ -54,8 +61,8 @@ jobs:
         with:
           version: '0.94.20261210'
 
-      - name: Install pinned dependencies
-        run: sh scripts/install.sh --deps-only --dir _mod
+      - name: Install qforecast and pinned dependencies
+        run: sh scripts/install.sh --dir _mod
 
       - name: Run PeachQ module packaging tests
         env:

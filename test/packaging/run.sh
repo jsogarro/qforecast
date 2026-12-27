@@ -307,8 +307,8 @@ fi
 
 echo "== install.sh"
 if [ -f "$T/repo/scripts/install.sh" ] && [ -n "${QSTATS_DIR:-}" ] && [ -d "$QSTATS_DIR/src" ]; then
-  # 1. Local git ref install (matches pinned ref in qpkg.json)
-  if command -v git >/dev/null 2>&1; then
+  # 1. Local git ref install when QSTATS_DIR is a git checkout, otherwise checksummed tarball fallback
+  if command -v git >/dev/null 2>&1 && git -C "$QSTATS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     inst_git_out=$(cd "$T/repo" && sh scripts/install.sh --deps-only --dir "$T/mod_git" --qstats-source "$QSTATS_DIR" 2>&1); inst_git_rc=$?
     inst_git_ok="FAIL rc=$inst_git_rc $(printf '%s\n' "$inst_git_out" | head -4)"
     if [ "$inst_git_rc" -eq 0 ] && [ -f "$T/mod_git/qstats/init.q" ] && [ -f "$T/mod_git/qstats/src/load.q" ] && printf '%s\n' "$inst_git_out" | grep -Fq "QPATH="; then
@@ -318,13 +318,33 @@ if [ -f "$T/repo/scripts/install.sh" ] && [ -n "${QSTATS_DIR:-}" ] && [ -d "$QST
 
     # 1b. Full install (without --deps-only) copies core + all present satellite packages and loads via \l
     inst_full_out=$(cd "$T/repo" && sh scripts/install.sh --dir "$T/mod_full" --qstats-source "$QSTATS_DIR" 2>&1); inst_full_rc=$?
-    inst_full_ok="FAIL rc=$inst_full_rc $(printf '%s\n' "$inst_full_out" | head -4)"
-    if [ "$inst_full_rc" -eq 0 ] && [ -f "$T/mod_full/qforecast/q/load.q" ] && [ -f "$T/mod_full/qforecast/sf/q/load.q" ] && [ -f "$T/mod_full/qforecast/hts/q/load.q" ] && [ -f "$T/mod_full/qforecast/mlf/q/load.q" ] && [ -f "$T/mod_full/qforecast/prophet/q/load.q" ]; then
-      inst_full_ok=OK
-    fi
-    check_val "install.sh full install copies core and all satellite packages" "^OK$" "$inst_full_ok"
+  else
+    mkdir -p "$T/ci_src/qstats"
+    cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/ci_src/qstats/"
+    (cd "$T/ci_src" && tar -czf "$T/qstats-ci.tar.gz" qstats)
+    ci_sha=$(sha256_file "$T/qstats-ci.tar.gz")
+    cat <<EOF > "$T/qpkg_inst.json"
+{
+  "name": "qforecast",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "qstats": {
+      "archive_url": "file://$T/qstats-ci.tar.gz",
+      "sha256": "$ci_sha"
+    }
+  }
+}
+EOF
+    inst_full_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_inst.json" sh scripts/install.sh --dir "$T/mod_full" 2>&1); inst_full_rc=$?
+  fi
+  inst_full_ok="FAIL rc=$inst_full_rc $(printf '%s\n' "$inst_full_out" | head -4)"
+  if [ "$inst_full_rc" -eq 0 ] && [ -f "$T/mod_full/qforecast/q/load.q" ] && [ -f "$T/mod_full/qforecast/sf/q/load.q" ] && [ -f "$T/mod_full/qforecast/hts/q/load.q" ] && [ -f "$T/mod_full/qforecast/mlf/q/load.q" ] && [ -f "$T/mod_full/qforecast/prophet/q/load.q" ]; then
+    inst_full_ok=OK
+  fi
+  check_val "install.sh full install copies core and all satellite packages" "^OK$" "$inst_full_ok"
 
-    cat <<EOF > "$T/full_load.q"
+  cat <<EOF > "$T/full_load.q"
 \l $T/mod_full/qforecast/q/load.q
 \l $T/mod_full/qforecast/sf/q/load.q
 \l $T/mod_full/qforecast/hts/q/load.q
@@ -334,11 +354,10 @@ ok:all \`fc\`fcm\`sf\`hts\`mlf\`prophet in key \`;
 -1 \$[ok;"FULL LOAD OK";"FULL LOAD FAIL"];
 exit \$[ok;0;1];
 EOF
-    check_exact "install.sh full install loads core and all satellite packages via \\l" "$T/other" "FULL LOAD OK" \
-      q_clean q "$T/full_load.q" -q
-  fi
+  check_exact "install.sh full install loads core and all satellite packages via \\l" "$T/other" "FULL LOAD OK" \
+    q_clean q "$T/full_load.q" -q
 
-  # 2. Local tarball archive with sha256 verification (pass + checksum mismatch refusal)
+  # 2. Local tarball archive with sha256 verification (pass + checksum mismatch refusal + reordered JSON depth scope)
   mkdir -p "$T/arc_src/qstats"
   cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/arc_src/qstats/"
   (cd "$T/arc_src" && tar -czf "$T/qstats-test.tar.gz" qstats)
@@ -348,22 +367,24 @@ EOF
   cat <<EOF > "$T/qpkg_arc.json"
 {
   "name": "qforecast",
-  "version": "0.1.0",
-  "license": "MIT",
+  "packages": { "qstats": { "archive_url": "file:///bogus.tar.gz", "sha256": "$bad_sha" } },
   "dependencies": {
     "qstats": {
+      "version": "9.9.9",
       "archive_url": "file://$T/qstats-test.tar.gz",
       "sha256": "$good_sha"
     }
-  }
+  },
+  "version": "0.1.0",
+  "license": "MIT"
 }
 EOF
-  inst_arc_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_arc.json" sh scripts/install.sh --deps-only --dir "$T/mod_arc" 2>&1); inst_arc_rc=$?
+  inst_arc_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_arc.json" sh scripts/install.sh --version 0.1.0 --dir "$T/mod_arc" 2>&1); inst_arc_rc=$?
   inst_arc_ok="FAIL rc=$inst_arc_rc $(printf '%s\n' "$inst_arc_out" | head -4)"
-  if [ "$inst_arc_rc" -eq 0 ] && [ -f "$T/mod_arc/qstats/init.q" ] && printf '%s\n' "$inst_arc_out" | grep -Fq "QPATH="; then
+  if [ "$inst_arc_rc" -eq 0 ] && [ -f "$T/mod_arc/qstats/init.q" ] && [ -f "$T/mod_arc/qforecast/q/load.q" ] && printf '%s\n' "$inst_arc_out" | grep -Fq "QPATH="; then
     inst_arc_ok=OK
   fi
-  check_val "install.sh verifies sha256 and unpacks archive" "^OK$" "$inst_arc_ok"
+  check_val "install.sh verifies sha256, scopes nested JSON, and unpacks archive" "^OK$" "$inst_arc_ok"
 
   cat <<EOF > "$T/qpkg_bad.json"
 {
@@ -388,6 +409,28 @@ else
   fail=$((fail+1))
   echo "  FAIL: scripts/install.sh missing (or QSTATS_DIR unset)"
 fi
+
+echo "== multi-thread (-s 2) smoke"
+cat <<'EOF' > "$T/s2_smoke.q"
+\l q/load.q
+\l mlf/q/load.q
+.t.ts:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+.t.ms:(.fc.naive[(enlist `alias)!enlist `m1]; .fc.naive[(enlist `alias)!enlist `m2]);
+.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_s2:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_u:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`threads!(20; 1b)];
+.t.fnms:{.mlf.feature_name[.mlf.expanding_quantile x; 1]} peach 0.99999999 1.0;
+ok:all (
+  2=system "s";
+  .t.sim_s1~.t.sim_s2;
+  not (.t.sim_u`m1)~.t.sim_u`m2;
+  not (.t.fnms 0)~.t.fnms 1
+ );
+-1 $[ok;"S2 SMOKE OK";"S2 SMOKE FAIL"];
+exit $[ok;0;1];
+EOF
+check_exact "-s 2 simulate seeded/unseeded independence and peach _fmt_num" "$T/repo" "S2 SMOKE OK" \
+  q_clean q "$T/s2_smoke.q" -s 2 -q
 
 echo "PACKAGING: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

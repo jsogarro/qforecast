@@ -46,6 +46,10 @@ check_val(){
   if printf '%s\n' "$val" | grep -q -- "$want"; then pass=$((pass+1)); echo "  PASS: $nm"
   else fail=$((fail+1)); echo "  FAIL: $nm"; printf '%s\n' "$val" | head -8 | sed 's/^/        /'; fi
 }
+sha256_file(){
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
 
 mkdir -p "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/other" "$T/repo"
 for d in "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/repo"; do
@@ -212,8 +216,29 @@ EOF
   check_exact "use\`qstats and use\`qforecast work together quietly" "$T/other" "BOTH OK" \
     env QPATH="$T/mod" "$PQ" "$T/both_use.q"
 
-  if [ -f "$W/scripts/install.sh" ] && command -v git >/dev/null 2>&1; then
-    inst_out=$(cd "$W" && sh scripts/install.sh --dir "$T/mod_inst" --qstats-source "$QSTATS_DIR" 2>&1); inst_rc=$?
+  if [ -f "$W/scripts/install.sh" ]; then
+    if command -v git >/dev/null 2>&1 && git -C "$QSTATS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+      inst_out=$(cd "$W" && sh scripts/install.sh --dir "$T/mod_inst" --qstats-source "$QSTATS_DIR" 2>&1); inst_rc=$?
+    else
+      mkdir -p "$T/ci_src/qstats"
+      cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/ci_src/qstats/"
+      (cd "$T/ci_src" && tar -czf "$T/qstats-ci.tar.gz" qstats)
+      ci_sha=$(sha256_file "$T/qstats-ci.tar.gz")
+      cat <<EOF > "$T/qpkg_inst.json"
+{
+  "name": "qforecast",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "qstats": {
+      "archive_url": "file://$T/qstats-ci.tar.gz",
+      "sha256": "$ci_sha"
+    }
+  }
+}
+EOF
+      inst_out=$(cd "$W" && QPKG_JSON="$T/qpkg_inst.json" sh scripts/install.sh --dir "$T/mod_inst" 2>&1); inst_rc=$?
+    fi
     inst_ok="FAIL rc=$inst_rc $(printf '%s\n' "$inst_out" | head -4)"
     [ "$inst_rc" -eq 0 ] && [ -f "$T/mod_inst/qforecast/init.q" ] && [ -f "$T/mod_inst/qforecast/sf/init.q" ] && [ -f "$T/mod_inst/qforecast/hts/init.q" ] && [ -f "$T/mod_inst/qforecast/mlf/init.q" ] && [ -f "$T/mod_inst/qforecast/prophet/init.q" ] && inst_ok=OK
     check_val "install.sh full install populates QPATH for PeachQ use" "^OK$" "$inst_ok"
@@ -281,6 +306,28 @@ else
   fail=$((fail+1))
   echo "  FAIL: test/run_all.q missing"
 fi
+
+echo "== PeachQ multi-thread (-s 2) smoke"
+cat <<'EOF' > "$T/s2_pq.q"
+\l q/load.q
+\l mlf/q/load.q
+.t.ts:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+.t.ms:(.fc.naive[(enlist `alias)!enlist `m1]; .fc.naive[(enlist `alias)!enlist `m2]);
+.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_s2:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_u:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`threads!(20; 1b)];
+.t.fnms:{.mlf.feature_name[.mlf.expanding_quantile x; 1]} peach 0.99999999 1.0;
+ok:all (
+  2=system "s";
+  .t.sim_s1~.t.sim_s2;
+  not (.t.sim_u`m1)~.t.sim_u`m2;
+  not (.t.fnms 0)~.t.fnms 1
+ );
+-1 $[ok;"S2 PQ OK";"S2 PQ FAIL"];
+exit $[ok;0;1];
+EOF
+check_exact "-s 2 simulate seeded/unseeded independence and peach _fmt_num on PeachQ" "$T/repo" "S2 PQ OK" \
+  "$PQ" "$T/s2_pq.q" -s 2
 
 echo "PEACHQ PACKAGING: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

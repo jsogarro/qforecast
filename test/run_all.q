@@ -92,6 +92,8 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
  };
 
 .tst._approx_ok:{[actual;expected;tol]
+  if[not (type tol) in -5 -6 -7 -8 -9h; :0b];
+  if[not (not null tol) and (tol>=0f) and tol<0w; :0b];
   ta:type actual; te:type expected;
   if[(ta in -5 -6 -7 -8 -9h) and te in -5 -6 -7 -8 -9h;
     :.tst._approx_num_atom[actual;expected;tol]];
@@ -101,7 +103,7 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
     :all .tst._approx_num_atom[;;tol]'[actual;expected]];
   if[(0h=ta) and 0h=te;
     if[not (count actual)=count expected; :0b];
-    if[0=count actual; :1b];
+    if[0=count actual; :0b];
     if[not all ((type each actual) in 5 6 7 8 9h) and (type each expected) in 5 6 7 8 9h; :0b];
     :all .tst._approx_ok[;;tol]'[actual;expected]];
   0b
@@ -115,6 +117,12 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 .tst.assert_throws:{[nm;f]
   msg:.tst._throws_msg f;
   .tst._record[nm; .tst._is_invalid_arg_msg msg;
+    $[0=count msg;"(expected signal)";"(unexpected signal: ",msg,")"]]
+ };
+
+.tst.assert_throws_like:{[nm;f;pat]
+  msg:.tst._throws_msg f;
+  .tst._record[nm; (.tst._is_invalid_arg_msg msg) and msg like pat;
     $[0=count msg;"(expected signal)";"(unexpected signal: ",msg,")"]]
  };
 

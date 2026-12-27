@@ -60,18 +60,80 @@ if [ ! -f "$PKG_FILE" ]; then
   exit 1
 fi
 
-# Extract a string field from the "qstats" object inside qpkg.json.
+# Extract a string field from the "qstats" object inside top-level "dependencies" in qpkg.json.
 qstats_field() {
   awk -v k="$1" '
-    /"qstats"[ \t]*:/ { in_q = 1 }
-    in_q && match($0, "\"" k "\"[ \t]*:[ \t]*\"[^\"]*\"") {
-      s = substr($0, RSTART, RLENGTH)
-      sub(/^[^:]*:[ \t]*"/, "", s)
-      sub(/"$/, "", s)
-      print s
-      exit 0
+    {
+      n = length($0); i = 1
+      while (i <= n) {
+        c = substr($0, i, 1)
+        if (c == "\"") {
+          j = i + 1
+          while (j <= n) {
+            ch = substr($0, j, 1)
+            if (ch == "\\") { j += 2; continue }
+            if (ch == "\"") break
+            j++
+          }
+          tok = substr($0, i + 1, j - i - 1)
+          i = j + 1
+          if (want_val) { print tok; exit 0 }
+          if (depth == 1 && tok == "dependencies") { pend_deps = 1 }
+          else if (in_deps && depth == 2 && tok == "qstats") { pend_qs = 1 }
+          else if (in_qs && depth == 3 && tok == k) { pend_k = 1 }
+          continue
+        }
+        if (c == " " || c == "\t" || c == "\r") { i++; continue }
+        if (pend_deps == 1) { pend_deps = (c == ":") ? 2 : 0 }
+        else if (pend_deps == 2) { pend_deps = 0; if (c == "{") { depth++; in_deps = 1; i++; continue } }
+        if (pend_qs == 1) { pend_qs = (c == ":") ? 2 : 0 }
+        else if (pend_qs == 2) { pend_qs = 0; if (c == "{") { depth++; in_qs = 1; i++; continue } }
+        if (pend_k == 1) { if (c == ":") { want_val = 1 }; pend_k = 0; i++; continue }
+        if (want_val) { want_val = 0 }
+        if (c == "{") depth++
+        else if (c == "}") {
+          if (in_qs && depth == 3) in_qs = 0
+          if (in_deps && depth == 2) in_deps = 0
+          depth--
+        }
+        i++
+      }
     }
-    in_q && /\}/ { exit 0 }
+  ' "$PKG_FILE"
+}
+
+top_version() {
+  awk '
+    {
+      n = length($0); i = 1
+      while (i <= n) {
+        c = substr($0, i, 1)
+        if (c == "\"") {
+          j = i + 1
+          while (j <= n) {
+            ch = substr($0, j, 1)
+            if (ch == "\\") { j += 2; continue }
+            if (ch == "\"") break
+            j++
+          }
+          tok = substr($0, i + 1, j - i - 1)
+          i = j + 1
+          if (want_val) { print tok; exit 0 }
+          if (depth == 1 && tok == "version") { expect_colon = 1 }
+          continue
+        }
+        if (c == " " || c == "\t" || c == "\r") { i++; continue }
+        if (expect_colon) {
+          if (c == ":") { want_val = 1 }
+          expect_colon = 0
+          i++; continue
+        }
+        if (want_val) { want_val = 0 }
+        if (c == "{") depth++
+        else if (c == "}") depth--
+        i++
+      }
+    }
   ' "$PKG_FILE"
 }
 
@@ -165,7 +227,7 @@ fi
 
 if [ "$DEPS_ONLY" -eq 0 ]; then
   if [ -n "$VERSION_ARG" ]; then
-    pkg_ver=$(awk 'match($0, /"version"[ \t]*:[ \t]*"[^"]*"/) { s=substr($0, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*"/, "", s); sub(/"$/, "", s); print s; exit 0 }' "$PKG_FILE")
+    pkg_ver=$(top_version)
     if [ "$VERSION_ARG" != "$pkg_ver" ]; then
       echo "requested version $VERSION_ARG does not match local qpkg.json version $pkg_ver" >&2
       exit 1

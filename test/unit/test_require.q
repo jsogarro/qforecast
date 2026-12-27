@@ -73,6 +73,12 @@ if[@[{value `.dist.qnorm;1b};::;{0b}];
 .tst.assert_equal["assert_approx rejects 0w vs 0n"; .tst._approx_ok[0w; 0n; 1e-12]; 0b];
 .tst.assert_equal["assert_approx matches 2D numeric matrices"; .tst._approx_ok[(1 2f; 3 4f); (1 2f; 3 4f); 1e-12]; 1b];
 .tst.assert_equal["assert_approx rejects 2D matrix with 0n mismatch"; .tst._approx_ok[(1 0nf; 3 4f); (1 2f; 3 4f); 1e-12]; 0b];
+.tst.assert_equal["assert_approx rejects infinite tol 0w"; .tst._approx_ok[1f; 100f; 0w]; 0b];
+.tst.assert_equal["assert_approx rejects negative tol"; .tst._approx_ok[1f; 1f; -1e-12]; 0b];
+.tst.assert_equal["assert_approx rejects null tol"; .tst._approx_ok[1f; 1f; 0n]; 0b];
+.tst.assert_equal["assert_approx rejects untyped empty ()"; .tst._approx_ok[(); (); 1e-12]; 0b];
+.tst.assert_throws_like["assert_throws_like matches specific invalid_arg message";
+  {.fc.validate[0b; "specific guard token"]}; "*specific guard token*"];
 
 / _dep_present qlearn and unknown dep branches + q/load.q "ref"-only and "pinned" fallbacks
 .tst.assert_equal["_dep_present qlearn false when .ql absent";

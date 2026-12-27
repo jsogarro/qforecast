@@ -46,8 +46,16 @@
  };
 
 .ex.approx:{[a;b;tol]
-  d:abs a-b;
-  (not any null a) and (not any null b) and (not any null d) and all tol>d
+  if[not (type tol) in -5 -6 -7 -8 -9h; :0b];
+  if[not (not null tol) and (tol>=0f) and tol<0w; :0b];
+  ta:type a; tb:type b;
+  ok_s:(ta in -5 -6 -7 -8 -9h) and tb in -5 -6 -7 -8 -9h;
+  ok_v:(ta in 5 6 7 8 9h) and (tb in 5 6 7 8 9h) and (0<count a) and (count a)=count b;
+  if[not ok_s or ok_v; :0b];
+  af:`float$a; bf:`float$b;
+  if[(any null af) or (any null bf) or (any 0w=abs af) or any 0w=abs bf; :0b];
+  d:abs af-bf;
+  (not any null d) and all tol>d
  };
 
 / .fc.validate
@@ -59,6 +67,8 @@
 .ex.check["need"; .fc.need[`.fc.panel; "example check"]; 1b];
 .ex.check["register"; .fc.register[`ex; `demo_ctor; `.fc.validate; {[o] o}]; 1b];
 .ex.check["register call"; .ex.demo_ctor[(enlist `k)!enlist 1]; (enlist `k)!enlist 1];
+.fc._registry:(enlist `.ex.demo_ctor) _ .fc._registry;
+![`.ex; (); 0b; enlist `demo_ctor];
 
 / .fc.step
 .ex.check["step"; .fc.step[2020.01.31; `month; 0 1 2]; 2020.01.31 2020.02.29 2020.03.31];
@@ -268,6 +278,16 @@ if[.fc.has `.dist.qnorm;
   .ex.check["sf window_average conformal cols";
     cols .ex.sf_wa_ci;
     `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
+  .ex.sf_mix_pi:.fc.forecast[
+    (.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; .ex.sf_ci)]);
+    .ex.t6; 2; (enlist `level)!enlist 80 95];
+  .ex.check["sf mixed analytic + model prediction_intervals cols";
+    cols .ex.sf_mix_pi;
+    `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
+  .ex.check["sf mixed analytic rwd_lo_80 matches standalone";
+    .ex.approx[.ex.sf_mix_pi`rwd_lo_80; (.ex.sf_res`forecast)`rwd_lo_80; 1e-12]; 1b];
+  .ex.check["sf mixed conformal window_average_lo_80 matches standalone";
+    .ex.approx[.ex.sf_mix_pi`window_average_lo_80; .ex.sf_wa_ci`window_average_lo_80; 1e-12]; 1b];
  ];
 
 / Forecast metrics (.fcm.*) and .fc.evaluate
@@ -443,7 +463,7 @@ if[.fc.has `.dist.qnorm;
 .ex.pfml[`params]:`k`m`delta!(.ex.pigl`k; .ex.pigl`m; (count .ex.pfml`changepoints_t)#0f);
 .ex.pl_out:.prophet.predict_trend[.ex.pfml; flip `ds`cap`floor!(2020.01.01 2020.01.10; 40 44.5; 5 6.8)];
 .ex.check["prophet.predict_trend logistic bounds";
-  (not any null .ex.pl_out) and all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 1b];
+  $[2=count .ex.pl_out; (not any null .ex.pl_out) and all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 0b]; 1b];
 
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
