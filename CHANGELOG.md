@@ -2,6 +2,14 @@
 
 All notable changes to qforecast are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Data contract and time-major panel module (`q/panel.q`): `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, and `.fc.from_ref_names`.
+- Reference fixture generator (`test/reference/gen_core.py`, `test/reference/requirements.lock`, `test/reference/panel.json`), tie-out tests (`test/tieout/test_panel.q`), and unit tests (`test/unit/test_panel.q`).
+- API reference (`docs/api-reference.md`), user guide (`docs/user-guide.md`), and runnable examples (`examples/run_examples.q`).
+
 ## [0.1.0] - 2026-12-26
 
 ### Added
