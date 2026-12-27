@@ -188,6 +188,7 @@ r`Y                                           / aggregated series with y and tem
 .hts.is_strictly_hierarchical[r`S; r`tags]    / 1b
 .hts.from_dense[.hts.smatrix r`S; (r`S)`ids]  / exact round-trip of S
 ```
+
 ## Simulation, Scale, and On-Disk Panels
 
 ### Path Simulation (`.fc.simulate`)
