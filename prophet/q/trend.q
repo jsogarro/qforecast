@@ -74,7 +74,7 @@
     :enlist cp];
   if[(type cp) in 12 14h;
     .fc.validate[not any null cp; "changepoints must not contain nulls"];
-    :cp];
+    :asc cp];
   .fc.validate[0b; "changepoints must be a date or timestamp vector"];
   0#0Np
  };
@@ -243,7 +243,7 @@
   hds:h`ds;
   hts:`timestamp$hds;
   cp:$[m`specified_changepoints;
-    [c:m`changepoints;
+    [c:asc m`changepoints;
      if[0<count c;
        cts:`timestamp$c;
        .fc.validate[((min cts)>=min hts) and (max cts)<=max hts;
@@ -258,7 +258,7 @@
         sel]];
      hs:$[-9h=type cr; `long$floor (count sub_ds)*cr; count sub_ds];
      ncp:m`n_changepoints;
-     if[(ncp+1)>hs; ncp:hs-1];
+     if[(ncp+1)>hs; ncp:0|hs-1];
      m[`n_changepoints]:ncp;
      $[ncp>0;
        [step:(`float$hs-1)%ncp;
@@ -278,20 +278,24 @@
   .fc.validate[(-11h=type g) and g in `linear`logistic`flat; "growth must be `linear, `logistic, or `flat"];
   .fc.validate[(98h=type df) and 0<count df; "df must be a non-empty unkeyed table"];
   .fc.validate[all `ds`t`y_scaled in cols df; "df must contain ds, t, and y_scaled columns"];
-  if[g~`flat; :`k`m!(0f; avg `float$df`y_scaled)];
-  ds:df`ds; tv:`float$df`t; ys:`float$df`y_scaled;
+  ys:`float$df`y_scaled;
+  ok:where not null ys;
+  .fc.validate[0<count ok; "df must contain non-null y_scaled values"];
+  if[g~`flat; :`k`m!(0f; avg ys ok)];
+  .fc.validate[1<count ok; "at least 2 non-null observations required for growth initialization"];
+  ds:(df`ds) ok; tv:(`float$df`t) ok; yv:ys ok;
   i0:first where ds=min ds;
   i1:first where ds=max ds;
   span:tv[i1]-tv i0;
   .fc.validate[span>0f; "time span must be positive for growth initialization"];
   if[g~`linear;
-    k:(ys[i1]-ys i0)%span;
-    :`k`m!(k; ys[i0]-k*tv i0)];
+    k:(yv[i1]-yv i0)%span;
+    :`k`m!(k; yv[i0]-k*tv i0)];
   .fc.validate[`cap_scaled in cols df; "df must contain cap_scaled for logistic growth initialization"];
-  cs:`float$df`cap_scaled;
+  cs:(`float$df`cap_scaled) ok;
   c0:cs i0; c1:cs i1;
-  y0:(0.01*c0)|(0.99*c0)&ys i0;
-  y1:(0.01*c1)|(0.99*c1)&ys i1;
+  y0:(0.01*c0)|(0.99*c0)&yv i0;
+  y1:(0.01*c1)|(0.99*c1)&yv i1;
   r0:c0%y0; r1:c1%y1;
   if[0.01>=abs r0-r1; r0:1.05*r0];
   l0:log r0-1f; l1:log r1-1f;
@@ -342,15 +346,14 @@
   .fc.validate[(count dv)=count cp; "deltas and changepoints_t must have the same length"];
   kf:`float$k; mf:`float$m;
   if[0=count cp; :cv%1f+exp neg kf*tv-mf];
+  if[not cp~asc cp; p:iasc cp; cp:cp p; dv:dv p];
   k_cum:kf,kf+sums dv;
   r:1f-(-1_k_cum)%1_k_cum;
   gsum:{[mf;s;tr] s+(tr[0]-mf+s)*tr 1}[mf]\[0f; flip (cp;r)];
   gammas:(cp-mf+0f,-1_gsum)*r;
-  if[not cp~asc cp; p:iasc cp; cp:cp p; dv:dv p; gammas:gammas p];
   ix:1+cp bin tv;
-  ck:kf,kf+sums dv;
   cm:mf,mf+sums gammas;
-  cv%1f+exp neg (ck ix)*tv-cm ix
+  cv%1f+exp neg (k_cum ix)*tv-cm ix
  };
 
 .prophet.flat_trend:{[t;m]

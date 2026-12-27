@@ -120,7 +120,17 @@
 .tst.assert_equal["empty explicit changepoints uses dummy [0]"; .tptu.mz2`changepoints_t; enlist 0f];
 
 .tptu.mz3:.prophet._changepoints[(.prophet._setup[.prophet.model[(enlist `changepoint_range)!enlist 0f]; .tptu.t20; 1b])`model];
+.tst.assert_equal["changepoint_range:0 sets n_changepoints to 0"; .tptu.mz3`n_changepoints; 0];
+.tst.assert_equal["changepoint_range:0 gives empty changepoints"; count .tptu.mz3`changepoints; 0];
 .tst.assert_equal["changepoint_range:0 gives empty changepoints and dummy [0]"; .tptu.mz3`changepoints_t; enlist 0f];
+
+/ Unsorted user changepoints stay sorted and aligned with changepoints_t
+.tptu.muns:.prophet._changepoints[(.prophet._setup[
+  .prophet.model[(enlist `changepoints)!enlist 2020.01.15 2020.01.05]; .tptu.t20; 1b])`model];
+.tst.assert_equal["unsorted explicit changepoints are sorted ascending";
+  .tptu.muns`changepoints; 2020.01.05 2020.01.15];
+.tst.assert_approx["unsorted explicit changepoints aligned with changepoints_t";
+  .tptu.muns`changepoints_t; 4 14%19f; 1e-12];
 
 / changepoint_range as a (start; end) pair: valid overlap and non-overlapping rejection
 .tptu.mrng:.prophet._changepoints[(.prophet._setup[
@@ -199,6 +209,22 @@
 .tst.assert_approx["const y flat absmax init k,m"; (.prophet._init_growth[.tptu.sfa`model;.tptu.sfa`df])`k`m; 0 1f; 1e-12];
 .tst.assert_approx["const y flat minmax init k,m"; (.prophet._init_growth[.tptu.sfm`model;.tptu.sfm`df])`k`m; 0 0f; 1e-12];
 
+/ _init_growth ignores leading and trailing null y rows
+.tptu.tnull:([] ds:2020.01.01+til 6; y:0n 10 12 14 16 0nf);
+.tptu.snull:.prophet._setup[.prophet.model[()!()]; .tptu.tnull; 1b];
+.tptu.ign:.prophet._init_growth[.tptu.snull`model; .tptu.snull`df];
+.tst.assert_approx["_init_growth linear with leading/trailing null y computes finite k,m";
+  .tptu.ign`k`m; (0.375%0.6; 0.625-(0.375%0.6)*0.2); 1e-12];
+.tptu.tnull1:([] ds:2020.01.01+til 3; y:0n 10 0nf);
+.tptu.snull1:.prophet._setup[.prophet.model[()!()]; .tptu.tnull1; 1b];
+.tst.assert_throws["_init_growth linear rejects fewer than 2 non-null y rows";
+  {.prophet._init_growth[.tptu.snull1`model; .tptu.snull1`df]}];
+.tptu.snullf:.prophet._setup[.prophet.model[(enlist `growth)!enlist `flat]; .tptu.tnull1; 1b];
+.tst.assert_approx["_init_growth flat accepts single non-null y row";
+  (.prophet._init_growth[.tptu.snullf`model; .tptu.snullf`df])`k`m; 0 1f; 1e-12];
+.tst.assert_throws["_init_growth flat rejects all-null y_scaled";
+  {.prophet._init_growth[`flat; ([] ds:2020.01.01 2020.01.02; t:0 1f; y_scaled:0n 0nf)]}];
+
 / Unsorted input is sorted by ds ascending; identical ds rejected; inf y rejected
 .tptu.tuns:reverse .tptu.t20;
 .tptu.suns:.prophet._setup[.prophet.model[()!()]; .tptu.tuns; 1b];
@@ -240,6 +266,12 @@
 .tptu.lcont:.prophet.piecewise_logistic[(0.3-1e-9; 0.3; 0.7-1e-9; 0.7); 10f; 0.8 -0.4; 1.5; 0.5; 0.3 0.7];
 .tst.assert["piecewise_logistic continuous at changepoints";
   (1e-7>abs .tptu.lcont[0]-.tptu.lcont 1) and 1e-7>abs .tptu.lcont[2]-.tptu.lcont 3];
+.tst.assert_approx["piecewise_logistic unsorted changepoints match sorted";
+  .prophet.piecewise_logistic[0 0.25 0.5 0.75 1f; 10f; -0.4 0.8; 1.5; 0.5; 0.7 0.3];
+  .prophet.piecewise_logistic[0 0.25 0.5 0.75 1f; 10f; 0.8 -0.4; 1.5; 0.5; 0.3 0.7]; 1e-12];
+.tptu.lucont:.prophet.piecewise_logistic[(0.3-1e-9; 0.3; 0.7-1e-9; 0.7); 10f; -0.4 0.8; 1.5; 0.5; 0.7 0.3];
+.tst.assert_approx["piecewise_logistic unsorted continuous at changepoints";
+  .tptu.lucont 0 2; .tptu.lucont 1 3; 1e-7];
 .tst.assert_throws["piecewise_logistic rejects cap length mismatch";
   {.prophet.piecewise_logistic[0 0.5 1f; 10 10f; 0#0f; 1f; 0f; 0#0f]}];
 .tst.assert_throws["piecewise_logistic rejects mismatched deltas/changepoints_t";
