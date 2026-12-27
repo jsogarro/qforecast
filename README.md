@@ -32,11 +32,11 @@ export QPATH="$HOME/q/mod"
 ```
 
 ```q
-fc:use`qforecast
-sf:use`qforecast.sf
-hts:use`qforecast.hts
-mlf:use`qforecast.mlf
-p:use`qforecast.prophet
+fc:use`qforecast          / exports `fc`fcm!(.fc;.fcm) -> call fc.fc.forecast, fc.fcm.mae
+sf:use`qforecast.sf       / exports .sf directly -> call sf.rwd
+hts:use`qforecast.hts     / exports .hts directly -> call hts.reconcile
+mlf:use`qforecast.mlf     / exports .mlf directly -> call mlf.preprocess
+p:use`qforecast.prophet   / exports .prophet directly -> call p.model
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -196,6 +196,7 @@ Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `p
 - Point forecasts with conformal-only intervals (through `.fc.conformal`) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
 
 ```q
+\l q/load.q
 \l sf/q/load.q
 t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 14 18 20f);
 ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)!enlist 5f]);
@@ -208,6 +209,7 @@ ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)
 `qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, tests strict hierarchy structure, and reconciles base forecasts with single-level methods (`.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`) via `.hts.reconcile`:
 
 ```q
+\l q/load.q
 \l hts/q/load.q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
 r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
@@ -235,6 +237,7 @@ recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportio
 - Preprocessing table: `.mlf.forecaster`, `.mlf.preprocess` (date features, static feature validation, `dropna`, `keep_last_n`, optional `return_state:1b`)
 
 ```q
+\l q/load.q
 \l mlf/q/load.q
 ctx:`y`X!(10 20 30 40 50f; (enlist `p)!enlist `A`B`A`B`A);
 sp:.mlf.combine[.mlf.rolling_max[3; ()!()]; .mlf.rolling_min[3; ()!()]; `sub];
@@ -253,6 +256,7 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling and changepoint selection, and trend evaluation functions (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`):
 
 ```q
+\l q/load.q
 \l prophet/q/load.q
 m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `absmax; 3)];
 .prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]            / 1 2 3.5

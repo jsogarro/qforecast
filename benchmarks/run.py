@@ -48,6 +48,12 @@ def run_benchmarks(
     h: int,
     n_jobs: int,
 ) -> pd.DataFrame:
+    df_warm = _make_df(16, max(24, n_obs))
+    for model in (Naive(), SeasonalNaive(season_length=12)):
+        _bench_one(df=df_warm, model=model, h=h, n_jobs=n_jobs)
+    del df_warm
+    gc.collect()
+
     rows: list[dict[str, object]] = []
     for n_series in ns:
         df = _make_df(n_series, n_obs)

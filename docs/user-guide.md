@@ -1,4 +1,8 @@
-# User Guide: Data Contract and Panel
+# qforecast User Guide
+
+## Loading Modules
+
+Load qforecast via `\l q/load.q` (followed by any satellite loader such as `\l sf/q/load.q`) on kdb+ 4.1 and PeachQ, or via `use` on PeachQ / KDB-X. Note that ``fc:use`qforecast`` exports a two-namespace dictionary `` `fc`fcm!(.fc;.fcm) `` (so call `fc.fc.forecast` and `fc.fcm.mae`), whereas every satellite package exports its namespace directly (`sf.rwd`, `hts.reconcile`, `mlf.preprocess`, `p.model`).
 
 ## Long Table Contract
 
@@ -164,6 +168,7 @@ Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:
   - Pass a `.fc.conformal` specification via `opts`intervals` to compute prediction intervals for these models.
 
 ```q
+\l q/load.q
 \l sf/q/load.q
 t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
 ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]);
@@ -181,6 +186,7 @@ Load `qforecast.hts` via `\l hts/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``h
 - **Strictness check (`.hts.is_strictly_hierarchical[S;tags]`)**: returns `1b` for strict trees and multi-root forests where each non-root node has a single parent, and `0b` for grouped structures with crossing attributes.
 
 ```q
+\l q/load.q
 \l hts/q/load.q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f; temp:15 18 22 19f);
 r:.hts.aggregate[t; (`Country; `Country`Region; `Country`Region`City); (enlist `exog_vars)!enlist (enlist `temp)!enlist `mean];
@@ -258,6 +264,7 @@ Load `qforecast.mlf` via `\l mlf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``m
 - **Partitioned lookup**: `.mlf.lookup_lag[partition_by]` looks up the target observed `lag` occurrences earlier within each bucket defined by one or more dynamic `partition_by` columns. Pass partition columns in `ctx` (under `X` or as top-level keys) during batch evaluation and in `fctx` during updates; unseen buckets yield `0n`, and missing partition columns signal `invalid_arg`.
 
 ```q
+\l q/load.q
 \l mlf/q/load.q
 ctx:`y`X!(10 20 30 40 50f; (enlist `p)!enlist `A`B`A`B`A);
 sp:.mlf.rolling_mean[3; ()!()];
@@ -328,6 +335,7 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 - **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables and rescales to the original target scale.
 
 ```q
+\l q/load.q
 \l prophet/q/load.q
 m:.prophet.model[`growth`scaling`changepoint_range!(`linear; `minmax; 2020.01.03 2020.01.08)];
 t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
