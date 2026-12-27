@@ -31366,8 +31366,8 @@
       ],
       "key_cols": [
         "Total",
-        "GroupA",
-        "GroupB"
+        "GroupB",
+        "GroupA"
       ],
       "exog_vars": null,
       "input": {

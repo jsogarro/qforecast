@@ -189,6 +189,25 @@ r`Y                                           / aggregated series with y and tem
 .hts.from_dense[.hts.smatrix r`S; (r`S)`ids]  / exact round-trip of S
 ```
 
+### Single-Level Reconciliation and Driver (`.hts.reconcile`)
+
+Once base forecasts are produced for every series in ``S`ids`` (for example from `.fc.forecast`), pass one or more reconciler specifications to `.hts.reconcile[yhat;S;tags;reconcilers;opts]`:
+
+- **`.hts.bottom_up[]`**: aggregates bottom-level base forecasts through `S` without requiring historical observations (`fitted`); supports both strict hierarchies and grouped structures.
+- **`.hts.top_down[opts]`**: disaggregates top-level forecasts down a strictly hierarchical tree using `method` in `` `forecast_proportions `` (level-by-level ratios of base forecasts, falling back to equal splits when a sibling sum has magnitude below `1e-8`; no `fitted` needed), `` `average_proportions `` (mean of period-by-period `y_bottom / y_top`; needs `fitted`), or `` `proportion_averages `` (`avg(y_bottom) / avg(y_top)`; needs `fitted`).
+- **`.hts.middle_out[opts]`**: anchors base forecasts at `middle_level`, sums upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down (`top_down_method`). Requires a strictly hierarchical structure and `middle_level in key tags`.
+
+`.hts.reconcile` aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
+
+```q
+yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
+recs:(.hts.bottom_up[];
+  .hts.top_down[(enlist `method)!enlist `forecast_proportions];
+  .hts.top_down[(enlist `method)!enlist `average_proportions];
+  .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `proportion_averages)]);
+.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
+```
+
 ## Simulation, Scale, and On-Disk Panels
 
 ### Path Simulation (`.fc.simulate`)

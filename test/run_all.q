@@ -151,7 +151,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 
 .tst._load_file each (
   "test/tieout/test_hts_aggregate.q";
-  "test/unit/test_hts_aggregate.q");
+  "test/unit/test_hts_aggregate.q";
+  "test/tieout/test_hts_single.q";
+  "test/unit/test_hts_single.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 

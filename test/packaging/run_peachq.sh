@@ -101,12 +101,20 @@ cat <<'EOF' > "$T/use_hts_smoke.q"
   m2:use`qforecast.hts;
   ht:([] Country:`A`A; State:`S1`S2; ds:2021.01.01 2021.01.01; y:10 20f);
   hr:.t.hts.aggregate[ht; (enlist `Country; `Country`State); ()!()];
+  yh:([] id:(hr`S)`ids; ds:3#2021.02.01; m:35 12 18f);
+  rec:.t.hts.reconcile[yh; hr`S; hr`tags;
+    (.t.hts.bottom_up[]; .t.hts.top_down[(enlist `method)!enlist `forecast_proportions];
+     .t.hts.middle_out[`middle_level`top_down_method!(`Country; `average_proportions)]);
+    (enlist `fitted)!enlist hr`Y];
   ok:all (
     m~m2;
     (asc key m)~asc key .hts;
     `Y`S`tags~key hr;
     1b~.t.hts.is_strictly_hierarchical[hr`S; hr`tags];
     (hr`S)~.t.hts.from_dense[.t.hts.smatrix hr`S; (hr`S)`ids];
+    30 12 18f~rec`m_bottom_up;
+    all 1e-12>abs (rec`m_top_down_forecast_proportions)-35 14 21f;
+    all 1e-12>abs (rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE HTS OK";"USE HTS FAIL"];

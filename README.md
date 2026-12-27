@@ -9,7 +9,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.evaluate`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`, `.fc.simulate` |
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
-| `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical` |
+| `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
 
 ## Installation
 
@@ -197,9 +197,9 @@ ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)
 .fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; t; 2; ()!()]
 ```
 
-## Hierarchical Aggregation and Summing Structure (`.hts`)
+## Hierarchical Aggregation and Reconciliation (`.hts`)
 
-`qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, and tests strict hierarchy structure:
+`qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, tests strict hierarchy structure, and reconciles base forecasts with single-level methods (`.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`) via `.hts.reconcile`:
 
 ```q
 \l hts/q/load.q
@@ -211,6 +211,10 @@ r`tags                                             / level name -> sorted series
 .hts.smatrix r`S                                   / dense 7 x 4 float 0/1 summing matrix
 .hts.from_dense[.hts.smatrix r`S; (r`S)`ids]       / round-trip back to S
 .hts.is_strictly_hierarchical[r`S; r`tags]         / 1b
+yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
+recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportions];
+  .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]);
+.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
 ```
 
 ## Dependency Checks and Capability Registry

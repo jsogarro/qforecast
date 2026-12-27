@@ -15,7 +15,19 @@ from typing import Any
 import hierarchicalforecast
 import numpy as np
 import pandas as pd
+import statsforecast
+from hierarchicalforecast.core import HierarchicalReconciliation
+from hierarchicalforecast.methods import (
+    BottomUp,
+    BottomUpSparse,
+    MiddleOut,
+    MiddleOutSparse,
+    TopDown,
+    TopDownSparse,
+)
 from hierarchicalforecast.utils import aggregate, is_strictly_hierarchical
+from statsforecast import StatsForecast
+from statsforecast.models import AutoETS, Naive
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -377,8 +389,357 @@ def gen_hts_aggregate() -> dict[str, Any]:
     return data
 
 
+def _reconciler_specs_strict(middle_level: str) -> list[dict[str, Any]]:
+    ml_clean = middle_level.replace("/", "_").replace("-", "_").replace(" ", "_")
+    return [
+        {
+            "name": "bottom_up",
+            "method": "bottom_up",
+            "opts": {},
+            "dense": BottomUp(),
+            "sparse": BottomUpSparse(),
+        },
+        {
+            "name": "top_down_forecast_proportions",
+            "method": "top_down",
+            "opts": {"method": "forecast_proportions"},
+            "dense": TopDown(method="forecast_proportions"),
+            "sparse": TopDownSparse(method="forecast_proportions"),
+        },
+        {
+            "name": "top_down_average_proportions",
+            "method": "top_down",
+            "opts": {"method": "average_proportions"},
+            "dense": TopDown(method="average_proportions"),
+            "sparse": TopDownSparse(method="average_proportions"),
+        },
+        {
+            "name": "top_down_proportion_averages",
+            "method": "top_down",
+            "opts": {"method": "proportion_averages"},
+            "dense": TopDown(method="proportion_averages"),
+            "sparse": TopDownSparse(method="proportion_averages"),
+        },
+        {
+            "name": f"middle_out_{ml_clean}_forecast_proportions",
+            "method": "middle_out",
+            "opts": {"middle_level": middle_level, "top_down_method": "forecast_proportions"},
+            "dense": MiddleOut(middle_level=middle_level, top_down_method="forecast_proportions"),
+            "sparse": MiddleOutSparse(middle_level=middle_level, top_down_method="forecast_proportions"),
+        },
+        {
+            "name": f"middle_out_{ml_clean}_average_proportions",
+            "method": "middle_out",
+            "opts": {"middle_level": middle_level, "top_down_method": "average_proportions"},
+            "dense": MiddleOut(middle_level=middle_level, top_down_method="average_proportions"),
+            "sparse": MiddleOutSparse(middle_level=middle_level, top_down_method="average_proportions"),
+        },
+        {
+            "name": f"middle_out_{ml_clean}_proportion_averages",
+            "method": "middle_out",
+            "opts": {"middle_level": middle_level, "top_down_method": "proportion_averages"},
+            "dense": MiddleOut(middle_level=middle_level, top_down_method="proportion_averages"),
+            "sparse": MiddleOutSparse(middle_level=middle_level, top_down_method="proportion_averages"),
+        },
+    ]
+
+
+def _run_single_case(
+    name: str,
+    hier: tuple[pd.DataFrame | None, pd.DataFrame, Any, dict[str, np.ndarray]],
+    Y_hat_df: pd.DataFrame,
+    rec_specs: list[dict[str, Any]],
+    *,
+    check_sparse: bool = True,
+) -> dict[str, Any]:
+    Y_df, S_df, S_sp, tags = hier
+    with_fitted = Y_df is not None
+    dense_recs = [spec["dense"] for spec in rec_specs]
+    hrec_d = HierarchicalReconciliation(reconcilers=dense_recs)
+    reconciled_d = hrec_d.reconcile(
+        Y_hat_df=Y_hat_df,
+        S_df=S_df,
+        tags=tags,
+        Y_df=Y_df,
+    )
+
+    if check_sparse:
+        sparse_recs = [spec["sparse"] for spec in rec_specs]
+        hrec_s = HierarchicalReconciliation(reconcilers=sparse_recs)
+        reconciled_s = hrec_s.reconcile(
+            Y_hat_df=Y_hat_df,
+            S_df=S_sp,
+            tags=tags,
+            Y_df=Y_df,
+        )
+        if len(reconciled_d.columns) != len(reconciled_s.columns):
+            raise AssertionError(f"dense/sparse col count mismatch in {name}")
+        for cd, cs in zip(reconciled_d.columns, reconciled_s.columns, strict=True):
+            if cd in ("unique_id", "ds"):
+                if not (reconciled_d[cd].to_numpy() == reconciled_s[cs].to_numpy()).all():
+                    raise AssertionError(f"dense/sparse key mismatch on {cd} in {name}")
+            else:
+                diff = float(
+                    np.max(np.abs(reconciled_d[cd].to_numpy() - reconciled_s[cs].to_numpy()))
+                )
+                if diff > 1e-10:
+                    raise AssertionError(
+                        f"dense/sparse value mismatch on {cd} vs {cs} in {name}: {diff}"
+                    )
+
+    base_cols = [str(c) for c in Y_hat_df.columns]
+    model_cols = [
+        c
+        for c in base_cols
+        if c not in ("unique_id", "ds", "y")
+        and not ("-lo-" in c or "-hi-" in c or "-median" in c)
+    ]
+
+    # Map Python's <model>/<ReconcilerName> columns to q's <model>_<reconciler> columns
+    py_rec_cols = [str(c) for c in reconciled_d.columns[len(base_cols) :]]
+    q_rec_cols = [f"{m}_{spec['name']}" for spec in rec_specs for m in model_cols]
+    if len(py_rec_cols) != len(q_rec_cols):
+        raise AssertionError(
+            f"reconciled column count mismatch in {name}: {py_rec_cols} vs {q_rec_cols}"
+        )
+    rename_map = dict(zip(py_rec_cols, q_rec_cols, strict=True))
+    reconciled_q = reconciled_d.rename(columns=rename_map)
+
+    S_mat = S_df.iloc[:, 1:].to_numpy(dtype=np.float64)
+    n_series, n_bottom = S_mat.shape
+    for col in q_rec_cols:
+        mat = reconciled_q[col].to_numpy(dtype=np.float64).reshape(n_series, -1)
+        coh_err = float(np.max(np.abs(mat - S_mat @ mat[n_series - n_bottom :])))
+        if coh_err > 1e-9:
+            raise AssertionError(
+                f"Reference fixture incoherent on {name}.{col}: {coh_err}"
+            )
+
+    tag_levels = list(tags.keys())
+    tags_out = {k: [str(u) for u in tags[k].tolist()] for k in tag_levels}
+
+    return {
+        "name": name,
+        "models": model_cols,
+        "with_fitted": with_fitted,
+        "reconcilers": [
+            {"name": spec["name"], "method": spec["method"], "opts": spec["opts"]}
+            for spec in rec_specs
+        ],
+        "S": _extract_s_struct(S_df),
+        "tag_levels": tag_levels,
+        "tags": tags_out,
+        "Y": _serialize_df(Y_df, str_cols={"unique_id"}, date_cols={"ds"}) if Y_df is not None else None,
+        "Y_hat": _serialize_df(Y_hat_df, str_cols={"unique_id"}, date_cols={"ds"}),
+        "reconciled": _serialize_df(reconciled_q, str_cols={"unique_id"}, date_cols={"ds"}),
+    }
+
+
+def gen_hts_single() -> dict[str, Any]:
+    """Generate reference fixtures for Wave H2 (single-level methods and driver)."""
+    cases: list[dict[str, Any]] = []
+
+    # 1. strict_3level: 1 total, 3 regions, 9 cities (60 monthly points, h=6), Naive + AutoETS(12)
+    df_strict, spec_strict = _make_strict_3level(n_periods=60, with_exog=False)
+    Y_s, S_s, tags_s = aggregate(df=df_strict, spec=spec_strict, sparse_s=False)
+    _, S_s_sp, _ = aggregate(df=df_strict, spec=spec_strict, sparse_s=True)
+    sf_s = StatsForecast(models=[Naive(), AutoETS(season_length=12)], freq="MS", n_jobs=1)
+    Y_hat_s = sf_s.forecast(df=Y_s, h=6, level=[80])
+    cases.append(
+        _run_single_case(
+            name="strict_3level",
+            hier=(Y_s, S_s, S_s_sp, tags_s),
+            Y_hat_df=Y_hat_s,
+            rec_specs=_reconciler_specs_strict(middle_level="Country/Region"),
+            check_sparse=True,
+        )
+    )
+
+    # 2. wide: 1 total, 10 regions, 200 stores (12 monthly points, h=4), Naive + AutoETS(1)
+    df_wide, spec_wide = _make_wide(n_periods=12)
+    Y_w, S_w, tags_w = aggregate(df=df_wide, spec=spec_wide, sparse_s=False)
+    _, S_w_sp, _ = aggregate(df=df_wide, spec=spec_wide, sparse_s=True)
+    sf_w = StatsForecast(models=[Naive(), AutoETS(season_length=1)], freq="MS", n_jobs=1)
+    Y_hat_w = sf_w.forecast(df=Y_w, h=4)
+    cases.append(
+        _run_single_case(
+            name="wide",
+            hier=(Y_w, S_w, S_w_sp, tags_w),
+            Y_hat_df=Y_hat_w,
+            rec_specs=_reconciler_specs_strict(middle_level="Total/Region"),
+            check_sparse=True,
+        )
+    )
+
+    # 3. grouped: 23 series, 12 bottom (24 monthly points, h=4), BottomUp only; verify strict methods fail
+    df_grp, spec_grp = _make_grouped(n_periods=24)
+    Y_g, S_g, tags_g = aggregate(df=df_grp, spec=spec_grp, sparse_s=False)
+    _, S_g_sp, _ = aggregate(df=df_grp, spec=spec_grp, sparse_s=True)
+    sf_g = StatsForecast(models=[Naive(), AutoETS(season_length=1)], freq="MS", n_jobs=1)
+    Y_hat_g = sf_g.forecast(df=Y_g, h=4)
+    for bad_rec in [
+        TopDown(method="forecast_proportions"),
+        TopDown(method="average_proportions"),
+        TopDown(method="proportion_averages"),
+        MiddleOut(middle_level="Total/GroupA", top_down_method="forecast_proportions"),
+    ]:
+        raised = False
+        try:
+            HierarchicalReconciliation(reconcilers=[bad_rec]).reconcile(
+                Y_hat_df=Y_hat_g,
+                S_df=S_g,
+                tags=tags_g,
+                Y_df=Y_g,
+            )
+        except ValueError:
+            raised = True
+        if not raised:
+            raise AssertionError(f"Expected ValueError for {bad_rec} on grouped hierarchy")
+
+    cases.append(
+        _run_single_case(
+            name="grouped_bottom_up",
+            hier=(None, S_g, S_g_sp, tags_g),
+            Y_hat_df=Y_hat_g,
+            rec_specs=[
+                {
+                    "name": "bottom_up",
+                    "method": "bottom_up",
+                    "opts": {},
+                    "dense": BottomUp(),
+                    "sparse": BottomUpSparse(),
+                }
+            ],
+            check_sparse=True,
+        )
+    )
+
+    # 4. strict_zero_sibling_sum: sibling base forecasts sum to 0 -> equal-split rule in dense forecast_proportions
+    Y_hat_z = Y_hat_s[["unique_id", "ds", "Naive"]].copy()
+    mask_r1_cities = Y_hat_z["unique_id"].isin(
+        ["Total/R1/C1", "Total/R1/C2", "Total/R1/C3"]
+    )
+    first_ds = Y_hat_z["ds"].min()
+    Y_hat_z.loc[mask_r1_cities & (Y_hat_z["ds"] == first_ds), "Naive"] = 0.0
+    # Also test cancelling non-zero siblings summing to 0 at second horizon
+    second_ds = sorted(Y_hat_z["ds"].unique())[1]
+    Y_hat_z.loc[(Y_hat_z["unique_id"] == "Total/R2/C4") & (Y_hat_z["ds"] == second_ds), "Naive"] = 5.0
+    Y_hat_z.loc[(Y_hat_z["unique_id"] == "Total/R2/C5") & (Y_hat_z["ds"] == second_ds), "Naive"] = -3.0
+    Y_hat_z.loc[(Y_hat_z["unique_id"] == "Total/R2/C6") & (Y_hat_z["ds"] == second_ds), "Naive"] = -2.0
+    cases.append(
+        _run_single_case(
+            name="strict_zero_sibling_sum",
+            hier=(None, S_s, S_s_sp, tags_s),
+            Y_hat_df=Y_hat_z,
+            rec_specs=[
+                {
+                    "name": "top_down_forecast_proportions",
+                    "method": "top_down",
+                    "opts": {"method": "forecast_proportions"},
+                    "dense": TopDown(method="forecast_proportions"),
+                    "sparse": TopDownSparse(method="forecast_proportions"),
+                },
+                {
+                    "name": "middle_out_Country_Region_forecast_proportions",
+                    "method": "middle_out",
+                    "opts": {
+                        "middle_level": "Country/Region",
+                        "top_down_method": "forecast_proportions",
+                    },
+                    "dense": MiddleOut(
+                        middle_level="Country/Region",
+                        top_down_method="forecast_proportions",
+                    ),
+                    "sparse": MiddleOutSparse(
+                        middle_level="Country/Region",
+                        top_down_method="forecast_proportions",
+                    ),
+                },
+            ],
+            check_sparse=False,  # Sparse TopDown replaces 0 with eps and produces inf/nan on cancelling sums
+        )
+    )
+
+    # 5. unbalanced_fitted: absent early dates for Region R1 -> nanmean handling in TopDown/MiddleOut
+    df_unbal = df_strict.loc[
+        ~((df_strict["Region"] == "R1") & (df_strict["ds"] < pd.Timestamp("2018-04-01")))
+    ].reset_index(drop=True)
+    Y_u, S_u, tags_u = aggregate(df=df_unbal, spec=spec_strict, sparse_s=False)
+    _, S_u_sp, _ = aggregate(df=df_unbal, spec=spec_strict, sparse_s=True)
+    cases.append(
+        _run_single_case(
+            name="unbalanced_fitted",
+            hier=(Y_u, S_u, S_u_sp, tags_u),
+            Y_hat_df=Y_hat_s[["unique_id", "ds", "Naive"]].copy(),
+            rec_specs=[
+                {
+                    "name": "top_down_average_proportions",
+                    "method": "top_down",
+                    "opts": {"method": "average_proportions"},
+                    "dense": TopDown(method="average_proportions"),
+                    "sparse": TopDownSparse(method="average_proportions"),
+                },
+                {
+                    "name": "top_down_proportion_averages",
+                    "method": "top_down",
+                    "opts": {"method": "proportion_averages"},
+                    "dense": TopDown(method="proportion_averages"),
+                    "sparse": TopDownSparse(method="proportion_averages"),
+                },
+                {
+                    "name": "middle_out_Country_Region_average_proportions",
+                    "method": "middle_out",
+                    "opts": {
+                        "middle_level": "Country/Region",
+                        "top_down_method": "average_proportions",
+                    },
+                    "dense": MiddleOut(
+                        middle_level="Country/Region",
+                        top_down_method="average_proportions",
+                    ),
+                    "sparse": MiddleOutSparse(
+                        middle_level="Country/Region",
+                        top_down_method="average_proportions",
+                    ),
+                },
+                {
+                    "name": "middle_out_Country_Region_proportion_averages",
+                    "method": "middle_out",
+                    "opts": {
+                        "middle_level": "Country/Region",
+                        "top_down_method": "proportion_averages",
+                    },
+                    "dense": MiddleOut(
+                        middle_level="Country/Region",
+                        top_down_method="proportion_averages",
+                    ),
+                    "sparse": MiddleOutSparse(
+                        middle_level="Country/Region",
+                        top_down_method="proportion_averages",
+                    ),
+                },
+            ],
+            check_sparse=False,  # TopDownSparse uses np.mean instead of np.nanmean
+        )
+    )
+
+    data = {
+        "hierarchicalforecast_version": hierarchicalforecast.__version__,
+        "statsforecast_version": statsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "cases": cases,
+    }
+    out_path = OUT_DIR / "hts_single.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_hts_aggregate()
+    gen_hts_single()
 
 
 if __name__ == "__main__":

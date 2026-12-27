@@ -315,5 +315,36 @@ if[.fc.has `.dist.qnorm;
 .ex.hts_gr:.hts.aggregate[.ex.thts_g; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB); ()!()];
 .ex.check["hts.is_strictly_hierarchical grouped"; .hts.is_strictly_hierarchical[.ex.hts_gr`S; .ex.hts_gr`tags]; 0b];
 
+/ qforecast.hts single-level reconciliation and driver: .hts.bottom_up, .hts.top_down,
+/ .hts.middle_out, .hts.reconcile
+.ex.hts_bu:.hts.bottom_up[];
+.ex.hts_td_fp:.hts.top_down[(enlist `method)!enlist `forecast_proportions];
+.ex.hts_td_ap:.hts.top_down[(enlist `method)!enlist `average_proportions];
+.ex.hts_td_pa:.hts.top_down[(enlist `method)!enlist `proportion_averages];
+.ex.hts_mo:.hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)];
+.ex.check["hts.bottom_up spec"; .ex.hts_bu`name; `bottom_up];
+.ex.check["hts.top_down spec"; .ex.hts_td_fp`name; `top_down_forecast_proportions];
+.ex.check["hts.middle_out spec"; .ex.hts_mo`name; `middle_out_Country_Region_forecast_proportions];
+.ex.hts_yh:([]
+  id:(.ex.hts_r`S)`ids;
+  ds:7#2021.02.01;
+  naive:120 40 90 15 25 35 45f);
+.ex.hts_rec:.hts.reconcile[
+  .ex.hts_yh;
+  .ex.hts_r`S;
+  .ex.hts_r`tags;
+  (.ex.hts_bu; .ex.hts_td_fp; .ex.hts_td_ap; .ex.hts_td_pa; .ex.hts_mo);
+  (enlist `fitted)!enlist .ex.hts_r`Y];
+.ex.check["hts.reconcile bottom_up total"; first .ex.hts_rec`naive_bottom_up; 120f];
+.ex.check["hts.reconcile top_down_ap bottom";
+  all 1e-12>abs (3_.ex.hts_rec`naive_top_down_average_proportions)-12 24 36 48f; 1b];
+.ex.check["hts.reconcile top_down_pa bottom";
+  all 1e-12>abs (3_.ex.hts_rec`naive_top_down_proportion_averages)-12 24 36 48f; 1b];
+.ex.check["hts.reconcile middle_out total";
+  first .ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions; 130f];
+.ex.check["hts.reconcile middle_out coherent";
+  all 1e-9>abs (.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions)-
+    .hts._sum_up[.ex.hts_r`S; 3_.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions]; 1b];
+
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
