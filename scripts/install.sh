@@ -47,13 +47,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$DIR" ]; then
-  if [ -n "${QPATH:-}" ]; then
-    DIR=${QPATH%%:*}
-  else
-    DIR="$HOME/q/mod"
-  fi
+if [ -z "$DIR" ] && [ -n "${QPATH:-}" ]; then
+  DIR=${QPATH%%:*}
 fi
+[ -n "$DIR" ] || DIR="$HOME/q/mod"
 
 if [ ! -f "$PKG_FILE" ]; then
   echo "missing manifest: $PKG_FILE" >&2
@@ -149,14 +146,32 @@ is_hex() {
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
+    sha256sum "$1" | awk '{print $1}' | tr 'A-F' 'a-f'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    shasum -a 256 "$1" | awk '{print $1}' | tr 'A-F' 'a-f'
   else
     echo "missing sha256sum and shasum" >&2
     exit 1
   fi
 }
+
+# Validate --version before creating directories or modifying any installed dependency.
+if [ -n "$VERSION_ARG" ]; then
+  pkg_ver=$(top_version)
+  if [ "$VERSION_ARG" != "$pkg_ver" ]; then
+    echo "requested version $VERSION_ARG does not match local qpkg.json version $pkg_ver" >&2
+    exit 1
+  fi
+fi
+
+if [ "$DEPS_ONLY" -eq 0 ]; then
+  for req in init.q VERSION q/load.q; do
+    if [ ! -e "$W/$req" ]; then
+      echo "missing required qforecast file: $W/$req" >&2
+      exit 1
+    fi
+  done
+fi
 
 T=$(mktemp -d)
 cleanup() { rm -rf "$T"; }
@@ -168,6 +183,24 @@ trap 'exit 141' PIPE
 
 mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd -P)
+
+# Refuse to overwrite unmanaged directories or a source checkout.
+check_target() {
+  dst=$1
+  if [ "$dst" = "$W" ]; then
+    echo "refusing to overwrite source checkout: $dst" >&2
+    exit 1
+  fi
+  if [ -e "$dst" ] && [ ! -f "$dst/.qforecast-installed" ]; then
+    echo "refusing to replace unmanaged directory: $dst" >&2
+    exit 1
+  fi
+}
+
+check_target "$DIR/qstats"
+if [ "$DEPS_ONLY" -eq 0 ]; then
+  check_target "$DIR/qforecast"
+fi
 
 # Install pinned qstats dependency
 qs_archive=$(qstats_field archive_url)
@@ -185,6 +218,7 @@ if [ -n "$qs_archive" ] || [ -n "$qs_tag" ]; then
   fi
   [ -n "$qs_sha" ] || { echo "qpkg.json qstats archive install requires sha256" >&2; exit 1; }
   is_hex "$qs_sha" 64 || { echo "invalid qstats sha256: $qs_sha" >&2; exit 1; }
+  qs_sha=$(printf '%s' "$qs_sha" | tr 'A-F' 'a-f')
   case "$url" in
     file://*) cp -- "${url#file://}" "$T/qstats.tar.gz" ;;
     *) curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$T/qstats.tar.gz" ;;
@@ -198,26 +232,35 @@ if [ -n "$qs_archive" ] || [ -n "$qs_tag" ]; then
   tar -xzf "$T/qstats.tar.gz" -C "$T/extract"
   top=""
   for d in "$T/extract"/*; do
-    if [ -d "$d" ]; then
-      top=$d
-      break
+    [ -d "$d" ] && [ -f "$d/init.q" ] && [ -f "$d/src/load.q" ] || continue
+    if [ -n "$top" ]; then
+      echo "ambiguous qstats archive: multiple package directories found" >&2
+      exit 1
     fi
+    top=$d
   done
-  [ -n "$top" ] || { echo "qstats archive did not unpack a directory" >&2; exit 1; }
+  [ -n "$top" ] || { echo "qstats archive contains no usable qstats package (missing init.q or src/load.q)" >&2; exit 1; }
+  : > "$top/.qforecast-installed"
   rm -rf "$DIR/qstats"
   mv "$top" "$DIR/qstats"
 elif [ -n "$qs_ref" ]; then
   is_hex "$qs_ref" 40 || { echo "invalid qstats commit/ref: $qs_ref" >&2; exit 1; }
+  qs_ref=$(printf '%s' "$qs_ref" | tr 'A-F' 'a-f')
   src=${QSTATS_SRC:-$qs_git}
   [ -n "$src" ] || { echo "qpkg.json qstats missing git URL" >&2; exit 1; }
   git clone --quiet -- "$src" "$T/qstats_repo"
   git -C "$T/qstats_repo" checkout --quiet --detach "$qs_ref" --
-  got_ref=$(git -C "$T/qstats_repo" rev-parse HEAD)
+  got_ref=$(git -C "$T/qstats_repo" rev-parse HEAD | tr 'A-F' 'a-f')
   if [ "$got_ref" != "$qs_ref" ]; then
     echo "qstats git ref mismatch: expected $qs_ref got $got_ref" >&2
     exit 1
   fi
+  if [ ! -f "$T/qstats_repo/init.q" ] || [ ! -f "$T/qstats_repo/src/load.q" ]; then
+    echo "qstats checkout missing init.q or src/load.q" >&2
+    exit 1
+  fi
   rm -rf "$T/qstats_repo/.git"
+  : > "$T/qstats_repo/.qforecast-installed"
   rm -rf "$DIR/qstats"
   mv "$T/qstats_repo" "$DIR/qstats"
 else
@@ -226,17 +269,12 @@ else
 fi
 
 if [ "$DEPS_ONLY" -eq 0 ]; then
-  if [ -n "$VERSION_ARG" ]; then
-    pkg_ver=$(top_version)
-    if [ "$VERSION_ARG" != "$pkg_ver" ]; then
-      echo "requested version $VERSION_ARG does not match local qpkg.json version $pkg_ver" >&2
-      exit 1
-    fi
-  fi
   mkdir -p "$T/qforecast"
-  for item in init.q qpkg.json VERSION LICENSE CHANGELOG.md q sf hts mlf prophet pmd docs examples; do
+  for item in init.q VERSION LICENSE CHANGELOG.md q sf hts mlf prophet pmd docs examples; do
     [ -e "$W/$item" ] && cp -R "$W/$item" "$T/qforecast/"
   done
+  cp "$PKG_FILE" "$T/qforecast/qpkg.json"
+  : > "$T/qforecast/.qforecast-installed"
   rm -rf "$DIR/qforecast"
   mv "$T/qforecast" "$DIR/qforecast"
 fi

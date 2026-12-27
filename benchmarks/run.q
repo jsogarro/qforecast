@@ -25,13 +25,21 @@
 .bm.threads:system "s";
 
 .bm._env_long:{[nm;def]
-  v:getenv nm;
-  $[0<count v; "J"$v; def]
+  v:trim getenv nm;
+  if[0=count v; :def];
+  r:"J"$v;
+  if[(null r) or r<=0; -2 "ERROR: invalid ",string[nm],": ",v; exit 1];
+  r
  };
 
 .bm._env_longs:{[nm;def]
-  v:getenv nm;
-  $[0<count v; "J"$" " vs v; def]
+  v:trim getenv nm;
+  if[0=count v; :def];
+  toks:" " vs v;
+  toks:toks where 0<count each toks;
+  r:"J"$toks;
+  if[(0=count r) or (any null r) or any r<=0; -2 "ERROR: invalid ",string[nm],": ",v; exit 1];
+  r
  };
 
 .bm.ns:.bm._env_longs[`BENCH_NS; 1000 10000 100000];
@@ -109,7 +117,8 @@
  };
 
 -1 "=== qforecast Benchmarks (T=",string[.bm.T],", h=",string[.bm.H],", engine=",string[.bm.engine],", threads=",string[.bm.threads],") ===";
-.bm._warmup[];
-.bm._run_n each .bm.ns;
+.bm._res:@[{.bm._warmup[]; .bm._run_n each .bm.ns; `ok}; ::; {[e] (`err; e)}];
+if[not `ok~.bm._res; -2 "ERROR: benchmark failed: ",.bm._res 1; exit 1];
 show .bm.rows;
+-1 "BENCH OK";
 exit 0;

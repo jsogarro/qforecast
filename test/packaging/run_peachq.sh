@@ -217,7 +217,12 @@ EOF
     env QPATH="$T/mod" "$PQ" "$T/both_use.q"
 
   if [ -f "$W/scripts/install.sh" ]; then
-    if command -v git >/dev/null 2>&1 && git -C "$QSTATS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    qstats_top=""
+    if command -v git >/dev/null 2>&1; then
+      qstats_top=$(git -C "$QSTATS_DIR" rev-parse --show-toplevel 2>/dev/null || true)
+      [ -n "$qstats_top" ] && qstats_top=$(cd "$qstats_top" && pwd -P)
+    fi
+    if [ -n "$qstats_top" ] && [ "$qstats_top" = "$QSTATS_DIR" ]; then
       inst_out=$(cd "$W" && sh scripts/install.sh --dir "$T/mod_inst" --qstats-source "$QSTATS_DIR" 2>&1); inst_rc=$?
     else
       mkdir -p "$T/ci_src/qstats"
@@ -268,22 +273,46 @@ else
   echo "  FAIL: QSTATS_DIR must point to qstats checkout with init.q"
 fi
 
+echo "== manifest and version"
+cat <<'EOF' > "$T/check_ver.q"
+v:first read0 `:VERSION;
+m:.j.k "\n" sv read0 `:qpkg.json;
+ok:(v~m`version) and (0<count v);
+-1 $[ok;"VER OK";"VER FAIL ",-3!(v;m`version)];
+exit $[ok;0;1];
+EOF
+check_exact "VERSION equals qpkg.json version on PeachQ" "$T/repo" "VER OK" "$PQ" "$T/check_ver.q"
+
 echo "== PeachQ test runner"
 if [ -f "$T/repo/test/run_all.q" ]; then
   check "test/run_all.q passes on PeachQ" "$T/repo" "RESULTS: [1-9][0-9]* passed, 0 failed" \
     env QPATH="$T/mod" QSTATS_LIB="$T/mod/qstats/src/load.q" JUNIT_XML="$T/junit.xml" "$PQ" test/run_all.q
 
-  junit_ok="FAIL missing junit.xml"
-  [ -s "$T/junit.xml" ] && grep -q '<testsuite ' "$T/junit.xml" && grep -q 'failures="0"' "$T/junit.xml" && junit_ok=OK
+  junit_ok="FAIL invalid junit.xml"
+  if [ -s "$T/junit.xml" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+      if python3 -c 'import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+assert root.tag == "testsuite"
+assert int(root.attrib["failures"]) == 0
+assert len(root.findall("testcase")) == int(root.attrib["tests"])' "$T/junit.xml" 2>/dev/null; then
+        junit_ok=OK
+      fi
+    elif grep -q '<testsuite ' "$T/junit.xml" && grep -q 'failures="0"' "$T/junit.xml"; then
+      junit_ok=OK
+    fi
+  fi
   check_val "test/run_all.q writes valid junit.xml" "^OK$" "$junit_ok"
 
   # Syntax error must exit non-zero
   mkdir -p "$T/bad_pq"
   cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
   printf '(1+2\n' > "$T/bad_pq/test/unit/test_require.q"
-  bad_out=$(cd "$T/bad_pq" && "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
+  bad_out=$(cd "$T/bad_pq" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
-  [ "$bad_rc" -ne 0 ] && ! printf '%s\n' "$bad_out" | grep -q "0 failed" && bad_ok=OK
+  if [ "$bad_rc" -eq 1 ] && printf '%s\n' "$bad_out" | grep -Fq 'ERROR: failed loading test/unit/test_require.q:' && ! printf '%s\n' "$bad_out" | grep -q 'RESULTS:'; then
+    bad_ok=OK
+  fi
   check_val "test/run_all.q exits non-zero on syntax error in PeachQ" "^OK$" "$bad_ok"
 
   # Known-gaps list: skips a listed failing test
@@ -291,7 +320,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
   cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
   printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
   printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
-  check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
+  check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "passed, 0 failed, 1 skipped" \
     env QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q
 
   # Known-gaps list: fails when a listed test starts passing (prevents rot)
@@ -302,6 +331,15 @@ if [ -f "$T/repo/test/run_all.q" ]; then
   rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
   [ "$rot_rc" -ne 0 ] && printf '%s\n' "$rot_out" | grep -q "UNEXPECTED PASS" && rot_ok=OK
   check_val "peachq-known-gaps.txt fails when a listed test unexpectedly passes" "^OK$" "$rot_ok"
+
+  # Known-gaps list: fails on stale entry matching no test
+  mkdir -p "$T/gap_stale"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_stale/"
+  printf 'nonexistent_stale_test_name\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_stale/test/peachq-known-gaps.txt"
+  stale_out=$(cd "$T/gap_stale" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); stale_rc=$?
+  stale_ok="FAIL rc=$stale_rc $(printf '%s\n' "$stale_out" | grep -E 'stale|RESULTS:' | head -2)"
+  [ "$stale_rc" -ne 0 ] && printf '%s\n' "$stale_out" | grep -q "stale peachq-known-gaps.txt entry" && stale_ok=OK
+  check_val "peachq-known-gaps.txt fails on stale unmatched entry" "^OK$" "$stale_ok"
 else
   fail=$((fail+1))
   echo "  FAIL: test/run_all.q missing"
@@ -311,22 +349,24 @@ echo "== PeachQ multi-thread (-s 2) smoke"
 cat <<'EOF' > "$T/s2_pq.q"
 \l q/load.q
 \l mlf/q/load.q
-.t.ts:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+.t.ts:([] id:raze 10#/:`s0`s1`s2`s3; ds:40#2020.01.01+til 10; y:1f+til 40);
 .t.ms:(.fc.naive[(enlist `alias)!enlist `m1]; .fc.naive[(enlist `alias)!enlist `m2]);
-.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
-.t.sim_s2:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_s0:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 0b)];
+.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads`chunk!(20; 42; 1b; 1)];
+.t.sim_s3:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads`chunk!(20; 42; 1b; 3)];
 .t.sim_u:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`threads!(20; 1b)];
 .t.fnms:{.mlf.feature_name[.mlf.expanding_quantile x; 1]} peach 0.99999999 1.0;
 ok:all (
   2=system "s";
-  .t.sim_s1~.t.sim_s2;
+  .t.sim_s0~.t.sim_s1;
+  .t.sim_s0~.t.sim_s3;
   not (.t.sim_u`m1)~.t.sim_u`m2;
   not (.t.fnms 0)~.t.fnms 1
  );
 -1 $[ok;"S2 PQ OK";"S2 PQ FAIL"];
 exit $[ok;0;1];
 EOF
-check_exact "-s 2 simulate seeded/unseeded independence and peach _fmt_num on PeachQ" "$T/repo" "S2 PQ OK" \
+check_exact "-s 2 simulate serial/threaded/chunked parity and peach _fmt_num on PeachQ" "$T/repo" "S2 PQ OK" \
   "$PQ" "$T/s2_pq.q" -s 2
 
 echo "PEACHQ PACKAGING: $pass passed, $fail failed"

@@ -27,7 +27,8 @@
  } getenv `QSTATS_LIB;
 
 / Load qforecast core (QFORECAST_LIB overrides default q/load.q)
-.tst._load_file {$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
+.tst.core_path:{$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
+.tst._load_file .tst.core_path;
 
 / Engine detection and known PeachQ gaps
 .tst.is_peachq:@[{10h=type .pq.version};::;{0b}];
@@ -48,9 +49,11 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 .tst.skip:0;
 .tst.failures:();
 .tst.cases:();
+.tst.seen_gaps:();
 
 .tst._record:{[nm;ok;detail]
   gap:.tst.is_peachq and any .tst.known_gaps~\:nm;
+  if[gap; .tst.seen_gaps,:enlist nm];
   $[ok;
     $[gap;
       [.tst.fail+:1;
@@ -82,7 +85,12 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
  };
 
 .tst._approx_num_atom:{[a;e;tol]
-  if[not ((type a) in -5 -6 -7 -8 -9h) and (type e) in -5 -6 -7 -8 -9h; :0b];
+  ta:type a; te:type e;
+  if[not (ta in -5 -6 -7 -8 -9h) and te in -5 -6 -7 -8 -9h; :0b];
+  if[(ta in -5 -6 -7h) and (te in -5 -6 -7h) and tol<1f;
+    if[(null a) or null e; :(null a) and null e];
+    if[(a in (0Wh;-0Wh;0Wi;-0Wi;0W;-0W)) or e in (0Wh;-0Wh;0Wi;-0Wi;0W;-0W); :(`float$a)=`float$e];
+    :(`long$a)=`long$e];
   af:`float$a; ef:`float$e;
   $[null ef; null af;
     null af; 0b;
@@ -127,6 +135,7 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
  };
 
 .tst._xml_esc:{[s]
+  s:s where (32<="i"$s) or ("i"$s) in 9 10 13;
   s:ssr[s;"&";"&amp;"];
   s:ssr[s;"<";"&lt;"];
   s:ssr[s;">";"&gt;"];
@@ -150,9 +159,13 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 
 -1 "\n=== qforecast Test Suite ===\n";
 
+/ Run test_require.q first, then reload .tst.core_path so manifest-loading tests
+/ cannot leave a repo copy shadowing QFORECAST_LIB for subsequent suites.
+.tst._load_file "test/unit/test_require.q";
+.tst._load_file .tst.core_path;
+
 / Registered test files (every load is trapped so syntax/load errors exit 1)
 .tst._load_file each (
-  "test/unit/test_require.q";
   "test/tieout/test_panel.q";
   "test/unit/test_panel.q";
   "test/tieout/test_metrics.q";
@@ -184,8 +197,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_hts_single.q";
   "test/unit/test_hts_single.q");
 
-/ Snapshot .fc keys before loading qforecast.mlf (for test_mlf_uses_core_transforms)
+/ Snapshot .fc keys and function values before loading qforecast.mlf (for test_mlf_uses_core_transforms)
 .tst._fc_keys_before_mlf:asc key .fc;
+.tst._fc_vals_before_mlf:-8!.fc .tst._fc_keys_before_mlf except (`$"_registry"),`$"_warnings";
 
 / Load qforecast.mlf
 .tst._load_file {$[count x;x;"mlf/q/load.q"]} getenv `QFORECAST_MLF_LIB;
@@ -202,6 +216,16 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 .tst._load_file each (
   "test/tieout/test_prophet_trend.q";
   "test/unit/test_prophet_trend.q");
+
+/ Fail on stale peachq-known-gaps.txt entries that did not match any test
+if[.tst.is_peachq and 0<count .tst.known_gaps;
+  .tst._stale:.tst.known_gaps where not {any .tst.seen_gaps~\:x} each .tst.known_gaps;
+  {[g]
+    .tst.fail+:1;
+    .tst.failures,:enlist "stale peachq-known-gaps.txt entry: ",g;
+    .tst.cases,:enlist ("stale peachq-known-gaps.txt entry: ",g; `fail; "not matched by any test");
+    -1 "  FAIL: stale peachq-known-gaps.txt entry: ",g;
+   } each .tst._stale];
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 

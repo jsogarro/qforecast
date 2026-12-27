@@ -296,9 +296,11 @@ if [ -f "$T/repo/test/run_all.q" ]; then
   mkdir -p "$T/bad_runner"
   cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
   printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
-  bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
+  bad_out=$(cd "$T/bad_runner" && env QSTATS_LIB="${QSTATS_DIR:-}/src/load.q" QHOME="$T/qh_clean" QLIC="${QLIC:-$QHOME}" q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
-  [ "$bad_rc" -ne 0 ] && ! printf '%s\n' "$bad_out" | grep -q "0 failed" && bad_ok=OK
+  if [ "$bad_rc" -eq 1 ] && printf '%s\n' "$bad_out" | grep -Fq 'ERROR: failed loading test/unit/test_require.q:' && ! printf '%s\n' "$bad_out" | grep -q 'RESULTS:'; then
+    bad_ok=OK
+  fi
   check_val "test/run_all.q exits non-zero on syntax error in test file" "^OK$" "$bad_ok"
 else
   fail=$((fail+1))
@@ -307,8 +309,13 @@ fi
 
 echo "== install.sh"
 if [ -f "$T/repo/scripts/install.sh" ] && [ -n "${QSTATS_DIR:-}" ] && [ -d "$QSTATS_DIR/src" ]; then
-  # 1. Local git ref install when QSTATS_DIR is a git checkout, otherwise checksummed tarball fallback
-  if command -v git >/dev/null 2>&1 && git -C "$QSTATS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+  # 1. Local git ref install when QSTATS_DIR is itself a git checkout root, otherwise checksummed tarball fallback
+  qstats_top=""
+  if command -v git >/dev/null 2>&1; then
+    qstats_top=$(git -C "$QSTATS_DIR" rev-parse --show-toplevel 2>/dev/null || true)
+    [ -n "$qstats_top" ] && qstats_top=$(cd "$qstats_top" && pwd -P)
+  fi
+  if [ -n "$qstats_top" ] && [ "$qstats_top" = "$QSTATS_DIR" ]; then
     inst_git_out=$(cd "$T/repo" && sh scripts/install.sh --deps-only --dir "$T/mod_git" --qstats-source "$QSTATS_DIR" 2>&1); inst_git_rc=$?
     inst_git_ok="FAIL rc=$inst_git_rc $(printf '%s\n' "$inst_git_out" | head -4)"
     if [ "$inst_git_rc" -eq 0 ] && [ -f "$T/mod_git/qstats/init.q" ] && [ -f "$T/mod_git/qstats/src/load.q" ] && printf '%s\n' "$inst_git_out" | grep -Fq "QPATH="; then
@@ -357,11 +364,12 @@ EOF
   check_exact "install.sh full install loads core and all satellite packages via \\l" "$T/other" "FULL LOAD OK" \
     q_clean q "$T/full_load.q" -q
 
-  # 2. Local tarball archive with sha256 verification (pass + checksum mismatch refusal + reordered JSON depth scope)
-  mkdir -p "$T/arc_src/qstats"
+  # 2. Local tarball archive with sha256 verification (uppercase hex, docs/ decoys, reordered JSON depth scope)
+  mkdir -p "$T/arc_src/docs" "$T/arc_src/qstats"
+  printf 'decoy\n' > "$T/arc_src/docs/readme.txt"
   cp -R "$QSTATS_DIR/src" "$QSTATS_DIR/init.q" "$T/arc_src/qstats/"
-  (cd "$T/arc_src" && tar -czf "$T/qstats-test.tar.gz" qstats)
-  good_sha=$(sha256_file "$T/qstats-test.tar.gz")
+  (cd "$T/arc_src" && tar -czf "$T/qstats-test.tar.gz" docs qstats)
+  good_sha=$(sha256_file "$T/qstats-test.tar.gz" | tr 'a-f' 'A-F')
   bad_sha="0000000000000000000000000000000000000000000000000000000000000000"
 
   cat <<EOF > "$T/qpkg_arc.json"
@@ -384,7 +392,26 @@ EOF
   if [ "$inst_arc_rc" -eq 0 ] && [ -f "$T/mod_arc/qstats/init.q" ] && [ -f "$T/mod_arc/qforecast/q/load.q" ] && printf '%s\n' "$inst_arc_out" | grep -Fq "QPATH="; then
     inst_arc_ok=OK
   fi
-  check_val "install.sh verifies sha256, scopes nested JSON, and unpacks archive" "^OK$" "$inst_arc_ok"
+  check_val "install.sh verifies sha256 (case-insensitive), skips non-package dirs, and scopes nested JSON" "^OK$" "$inst_arc_ok"
+
+  # 2b. --version mismatch rejects before touching existing qstats
+  printf 'keep\n' > "$T/mod_arc/qstats/sentinel.txt"
+  inst_ver_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_arc.json" sh scripts/install.sh --version 9.9.9 --dir "$T/mod_arc" 2>&1); inst_ver_rc=$?
+  inst_ver_ok="FAIL rc=$inst_ver_rc $(printf '%s\n' "$inst_ver_out" | head -2)"
+  if [ "$inst_ver_rc" -ne 0 ] && [ -f "$T/mod_arc/qstats/sentinel.txt" ] && printf '%s\n' "$inst_ver_out" | grep -qi "version"; then
+    inst_ver_ok=OK
+  fi
+  check_val "install.sh rejects --version mismatch before modifying existing dependency" "^OK$" "$inst_ver_ok"
+
+  # 2c. Refuses to overwrite unmanaged directory
+  mkdir -p "$T/mod_unmanaged/qstats"
+  printf 'user\n' > "$T/mod_unmanaged/qstats/user.txt"
+  inst_unm_out=$(cd "$T/repo" && QPKG_JSON="$T/qpkg_arc.json" sh scripts/install.sh --dir "$T/mod_unmanaged" 2>&1); inst_unm_rc=$?
+  inst_unm_ok="FAIL rc=$inst_unm_rc $(printf '%s\n' "$inst_unm_out" | head -2)"
+  if [ "$inst_unm_rc" -ne 0 ] && [ -f "$T/mod_unmanaged/qstats/user.txt" ] && printf '%s\n' "$inst_unm_out" | grep -qi "unmanaged"; then
+    inst_unm_ok=OK
+  fi
+  check_val "install.sh refuses to replace unmanaged directory" "^OK$" "$inst_unm_ok"
 
   cat <<EOF > "$T/qpkg_bad.json"
 {
@@ -414,22 +441,24 @@ echo "== multi-thread (-s 2) smoke"
 cat <<'EOF' > "$T/s2_smoke.q"
 \l q/load.q
 \l mlf/q/load.q
-.t.ts:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+.t.ts:([] id:raze 10#/:`s0`s1`s2`s3; ds:40#2020.01.01+til 10; y:1f+til 40);
 .t.ms:(.fc.naive[(enlist `alias)!enlist `m1]; .fc.naive[(enlist `alias)!enlist `m2]);
-.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
-.t.sim_s2:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 1b)];
+.t.sim_s0:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads!(20; 42; 0b)];
+.t.sim_s1:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads`chunk!(20; 42; 1b; 1)];
+.t.sim_s3:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`seed`threads`chunk!(20; 42; 1b; 3)];
 .t.sim_u:.fc.simulate[.t.ms; .t.ts; 4; `n_paths`threads!(20; 1b)];
 .t.fnms:{.mlf.feature_name[.mlf.expanding_quantile x; 1]} peach 0.99999999 1.0;
 ok:all (
   2=system "s";
-  .t.sim_s1~.t.sim_s2;
+  .t.sim_s0~.t.sim_s1;
+  .t.sim_s0~.t.sim_s3;
   not (.t.sim_u`m1)~.t.sim_u`m2;
   not (.t.fnms 0)~.t.fnms 1
  );
 -1 $[ok;"S2 SMOKE OK";"S2 SMOKE FAIL"];
 exit $[ok;0;1];
 EOF
-check_exact "-s 2 simulate seeded/unseeded independence and peach _fmt_num" "$T/repo" "S2 SMOKE OK" \
+check_exact "-s 2 simulate serial/threaded/chunked parity and peach _fmt_num" "$T/repo" "S2 SMOKE OK" \
   q_clean q "$T/s2_smoke.q" -s 2 -q
 
 echo "PACKAGING: $pass passed, $fail failed"
