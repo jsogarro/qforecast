@@ -2,7 +2,7 @@
 / Ensures qforecast core is loaded, loads mlf/q/load.q, and exports .mlf.
 / Usage (PeachQ >= 0.94, KDB-X): mlf:use`qforecast.mlf
 
-if[not @[{1b~.fc.has `.fc.validate`.fc.panel};::;{0b}]; use`qforecast];
+if[not @[{1b~.fc.has `.fc.validate`.fc.panel`.fc.tfm_fit_transform};::;{0b}]; use`qforecast];
 
 {[p]
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"."];

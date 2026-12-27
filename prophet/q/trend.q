@@ -385,16 +385,19 @@
   g:fm`growth;
   need_setup:not (all `t`floor in cols future) and ($[g~`logistic; `cap_scaled in cols future; 1b]);
   df:$[need_setup; (.prophet._setup[fm;future;0b])`df; future];
+  .fc.validate[.prophet._is_num_atom fm`y_scale; "model y_scale is not initialized"];
+  tv:.prophet._check_finite_col[df;`t];
+  flv:.prophet._check_finite_col[df;`floor];
   par:fm`params;
   kv:.prophet._param_scalar[par;`k];
   mv:.prophet._param_scalar[par;`m];
   dv:.prophet._param_deltas par;
   cpt:fm`changepoints_t;
-  tv:`float$df`t;
   tr:$[g~`linear;
     .prophet.piecewise_linear[tv;dv;kv;mv;cpt];
     g~`logistic;
-    .prophet.piecewise_logistic[tv;`float$df`cap_scaled;dv;kv;mv;cpt];
+    [capv:.prophet._check_finite_col[df;`cap_scaled];
+     .prophet.piecewise_logistic[tv;capv;dv;kv;mv;cpt]];
     .prophet.flat_trend[tv;mv]];
-  (tr*`float$fm`y_scale)+`float$df`floor
+  (tr*`float$fm`y_scale)+flv
  };

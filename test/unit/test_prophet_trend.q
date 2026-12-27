@@ -223,7 +223,22 @@
 .tst.assert_approx["_init_growth flat accepts single non-null y row";
   (.prophet._init_growth[.tptu.snullf`model; .tptu.snullf`df])`k`m; 0 1f; 1e-12];
 .tst.assert_throws["_init_growth flat rejects all-null y_scaled";
-  {.prophet._init_growth[`flat; ([] ds:2020.01.01 2020.01.02; t:0 1f; y_scaled:0n 0nf)]}];
+  {.prophet._init_growth[.prophet.model[(enlist `growth)!enlist `flat]; ([] ds:2020.01.01 2020.01.02; t:0 1f; y_scaled:0n 0nf)]}];
+
+/ Logistic _init_growth with leading/trailing null y and different cap on null rows
+.tptu.tl_null:flip `ds`y`cap`floor!(2020.01.01+til 6; 0n 12 15 18 21 0nf; 200 30 30 30 30 200f; 6#0f);
+.tptu.sl_null:.prophet._setup[.prophet.model[(enlist `growth)!enlist `logistic]; .tptu.tl_null; 1b];
+.tptu.igl_null:.prophet._init_growth[.tptu.sl_null`model; .tptu.sl_null`df];
+.tptu.tl_trim:select from .tptu.tl_null where not null y;
+.tptu.sl_trim:.prophet._setup[.prophet.model[(enlist `growth)!enlist `logistic]; .tptu.tl_trim; 1b];
+/ Scale trim t span to match 6-day span [0.2, 0.8] -> span ratio 0.6; compute directly from non-null cap=30
+.tptu.c0_exp:30f%(.tptu.sl_null`model)`y_scale;
+.tptu.r0_exp:.tptu.c0_exp%(12f%(.tptu.sl_null`model)`y_scale);
+.tptu.r1_exp:.tptu.c0_exp%(21f%(.tptu.sl_null`model)`y_scale);
+.tptu.l0_exp:log .tptu.r0_exp-1f;
+.tptu.l1_exp:log .tptu.r1_exp-1f;
+.tst.assert_approx["_init_growth logistic with leading/trailing null y uses non-null cap";
+  .tptu.igl_null`k`m; ((.tptu.l0_exp-.tptu.l1_exp)%0.6; (.tptu.l0_exp*0.6)%.tptu.l0_exp-.tptu.l1_exp); 1e-12];
 
 / Unsorted input is sorted by ds ascending; identical ds rejected; inf y rejected
 .tptu.tuns:reverse .tptu.t20;
@@ -295,3 +310,18 @@
 .tst.assert_approx["predict_trend averages multi-sample params";
   .prophet.predict_trend[.tptu.fm1; ([] ds:.tptu.t20`ds)];
   .prophet.predict_trend[.tptu.fm2; ([] ds:.tptu.t20`ds)]; 1e-12];
+
+/ Pre-scaled predict_trend validates finite y_scale, t, floor, and cap_scaled
+.tptu.fm_uninit:.prophet.model[()!()];
+.tptu.fm_uninit[`params]:`k`m`delta!(0.2; 0.5; 0#0f);
+.tst.assert_throws["predict_trend pre-scaled rejects uninitialized y_scale:0n";
+  {.prophet.predict_trend[.tptu.fm_uninit; flip `t`floor!(0 0.5 1f; 0 0 0f)]}];
+.tst.assert_throws["predict_trend pre-scaled rejects non-finite t";
+  {.prophet.predict_trend[.tptu.fm2; flip `t`floor!(0 0n 1f; 0 0 0f)]}];
+.tst.assert_throws["predict_trend pre-scaled rejects non-finite floor";
+  {.prophet.predict_trend[.tptu.fm2; flip `t`floor!(0 0.5 1f; 0 0w 0f)]}];
+.tptu.fm_log_bad:.prophet.model[(enlist `growth)!enlist `logistic];
+.tptu.fm_log_bad[`y_scale]:10f;
+.tptu.fm_log_bad[`params]:`k`m`delta!(1f; 0.5; 0#0f);
+.tst.assert_throws["predict_trend pre-scaled logistic rejects non-finite cap_scaled";
+  {.prophet.predict_trend[.tptu.fm_log_bad; flip `t`floor`cap_scaled!(0 0.5 1f; 0 0 0f; 1 0n 1f)]}];

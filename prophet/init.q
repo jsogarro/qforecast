@@ -2,7 +2,7 @@
 / Ensures qforecast core is loaded, loads prophet/q/load.q, and exports .prophet.
 / Usage (PeachQ >= 0.94, KDB-X): p:use`qforecast.prophet
 
-if[not @[{1b~.fc.has `.fc.validate`.fc.panel};::;{0b}]; use`qforecast];
+if[not @[{1b~.fc.has `.fc.validate`.fc.panel`.fc.register};::;{0b}]; use`qforecast];
 
 {[p]
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"."];
