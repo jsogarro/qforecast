@@ -31,6 +31,49 @@ Verifies that every qualified symbol in `names` is defined in the current q sess
 / -> 1b
 ```
 
+### `.fc.has[names]`
+
+Checks whether every qualified symbol in `names` is defined in the current session without signaling.
+
+- **Arguments**: `names` (symbol atom, symbol list, or `()`)
+- **Returns**: `1b` if every symbol is defined (or `names` is empty), `0b` otherwise.
+- **Errors**: `invalid_arg` if `names` is not a symbol atom, symbol list, or `()`.
+
+```q
+.fc.has `.fc.validate`.fc.panel
+/ -> 1b
+```
+
+### `.fc.need[names;why]`
+
+Option-level runtime capability check that verifies every qualified symbol in `names` is defined and signals a package load hint if any are absent.
+
+- **Arguments**: `names` (symbol atom, symbol list, or `()`), `why` (string describing the caller or feature)
+- **Returns**: `1b` when all symbols are defined.
+- **Errors**: `invalid_arg` on bad argument types; `<why> needs: <missing> (load <package>)` when any symbol is absent.
+
+```q
+.fc.need[`.fc.panel; "example check"]
+/ -> 1b
+```
+
+### `.fc.register[pkg;name;needs;ctor]`
+
+Registers a model constructor at `.<pkg>.<name>` when `.fc.has[needs]` is `1b`, or binds a stub that signals the missing dependencies when called.
+
+- **Arguments**:
+  - `pkg`: namespace symbol atom (for example `` `fc `` or `` `sf ``)
+  - `name`: constructor symbol atom
+  - `needs`: required qualified symbol atom, symbol list, or `()`
+  - `ctor`: callable constructor function
+- **Returns**: `1b` if `ctor` was bound directly, `0b` if a dependency stub was bound.
+- **Errors**: `invalid_arg` on invalid argument types. Calling a stub signals `qforecast.<pkg>.<name> needs: <missing> (load <package>)`.
+
+```q
+.fc.register[`ex; `demo_ctor; `.fc.validate; {[o] o}]
+/ -> 1b
+```
+
 ## Frequency and Time Stepping
 
 ### `.fc.step[ds;freq;k]`
@@ -182,4 +225,129 @@ Inverse of `.fc.to_ref_names`: converts `unique_id`, `<alias>-lo-<level>`, and `
 ```q
 .fc.from_ref_names (`unique_id;`ds;`$"AutoETS-hi-95")
 / -> `id`ds`AutoETS_hi_95
+```
+
+## Model Contract and Built-in Models
+
+### `.fc.spec[name;fit;predict;opts]`
+
+Builds a validated model specification dictionary consumed by `.fc.fit` and `.fc.forecast`.
+
+- **Arguments**:
+  - `name`: model name symbol atom
+  - `fit`: callable `[ctx;opts]` returning a fitted dictionary (`ctx` has keys `` `y`ds`X`id ``)
+  - `predict`: callable `[fitted;h;fctx;level]` returning `` `mean `` (and `` `lo`hi `` when `level` is non-empty; `fctx` has keys `` `ds`X ``)
+  - `opts`: dictionary accepting optional keys:
+    - `alias`: output column name symbol atom (defaults to `name`; must not be `` `id ``, `` `ds ``, `` `y ``, or `` `cutoff ``)
+    - `opts`: model-specific options dictionary (default `()!()`)
+    - `panel_fit`: callable `[P;opts]` returning a panel state dictionary (must be paired with `panel_predict`)
+    - `panel_predict`: callable `[state;h;fctx;level]` returning `` `mean`lo`hi `` with `h x N` float matrices
+    - `forward`: callable `[fitted;ctx;h;fctx;level]` forecasting from new history without refitting
+    - `fitted`: callable `[fitted;level]` returning in-sample `` `fitted `` (and optional `` `lo`hi ``)
+    - `sample`: callable for path simulation
+    - `needs`: symbol atom or symbol list of required exogenous/context columns
+    - `intervals`: one of `` `analytic ``, `` `conformal ``, or `` `none ``
+- **Returns**: model specification dictionary with required keys `` `name`alias`fit`predict`opts `` plus supplied optional keys.
+- **Errors**: `invalid_arg` on unknown option keys, non-callable hooks, unpaired `panel_fit`/`panel_predict`, invalid `intervals`, or reserved `alias`.
+
+```q
+m:.fc.spec[`last_val; {[c;o] enlist[`v]!enlist last c`y}; {[f;h;fc;l] enlist[`mean]!enlist h#f`v}; ()!()];
+m`alias
+/ -> `last_val
+```
+
+### `.fc.naive[opts]`
+
+Constructs a Naive model specification (last observed value carried forward, analytic normal intervals with `sigma * sqrt(1..h)`).
+
+- **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on unknown option keys or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
+
+```q
+(.fc.naive[()!()])`alias
+/ -> `naive
+```
+
+### `.fc.seasonal_naive[opts]`
+
+Constructs a SeasonalNaive model specification (repeats the last `season_length` observations with `0n` for unobserved phases when `n < season_length`, analytic normal intervals with `sigma * sqrt(1 + floor((step - 1) / season_length))`).
+
+- **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_naive ``).
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Errors**: `invalid_arg` on missing or non-positive `season_length` or unknown option keys. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a series with `n <= season_length` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless a `fallback` model is provided.
+
+```q
+(.fc.seasonal_naive[(enlist `season_length)!enlist 4])`alias
+/ -> `seasonal_naive
+```
+
+## Many-Series Driver
+
+### `.fc.fit[models;t;opts]`
+
+Fits one or more models across every series in long-format table `t`. Uses `panel_fit` when present, falling back to per-series `fit` otherwise (or per-series with `fallback` if a panel fit signals).
+
+- **Arguments**:
+  - `models`: single model spec dictionary or non-empty list of model spec dictionaries (aliases must be unique)
+  - `t`: long-format table matching the `.fc.panel` contract
+  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `fallback` (model spec used per series when primary fit signals), `threads` (boolean or positive integer enabling `peach` over series), `intervals` (conformal spec dictionary)
+- **Returns**: fitted set dictionary containing `` `models`ids`last_ds`freq`fitted `` and metadata required by `.fc.predict` and `.fc.fitted_values`.
+- **Errors**: `invalid_arg` on invalid/duplicate model specs, unknown keys, missing required exogenous columns (`needs`), or bad options; propagates model fit errors when no `fallback` is given.
+
+```q
+t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
+fs:.fc.fit[enlist .fc.naive[()!()]; t; ()!()];
+fs`ids
+/ -> `a`b
+```
+
+### `.fc.predict[fs;h;opts]`
+
+Generates `h`-step-ahead forecasts from a fitted set `fs`.
+
+- **Arguments**:
+  - `fs`: fitted set dictionary returned by `.fc.fit`
+  - `h`: positive integer forecast horizon
+  - `opts`: dictionary accepting `level` (numeric scalar or list of confidence levels in `(0, 100)`), `X` (future exogenous table covering every `(id, ds)` in the forecast frame), `threads` (boolean or positive integer)
+- **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty.
+- **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
+
+```q
+t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
+fs:.fc.fit[enlist .fc.naive[()!()]; t; ()!()];
+(.fc.predict[fs; 2; ()!()])`naive
+/ -> 3 3 14 14f
+```
+
+### `.fc.forecast[models;t;h;opts]`
+
+Fits and predicts in one call without retaining the fitted set.
+
+- **Arguments**:
+  - `models`: single model spec or non-empty list of model specs
+  - `t`: long-format input table
+  - `h`: positive integer forecast horizon
+  - `opts`: dictionary accepting all `.fc.fit` and `.fc.predict` options plus `fitted` (boolean, default `0b`)
+- **Returns**: forecast table when `fitted` is `0b` or omitted; dictionary `` `forecast`fitted `` holding both the forecast table and the in-sample fitted values table (with fitted intervals when `level` is non-empty) when `fitted:1b`.
+- **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `fitted:1b` is requested for a model that does not supply fitted values.
+
+```q
+t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
+(.fc.forecast[enlist .fc.naive[()!()]; t; 2; ()!()])`naive
+/ -> 3 3 14 14f
+```
+
+### `.fc.fitted_values[x]`
+
+Extracts in-sample fitted values as a long-format table with columns `(id_col; time_col; target_col)` followed by one column per model alias (and fitted interval columns when extracted from a `.fc.forecast[..., fitted:1b]` result with `level`).
+
+- **Arguments**: `x` — either a fitted set returned by `.fc.fit` or a `` `forecast`fitted `` result dictionary returned by `.fc.forecast` with `fitted:1b`.
+- **Returns**: unkeyed table of in-sample fitted values.
+- **Errors**: `invalid_arg` if `x` is neither a fitted set nor a forecast result dictionary, or if a model in `fs` does not provide fitted values.
+
+```q
+t:([] id:`a`a`a; ds:2020.01.01+til 3; y:1 2 3f);
+(.fc.fitted_values .fc.fit[enlist .fc.naive[()!()]; t; ()!()])`naive
+/ -> 0n 1 2f
 ```
