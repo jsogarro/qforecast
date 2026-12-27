@@ -11,7 +11,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
-| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor` |
+| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad` |
 
 ## Installation
 
@@ -249,9 +249,9 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 .mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)]
 ```
 
-## Prophet Trend, Changepoints, and Features (`.prophet`)
+## Prophet Trend, Features, and Log Posterior (`.prophet`)
 
-`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, and seasonality/holiday/regressor feature construction (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`):
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`):
 
 ```q
 \l prophet/q/load.q
@@ -269,6 +269,10 @@ feat:.prophet._features[fm; sr`df];                                           / 
 ig:.prophet._init_growth[fm; sr`df];
 fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
 .prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12; x1:120 122f)]        / 30 32f
+dat:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; ([] ds:2020.01.01+til 10; y:10f+2f*til 10)];
+par:.prophet._init_par[dat`model; dat];
+.prophet.logpost[dat; par]                                                    / -2.010816 (Stan lp__)
+(.prophet.logpost_grad[dat; par])`sigma_obs                                   / -14f (natural-scale grad)
 ```
 
 ## Dependency Checks and Capability Registry

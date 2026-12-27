@@ -1976,3 +1976,38 @@ m:.prophet.add_regressor[m; `x1; `prior_scale`standardize`mode!(4f; `auto; `addi
 (m[`extra_regressors; `x1])`prior_scale`standardize`mode
 / -> (4f; `auto; `additive)
 ```
+
+### `.prophet.logpost[data;par]`
+
+Evaluates Prophet's Stan log posterior `lp__` (matching `CmdStanModel(prophet_model.bin).log_prob(params, data, jacobian=False, sig_figs=17)` with data-only normalizing constants dropped) across linear (`trend_indicator=0`), logistic (`trend_indicator=1`), and flat (`trend_indicator=2`) growth models.
+
+- **Arguments**:
+  - `data`: Stan data dictionary (typically produced by `.prophet._data[m; t]`) containing `T` (positive int), `S` (non-negative int), `K` (positive int), `tau` (positive float), `trend_indicator` (`0`, `1`, or `2`), `y` (`T`-float), `t` (`T`-float), `cap` (`T`-float), `t_change` (`S`-float), `X` (`T x K` float matrix), `sigmas` (`K` positive floats), `s_a` (`K`-float additive mask), and `s_m` (`K`-float multiplicative mask). Optional cached `A`, `X_sa`, and `X_sm` matrices are reused when present.
+  - `par`: parameter dictionary on the natural (constrained) scale with keys `k` (finite scalar), `m` (finite scalar), `delta` (`S`-float vector), `sigma_obs` (strictly positive finite scalar), and `beta` (`K`-float vector).
+- **Returns**: float scalar (`-9h`) log posterior value `lp__`.
+- **Errors**: `invalid_arg` on missing or malformed `data`/`par` keys, `sigma_obs <= 0` or non-finite parameters, invalid `trend_indicator`, non-positive `tau` or `sigmas`, dimension mismatches, or a zero logistic segment growth rate.
+
+```q
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+d:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; t];
+p:.prophet._init_par[d`model; d];
+.prophet.logpost[d; p]
+/ -> -2.010816
+```
+
+### `.prophet.logpost_grad[data;par]`
+
+Computes the exact closed-form analytic gradient of `.prophet.logpost[data; par]` with respect to the natural (constrained) parameters `k`, `m`, `delta`, `sigma_obs`, and `beta`, including the reverse-mode adjoint through the piecewise-logistic continuity offsets `gamma`.
+
+- **Arguments**: identical to `.prophet.logpost[data; par]`.
+- **Returns**: dictionary `` `k`m`delta`sigma_obs`beta!(g_k; g_m; g_delta; g_sigma_obs; g_beta) `` with scalar float partials for `k`, `m`, and `sigma_obs`, an `S`-float vector for `delta` (using subgradient `0` at `delta = 0`, matching Stan's autodiff of `fabs`), and a `K`-float vector for `beta`. Multiply `g_sigma_obs` by `par`sigma_obs` to obtain the unconstrained-scale gradient with respect to `log(sigma_obs)` reported by Stan `log_prob`.
+- **Errors**: same `invalid_arg` checks as `.prophet.logpost`.
+
+```q
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+d:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; t];
+p:.prophet._init_par[d`model; d];
+g:.prophet.logpost_grad[d; p];
+(key g; g`sigma_obs)
+/ -> (`k`m`delta`sigma_obs`beta; -14f)
+```

@@ -215,6 +215,10 @@ cat <<'EOF' > "$T/prophet_smoke.q"
 .t.pfr:.prophet._features[.t.pfm; .t.psr`df];
 .t.pig:.prophet._init_growth[.t.pfm; .t.psr`df];
 .t.pfm[`params]:`k`m`delta!(.t.pig`k; .t.pig`m; (count .t.pfm`changepoints_t)#0f);
+.t.pdat:.prophet._data[.t.pm; .t.pt];
+.t.ppar:.prophet._init_par[.t.pdat`model; .t.pdat];
+.t.plp:.prophet.logpost[.t.pdat; .t.ppar];
+.t.pg:.prophet.logpost_grad[.t.pdat; .t.ppar];
 ok:all (
   `linear~.t.pm`growth;
   28f~.t.pfm`y_scale;
@@ -225,6 +229,8 @@ ok:all (
   all 1e-10>abs .prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds; x1:.t.pt`x1; flag:.t.pt`flag)]-.t.pt`y;
   (10; 4)~(count .prophet.fourier_series[.t.pt`ds; 7f; 2]; count first .prophet.fourier_series[.t.pt`ds; 7f; 2]);
   (`custom_w_delim_1`custom_w_delim_2`custom_w_delim_3`custom_w_delim_4,(`$"promo_delim_+0"),`x1)~.t.pfr`cols;
+  (not null .t.plp) and 0w>abs .t.plp;
+  `k`m`delta`sigma_obs`beta~key .t.pg;
   .t.cwd~system "cd"
  );
 -1 $[ok;"PROPHET SMOKE OK";"PROPHET SMOKE FAIL"];

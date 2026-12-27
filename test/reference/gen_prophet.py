@@ -7,6 +7,8 @@ test/reference/. Every reference function is called with keyword arguments.
 """
 from __future__ import annotations
 
+import argparse
+import dataclasses
 import json
 import logging
 import math
@@ -1156,9 +1158,413 @@ def gen_prophet_features() -> dict[str, Any]:
     return data
 
 
+def _to_stan_json(d: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        if isinstance(v, (pd.Series, pd.DataFrame)):
+            out[k] = v.to_numpy().tolist()
+        elif isinstance(v, np.ndarray):
+            out[k] = v.tolist()
+        elif isinstance(v, (np.floating, np.integer)):
+            out[k] = v.item()
+        else:
+            out[k] = v
+    return out
+
+
+def _eval_stan_log_prob(
+    csm: cmdstanpy.CmdStanModel,
+    par: dict[str, Any],
+    dat_json: dict[str, Any],
+    *,
+    jacobian: bool = False,
+    sig_figs: int | None = 17,
+) -> tuple[float, dict[str, Any]]:
+    n_cp = len(par["delta"])
+    n_reg = len(par["beta"])
+    kwargs: dict[str, Any] = {
+        "params": _to_stan_json(par),
+        "data": dat_json,
+        "jacobian": jacobian,
+    }
+    if sig_figs is not None:
+        kwargs["sig_figs"] = sig_figs
+    row = csm.log_prob(**kwargs).iloc[0]
+    lp = _fmt_float(row["lp__"])
+    grad = {
+        "k": _fmt_float(row["g_k"]),
+        "m": _fmt_float(row["g_m"]),
+        "delta": [_fmt_float(row[f"g_delta.{i + 1}"]) for i in range(n_cp)],
+        "sigma_obs": _fmt_float(row["g_sigma_obs"]),
+        "beta": [_fmt_float(row[f"g_beta.{j + 1}"]) for j in range(n_reg)],
+    }
+    return lp, grad
+
+
+def _dropped_constant(dat: dict[str, Any]) -> float:
+    n_t = int(dat["T"])
+    n_s = int(dat["S"])
+    n_k = int(dat["K"])
+    tau = float(dat["tau"])
+    sigmas = np.asarray(dat["sigmas"], dtype=np.float64)
+    return _fmt_float(
+        -0.5 * (n_t + n_k + 3) * math.log(2.0 * math.pi)
+        - 2.0 * math.log(5.0)
+        - math.log(0.5)
+        - n_s * math.log(2.0 * tau)
+        - float(np.sum(np.log(sigmas)))
+    )
+
+
+def _make_perturbations(
+    init_par: dict[str, Any],
+    fit_par: dict[str, Any],
+    growth: str,
+    seed: int,
+) -> list[tuple[str, dict[str, Any]]]:
+    rng = np.random.default_rng(seed)
+    k0 = float(fit_par["k"])
+    m0 = float(fit_par["m"])
+    d0 = np.asarray(fit_par["delta"], dtype=np.float64)
+    b0 = np.asarray(fit_par["beta"], dtype=np.float64)
+    n_cp = len(d0)
+    n_reg = len(b0)
+
+    def _safe_delta(scale: float, sparse: bool = False) -> list[float]:
+        raw = rng.uniform(low=-scale, high=scale, size=n_cp)
+        # Keep non-zero entries well away from 0 so centered finite-diff tests do not cross the kink
+        raw = np.where(np.abs(raw) < 0.25 * scale, np.where(raw >= 0.0, 0.35 * scale, -0.35 * scale), raw)
+        if sparse and n_cp > 1:
+            raw[::2] = 0.0
+        if growth == "logistic":
+            # Ensure every cumulative segment rate k + cumsum(delta) stays safely bounded away from 0
+            k_base = k0 if abs(k0) >= 0.25 else (0.5 if k0 >= 0.0 else -0.5)
+            cum = k_base + np.cumsum(raw)
+            for idx in range(n_cp):
+                if abs(cum[idx]) < 0.2:
+                    raw[idx] += 0.35 if k_base >= 0.0 else -0.35
+                    cum = k_base + np.cumsum(raw)
+        return [_fmt_float(x) for x in raw.tolist()]
+
+    def _rand_beta(scale: float) -> list[float]:
+        raw = b0 + rng.uniform(low=-scale, high=scale, size=n_reg)
+        return [_fmt_float(x) for x in raw.tolist()]
+
+    k_safe = k0 if (growth != "logistic" or abs(k0) >= 0.25) else (0.5 if k0 >= 0.0 else -0.5)
+    p1 = {
+        "k": _fmt_float(k_safe + 0.15),
+        "m": _fmt_float(m0 - 0.08),
+        "delta": _safe_delta(0.08, sparse=False),
+        "sigma_obs": 0.35,
+        "beta": _rand_beta(0.12),
+    }
+    p2 = {
+        "k": _fmt_float(k_safe - 0.12 if growth != "logistic" else k_safe + 0.30),
+        "m": _fmt_float(m0 + 0.14),
+        "delta": _safe_delta(0.15, sparse=False),
+        "sigma_obs": 0.12,
+        "beta": _rand_beta(0.25),
+    }
+    p3 = {
+        "k": _fmt_float(float(init_par["k"]) + 0.05),
+        "m": _fmt_float(float(init_par["m"]) - 0.04),
+        "delta": _safe_delta(0.06, sparse=True),
+        "sigma_obs": 0.75,
+        "beta": _rand_beta(0.05),
+    }
+    p4 = {
+        "k": _fmt_float(k_safe + 0.22),
+        "m": _fmt_float(m0 - 0.20),
+        "delta": [_fmt_float(x) for x in (d0 + np.where(np.arange(n_cp) % 2 == 0, 0.04, -0.04)).tolist()]
+        if growth != "logistic"
+        else _safe_delta(0.10, sparse=False),
+        "sigma_obs": 1.8,
+        "beta": _rand_beta(0.18),
+    }
+    return [
+        ("perturb_1", p1),
+        ("perturb_2", p2),
+        ("perturb_3", p3),
+        ("perturb_4", p4),
+    ]
+
+
+_LOGPOST_MODEL_OPT_KEYS = (
+    "growth",
+    "scaling",
+    "n_changepoints",
+    "changepoint_range",
+    "changepoint_prior_scale",
+    "yearly_seasonality",
+    "weekly_seasonality",
+    "daily_seasonality",
+    "seasonality_mode",
+    "holidays_mode",
+    "seasonality_prior_scale",
+    "holidays_prior_scale",
+)
+
+
+def _run_logpost_case(
+    csm: cmdstanpy.CmdStanModel,
+    spec: dict[str, Any],
+    seed: int,
+) -> dict[str, Any]:
+    df: pd.DataFrame = spec["df"]
+    ds_kind: str = spec["ds_kind"]
+    prophet_kwargs: dict[str, Any] = spec.get("prophet_kwargs", {})
+    added_s: list[dict[str, Any]] = spec.get("added_seasonalities", [])
+    added_r: list[dict[str, Any]] = spec.get("added_regressors", [])
+    holidays: pd.DataFrame | None = spec.get("holidays")
+
+    kwargs = dict(prophet_kwargs)
+    if holidays is not None:
+        kwargs["holidays"] = holidays.copy()
+
+    # Preprocess on a fresh Prophet object to get Stan inputs & initial params
+    m_prep = Prophet(**kwargs)
+    for sp in added_s:
+        m_prep.add_seasonality(**sp)
+    for rp in added_r:
+        m_prep.add_regressor(**rp)
+    mi = m_prep.preprocess(df=df.copy())
+    dat = dataclasses.asdict(mi)
+    dat_json = _to_stan_json(dat)
+    init_raw = dataclasses.asdict(m_prep.calculate_initial_params(num_total_regressors=mi.K))
+    init_par = {
+        "k": _fmt_float(init_raw["k"]),
+        "m": _fmt_float(init_raw["m"]),
+        "delta": [_fmt_float(x) for x in np.asarray(init_raw["delta"], dtype=np.float64).tolist()],
+        "sigma_obs": _fmt_float(init_raw["sigma_obs"]),
+        "beta": [_fmt_float(x) for x in np.asarray(init_raw["beta"], dtype=np.float64).tolist()],
+    }
+
+    # Fit a second identical Prophet object to get the MAP optimum on Stan's parameterisation
+    m_fit = Prophet(**kwargs)
+    for sp in added_s:
+        m_fit.add_seasonality(**sp)
+    for rp in added_r:
+        m_fit.add_regressor(**rp)
+    m_fit.fit(df=df.copy())
+    fit_par = {
+        "k": _fmt_float(np.asarray(m_fit.params["k"], dtype=np.float64).reshape(-1)[0]),
+        "m": _fmt_float(np.asarray(m_fit.params["m"], dtype=np.float64).reshape(-1)[0]),
+        "delta": [_fmt_float(x) for x in np.asarray(m_fit.params["delta"], dtype=np.float64).reshape(-1).tolist()],
+        "sigma_obs": _fmt_float(np.asarray(m_fit.params["sigma_obs"], dtype=np.float64).reshape(-1)[0]),
+        "beta": [_fmt_float(x) for x in np.asarray(m_fit.params["beta"], dtype=np.float64).reshape(-1).tolist()],
+    }
+
+    n_cp = int(dat["S"])
+    n_reg = int(dat["K"])
+    points_spec: list[tuple[str, dict[str, Any]]] = [
+        ("initial", init_par),
+        ("fitted", fit_par),
+        *_make_perturbations(init_par, fit_par, m_prep.growth, seed),
+    ]
+
+    points_out: list[dict[str, Any]] = []
+    for label, par in points_spec:
+        lp, grad = _eval_stan_log_prob(
+            csm=csm,
+            par=par,
+            dat_json=dat_json,
+            jacobian=False,
+            sig_figs=17,
+        )
+        points_out.append(
+            {
+                "label": label,
+                "params": par,
+                "lp": lp,
+                "grad_unconstrained": grad,
+            }
+        )
+
+    y_arr = np.asarray(dat["y"], dtype=np.float64)
+    t_arr = np.asarray(dat["t"], dtype=np.float64)
+    cap_arr = np.asarray(dat["cap"], dtype=np.float64)
+    x_arr = np.asarray(dat["X"], dtype=np.float64)
+    sample_idx = _sample_indices(len(y_arr), max_rows=30)
+
+    data_summary = {
+        "T": int(dat["T"]),
+        "S": n_cp,
+        "K": n_reg,
+        "tau": _fmt_float(dat["tau"]),
+        "trend_indicator": int(dat["trend_indicator"]),
+        "t_change": [_fmt_float(x) for x in np.asarray(dat["t_change"], dtype=np.float64).tolist()],
+        "sigmas": [_fmt_float(x) for x in np.asarray(dat["sigmas"], dtype=np.float64).tolist()],
+        "s_a": [_fmt_float(x) for x in np.asarray(dat["s_a"], dtype=np.float64).tolist()],
+        "s_m": [_fmt_float(x) for x in np.asarray(dat["s_m"], dtype=np.float64).tolist()],
+        "sample_idx": sample_idx,
+        "y_sample": [_fmt_float(y_arr[i]) for i in sample_idx],
+        "t_sample": [_fmt_float(t_arr[i]) for i in sample_idx],
+        "cap_sample": [_fmt_float(cap_arr[i]) for i in sample_idx],
+        "X_sample": [[_fmt_float(v) for v in x_arr[i].tolist()] for i in sample_idx],
+    }
+
+    return {
+        "name": spec["name"],
+        "ds_kind": ds_kind,
+        "input": _serialize_df_input(df, ds_kind),
+        "bool_cols": [c for c in df.columns if df[c].dtype == bool],
+        "model_opts": {k: prophet_kwargs[k] for k in _LOGPOST_MODEL_OPT_KEYS if k in prophet_kwargs},
+        "holidays": _serialize_holidays(holidays, ds_kind),
+        "added_seasonalities": added_s,
+        "added_regressors": added_r,
+        "data_summary": data_summary,
+        "dropped_constant": _dropped_constant(dat),
+        "init_par": init_par,
+        "points": points_out,
+        "_sentinel_dat": dat_json,
+    }
+
+
+def gen_prophet_logpost() -> dict[str, Any]:
+    """Generate reference fixtures for Wave P3 (Stan log posterior and analytic gradient)."""
+    exe = Path(prophet.__file__).parent / "stan_model" / "prophet_model.bin"
+    csm = cmdstanpy.CmdStanModel(exe_file=str(exe))
+
+    df_daily_731 = _make_daily_series(n_rows=731, start="2020-01-01", seed=20260101)
+    df_daily_730 = _make_daily_series(n_rows=730, start="2020-01-01", seed=20260102)
+    df_daily_90 = _make_daily_series(n_rows=90, start="2022-01-01", seed=20260103)
+    df_hourly_1440 = _make_hourly_1440()
+    df_monthly_120 = _make_monthly_120()
+    df_logistic_500, _ = _make_logistic_500()
+    df_holiday_730, holidays_730 = _make_holiday_730_with_features()
+
+    case_specs: list[dict[str, Any]] = [
+        {"name": "daily_731", "df": df_daily_731, "ds_kind": "date"},
+        {
+            "name": "daily_730_multiplicative",
+            "df": df_daily_730,
+            "ds_kind": "date",
+            "prophet_kwargs": {"seasonality_mode": "multiplicative"},
+        },
+        {"name": "daily_90", "df": df_daily_90, "ds_kind": "date"},
+        {
+            "name": "daily_90_flat",
+            "df": df_daily_90,
+            "ds_kind": "date",
+            "prophet_kwargs": {"growth": "flat"},
+        },
+        {
+            "name": "daily_90_zero_cp_no_seas",
+            "df": df_daily_90,
+            "ds_kind": "date",
+            "prophet_kwargs": {
+                "n_changepoints": 0,
+                "yearly_seasonality": False,
+                "weekly_seasonality": False,
+                "daily_seasonality": False,
+            },
+        },
+        {"name": "hourly_1440", "df": df_hourly_1440, "ds_kind": "timestamp"},
+        {"name": "monthly_120", "df": df_monthly_120, "ds_kind": "date"},
+        {
+            "name": "logistic_500",
+            "df": df_logistic_500,
+            "ds_kind": "date",
+            "prophet_kwargs": {"growth": "logistic"},
+        },
+        {
+            "name": "holiday_730",
+            "df": df_holiday_730,
+            "ds_kind": "date",
+            "prophet_kwargs": {
+                "seasonality_mode": "additive",
+                "holidays_mode": "multiplicative",
+                "holidays_prior_scale": 10.0,
+            },
+            "holidays": holidays_730,
+            "added_regressors": [
+                {"name": "reg1", "prior_scale": 2.5, "standardize": "auto", "mode": "additive"},
+                {"name": "reg2", "prior_scale": 6.0, "standardize": "auto", "mode": "multiplicative"},
+            ],
+        },
+    ]
+
+    cases: list[dict[str, Any]] = []
+    sentinel_src: dict[str, Any] | None = None
+    for idx, spec in enumerate(case_specs):
+        res = _run_logpost_case(csm=csm, spec=spec, seed=20260301 + idx)
+        dat_json = res.pop("_sentinel_dat")
+        if spec["name"] == "daily_731":
+            sentinel_src = {"case": res, "dat_json": dat_json}
+        cases.append(res)
+
+    if sentinel_src is None:
+        raise AssertionError("daily_731 sentinel case missing")
+    scase = sentinel_src["case"]
+    sdat = sentinel_src["dat_json"]
+    pt_a = scase["points"][0]
+    pt_b = scase["points"][1]
+    lp_def_sig_a, _ = _eval_stan_log_prob(
+        csm=csm, par=pt_a["params"], dat_json=sdat, jacobian=False, sig_figs=None
+    )
+    lp_def_sig_b, _ = _eval_stan_log_prob(
+        csm=csm, par=pt_b["params"], dat_json=sdat, jacobian=False, sig_figs=None
+    )
+    lp_def_jac_a, _ = _eval_stan_log_prob(
+        csm=csm, par=pt_a["params"], dat_json=sdat, jacobian=True, sig_figs=17
+    )
+    lp_def_jac_b, _ = _eval_stan_log_prob(
+        csm=csm, par=pt_b["params"], dat_json=sdat, jacobian=True, sig_figs=17
+    )
+    diff_sig17 = pt_b["lp"] - pt_a["lp"]
+    diff_def_sig = lp_def_sig_b - lp_def_sig_a
+    diff_def_jac = lp_def_jac_b - lp_def_jac_a
+    if abs(diff_def_sig - diff_sig17) <= 1e-9:
+        raise AssertionError("Default-precision sentinel did not exceed 1e-9 gate")
+    if abs(diff_def_jac - diff_sig17) <= 1e-9:
+        raise AssertionError("Default-jacobian sentinel did not exceed 1e-9 gate")
+
+    data = {
+        "prophet_version": prophet.__version__,
+        "cmdstanpy_version": cmdstanpy.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "oracle_settings": {
+            "stan_exe": "prophet/stan_model/prophet_model.bin",
+            "jacobian": False,
+            "sig_figs": 17,
+            "params_scale": "constrained",
+            "sentinel": {
+                "series": "daily_731",
+                "point_a": pt_a["label"],
+                "point_b": pt_b["label"],
+                "lp_default_sig_figs_a": lp_def_sig_a,
+                "lp_default_sig_figs_b": lp_def_sig_b,
+                "lp_default_jacobian_a": lp_def_jac_a,
+                "lp_default_jacobian_b": lp_def_jac_b,
+                "lp_sig17_a": pt_a["lp"],
+                "lp_sig17_b": pt_b["lp"],
+            },
+        },
+        "cases": cases,
+    }
+    out_path = OUT_DIR / "prophet_logpost.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
-    gen_prophet_trend()
-    gen_prophet_features()
+    parser = argparse.ArgumentParser(description="Generate Prophet reference fixtures.")
+    parser.add_argument(
+        "--only",
+        choices=("trend", "features", "logpost"),
+        default=None,
+        help="Generate only the selected fixture file.",
+    )
+    args = parser.parse_args()
+    if args.only is None or args.only == "trend":
+        gen_prophet_trend()
+    if args.only is None or args.only == "features":
+        gen_prophet_features()
+    if args.only is None or args.only == "logpost":
+        gen_prophet_logpost()
 
 
 if __name__ == "__main__":

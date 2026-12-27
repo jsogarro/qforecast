@@ -470,5 +470,16 @@ if[.fc.has `.dist.qnorm;
   cols .ex.pfeat`component_cols;
   `additive_terms`extra_regressors_additive`holidays`monthly`multiplicative_terms`promo`x1];
 
+/ qforecast.prophet Stan log posterior and analytic gradient: .prophet.logpost, .prophet.logpost_grad
+.ex.pdat:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; .ex.pt];
+.ex.ppar:.prophet._init_par[.ex.pdat`model; .ex.pdat];
+.ex.plp:.prophet.logpost[.ex.pdat; .ex.ppar];
+.ex.pgrad:.prophet.logpost_grad[.ex.pdat; .ex.ppar];
+.ex.check["prophet.logpost exact linear zero-residual";
+  1e-12>abs .ex.plp-neg (0.02*(.ex.ppar`k)*.ex.ppar`k)+(0.02*(.ex.ppar`m)*.ex.ppar`m)+2f; 1b];
+.ex.check["prophet.logpost_grad keys"; key .ex.pgrad; `k`m`delta`sigma_obs`beta];
+.ex.check["prophet.logpost_grad sigma_obs at residual 0";
+  1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
+
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
