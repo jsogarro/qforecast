@@ -141,98 +141,68 @@ def _make_constant_panel() -> pd.DataFrame:
     )
 
 
+_SIMPLE_KINDS: dict[type, str] = {
+    ExpandingMean: "expanding_mean",
+    ExpandingStd: "expanding_std",
+    ExpandingMin: "expanding_min",
+    ExpandingMax: "expanding_max",
+}
+
+_ROLLING_KINDS: dict[type, str] = {
+    RollingMean: "rolling_mean",
+    RollingStd: "rolling_std",
+    RollingMin: "rolling_min",
+    RollingMax: "rolling_max",
+    RollingQuantile: "rolling_quantile",
+}
+
+_SEASONAL_ROLLING_KINDS: dict[type, str] = {
+    SeasonalRollingMean: "seasonal_rolling_mean",
+    SeasonalRollingStd: "seasonal_rolling_std",
+    SeasonalRollingMin: "seasonal_rolling_min",
+    SeasonalRollingMax: "seasonal_rolling_max",
+    SeasonalRollingQuantile: "seasonal_rolling_quantile",
+}
+
+
+def _describe_rolling(tfm: Any, kind: str, *, seasonal: bool = False) -> dict[str, Any]:
+    desc: dict[str, Any] = {"kind": kind}
+    if hasattr(tfm, "p"):
+        desc["p"] = float(tfm.p)
+    if seasonal:
+        desc["season_length"] = int(tfm.season_length)
+    desc["window_size"] = int(tfm.window_size)
+    desc["min_samples"] = None if tfm.min_samples is None else int(tfm.min_samples)
+    return desc
+
+
 def _describe_spec(tfm: Any) -> dict[str, Any]:
-    if isinstance(tfm, Offset):
-        return {"kind": "offset", "n": int(tfm.n), "tfm": _describe_spec(tfm.tfm)}
-    if isinstance(tfm, Combine):
-        return {
+    t = type(tfm)
+    desc: dict[str, Any] | None = None
+    if t in _SIMPLE_KINDS:
+        desc = {"kind": _SIMPLE_KINDS[t]}
+    elif t in _ROLLING_KINDS:
+        desc = _describe_rolling(tfm, _ROLLING_KINDS[t])
+    elif t in _SEASONAL_ROLLING_KINDS:
+        desc = _describe_rolling(tfm, _SEASONAL_ROLLING_KINDS[t], seasonal=True)
+    elif isinstance(tfm, Offset):
+        desc = {"kind": "offset", "n": int(tfm.n), "tfm": _describe_spec(tfm.tfm)}
+    elif isinstance(tfm, Combine):
+        desc = {
             "kind": "combine",
             "op": tfm.operator.__name__,
             "tfm1": _describe_spec(tfm.tfm1),
             "tfm2": _describe_spec(tfm.tfm2),
         }
-    if isinstance(tfm, LookupLag):
-        return {"kind": "lookup_lag", "partition_by": list(tfm.partition_by)}
-    if isinstance(tfm, ExponentiallyWeightedMean):
-        return {"kind": "ewm", "alpha": float(tfm.alpha)}
-    if isinstance(tfm, ExpandingQuantile):
-        return {"kind": "expanding_quantile", "p": float(tfm.p)}
-    if isinstance(tfm, ExpandingMean):
-        return {"kind": "expanding_mean"}
-    if isinstance(tfm, ExpandingStd):
-        return {"kind": "expanding_std"}
-    if isinstance(tfm, ExpandingMin):
-        return {"kind": "expanding_min"}
-    if isinstance(tfm, ExpandingMax):
-        return {"kind": "expanding_max"}
-    if isinstance(tfm, SeasonalRollingQuantile):
-        return {
-            "kind": "seasonal_rolling_quantile",
-            "p": float(tfm.p),
-            "season_length": int(tfm.season_length),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, SeasonalRollingMean):
-        return {
-            "kind": "seasonal_rolling_mean",
-            "season_length": int(tfm.season_length),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, SeasonalRollingStd):
-        return {
-            "kind": "seasonal_rolling_std",
-            "season_length": int(tfm.season_length),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, SeasonalRollingMin):
-        return {
-            "kind": "seasonal_rolling_min",
-            "season_length": int(tfm.season_length),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, SeasonalRollingMax):
-        return {
-            "kind": "seasonal_rolling_max",
-            "season_length": int(tfm.season_length),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, RollingQuantile):
-        return {
-            "kind": "rolling_quantile",
-            "p": float(tfm.p),
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, RollingMean):
-        return {
-            "kind": "rolling_mean",
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, RollingStd):
-        return {
-            "kind": "rolling_std",
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, RollingMin):
-        return {
-            "kind": "rolling_min",
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    if isinstance(tfm, RollingMax):
-        return {
-            "kind": "rolling_max",
-            "window_size": int(tfm.window_size),
-            "min_samples": None if tfm.min_samples is None else int(tfm.min_samples),
-        }
-    raise TypeError(f"Unsupported lag transform: {type(tfm)}")
+    elif isinstance(tfm, LookupLag):
+        desc = {"kind": "lookup_lag", "partition_by": list(tfm.partition_by)}
+    elif isinstance(tfm, ExponentiallyWeightedMean):
+        desc = {"kind": "ewm", "alpha": float(tfm.alpha)}
+    elif isinstance(tfm, ExpandingQuantile):
+        desc = {"kind": "expanding_quantile", "p": float(tfm.p)}
+    if desc is None:
+        raise TypeError(f"Unsupported lag transform: {t}")
+    return desc
 
 
 def _run_panel_fixture(
@@ -253,15 +223,15 @@ def _run_panel_fixture(
     feat_cols = [str(c) for c in out.columns if c not in base_cols]
 
     # Map every feature column to its exact spec + lag metadata
-    specs_meta: list[dict[str, Any]] = []
-    for lag in lags:
-        specs_meta.append({"col": f"lag{lag}", "lag": int(lag), "spec": {"kind": "lag"}})
+    specs_meta: list[dict[str, Any]] = [
+        {"col": f"lag{lag}", "lag": int(lag), "spec": {"kind": "lag"}}
+        for lag in lags
+    ]
     for lag, tfms in lag_transforms.items():
-        for tfm in tfms:
-            col_name = tfm._get_name(lag)
-            specs_meta.append(
-                {"col": col_name, "lag": int(lag), "spec": _describe_spec(tfm)}
-            )
+        specs_meta.extend(
+            {"col": tfm._get_name(lag), "lag": int(lag), "spec": _describe_spec(tfm)}
+            for tfm in tfms
+        )
 
     expected_cols = [m["col"] for m in specs_meta]
     if feat_cols != expected_cols:
@@ -323,10 +293,11 @@ def _run_lookup_future_fixture() -> dict[str, Any]:
             "unique_id": ["s0"] * 8 + ["s1"] * 8,
             "ds": list(fut_dates) * 2,
             # Includes seen ("A","B","C"), unseen ("U"), then repeated ("U")
-            "p1": ["A", "U", "B", "U", "C", "A", "U", "B"]
-            + ["B", "A", "W", "W", "C", "A", "W", "B"],
-            "p2": [1, 1, 2, 1, 9, 1, 1, 2]
-            + [2, 1, 1, 1, 2, 2, 1, 1],
+            "p1": [
+                "A", "U", "B", "U", "C", "A", "U", "B",
+                "B", "A", "W", "W", "C", "A", "W", "B",
+            ],
+            "p2": [1, 1, 2, 1, 9, 1, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1],
         }
     )
 
@@ -337,7 +308,7 @@ def _run_lookup_future_fixture() -> dict[str, Any]:
     recorded: list[dict[str, dict[str, float | None]]] = []
 
     class _StepRecorder(BaseEstimator):
-        def fit(self, X: pd.DataFrame, y: pd.Series) -> _StepRecorder:
+        def fit(self, _X: pd.DataFrame, _y: pd.Series) -> _StepRecorder:
             self.step_ = 0
             return self
 
