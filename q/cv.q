@@ -1,7 +1,7 @@
 / cv.q — Temporal cross-validation splitters and backtesting driver
 
 .fc._CV_SPLIT_OPTS:`h`n_windows`step_size`test_size`input_size`initial;
-.fc._CV_OPTS:`id_col`time_col`target_col`freq`h`n_windows`step_size`test_size`input_size`initial`refit`level`fitted`fallback`threads`intervals;
+.fc._CV_OPTS:`id_col`time_col`target_col`freq`id_range`ids`h`n_windows`step_size`test_size`input_size`initial`refit`level`fitted`fallback`threads`chunk`intervals;
 
 .fc._pos_int:{[v;nm]
   .fc.validate[$[type[v] in -6 -7h; (not null v) and v>0; 0b];
@@ -174,8 +174,8 @@
   (`fc_ok; `mean`lo`hi`fitted!(flip mm; lo_out; hi_out; fv))
  };
 
-.fc._cv_run_panel:{[cfg;nw;use_p]
-  wres:.fc._map[.fc._cv_panel_win[cfg]; til nw; use_p];
+.fc._cv_run_panel:{[cfg;nw;use_p;ch]
+  wres:.fc._map_chunked[.fc._cv_panel_win[cfg]; til nw; use_p; ch];
   errs:where {`fc_err~first x} each wres;
   if[0<count errs; :(`fc_err; (wres first errs) 1)];
   res:{x 1} each wres;
@@ -288,10 +288,10 @@
   `mean`lo`hi`fitted!(means;lo;hi;fvs)
  };
 
-.fc._cv_run_refit_ps:{[cfg;nw_by_i;use_p]
+.fc._cv_run_refit_ps:{[cfg;nw_by_i;use_p;ch]
   ni:count nw_by_i;
   jobs:raze {[i;nw] (i,) each til nw}'[til ni; nw_by_i];
-  res:.fc._map[.fc._cv_one_refit_job[cfg]; jobs; use_p];
+  res:.fc._map_chunked[.fc._cv_one_refit_job[cfg]; jobs; use_p; ch];
   errs:where {`fc_err~first x} each res;
   if[0<count errs; '(res first errs) 1];
   vals:{x 1} each res;
@@ -300,9 +300,9 @@
   .fc._cv_collect_per_series[by_i; nw_by_i; count cfg`lvls; cfg`want_f]
  };
 
-.fc._cv_run_fwd_ps:{[cfg;nw_by_i;use_p]
+.fc._cv_run_fwd_ps:{[cfg;nw_by_i;use_p;ch]
   ni:count nw_by_i;
-  res:.fc._map[.fc._cv_series_fwd[cfg]; til ni; use_p];
+  res:.fc._map_chunked[.fc._cv_series_fwd[cfg]; til ni; use_p; ch];
   errs:where {`fc_err~first x} each res;
   if[0<count errs; '(res first errs) 1];
   by_i:{x 1} each res;
@@ -318,6 +318,7 @@
   has_fb:`fallback in key o;
   fb:$[has_fb; .fc._check_spec o`fallback; ()!()];
   use_p:.fc._use_threads o;
+  ch:.fc._parse_chunk o;
   lvls:.fc._norm_levels $[`level in key o; o`level; 0#0f];
   want_f:$[`fitted in key o;
     [.fc.validate[-1h=type o`fitted; "fitted must be boolean"]; o`fitted];
@@ -338,13 +339,13 @@
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
-  popts:(`h`n_windows`step_size`test_size`input_size`initial`refit`level`fitted`fallback`threads`intervals) _ o;
+  popts:(`h`n_windows`step_size`test_size`input_size`initial`refit`level`fitted`fallback`threads`chunk`intervals) _ o;
   p:.fc.panel[t;popts];
   req_x:.fc._needs_union[ms;fb;has_fb];
   miss_x:req_x where not req_x in key p`X;
   .fc.validate[0=count miss_x; "missing required exogenous column(s): ",", " sv string miss_x];
 
-  sopts:(`id_col`time_col`target_col`freq`refit`level`fitted`fallback`threads`intervals) _ o;
+  sopts:(`id_col`time_col`target_col`freq`id_range`ids`refit`level`fitted`fallback`threads`chunk`intervals) _ o;
   sp:.fc.cv_splits[p;sopts];
   scfg:.fc._parse_split_opts sopts;
   h:scfg`h;
@@ -392,15 +393,15 @@
     done:0b;
     if[can_p;
       pcfg:`p`ctxs`m`tr_s`tr_e`te_s`h`lvls`want_f`has_ci`ci!(p;ctxs;m;tr_s;tr_e;te_s;h;lvls;want_f;has_ci;ci);
-      pr:.fc._cv_run_panel[pcfg; nw_common; use_p];
+      pr:.fc._cv_run_panel[pcfg; nw_common; use_p; ch];
       if[`fc_ok~pr 0; mres:pr 1; done:1b];
       if[(not done) and not has_fb; 'pr 1]];
     if[not done;
       pscfg:`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`rf_freq`has_ci`ci!(
         ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;rf`freq;has_ci;ci);
       mres:$[rf`is_true;
-        .fc._cv_run_refit_ps[pscfg; nw_by_i; use_p];
-        .fc._cv_run_fwd_ps[pscfg; nw_by_i; use_p]]];
+        .fc._cv_run_refit_ps[pscfg; nw_by_i; use_p; ch];
+        .fc._cv_run_fwd_ps[pscfg; nw_by_i; use_p; ch]]];
     col_names,:al;
     col_vals,:enlist mres`mean;
     if[0<count lvls;

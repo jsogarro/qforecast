@@ -6,7 +6,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 
 | Namespace | Entry | Surface |
 |-----------|-------|---------|
-| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features` |
+| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`, `.fc.simulate` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 
@@ -127,6 +127,44 @@ m:.fc.pipeline[enlist .fc.diff 1; .fc.naive[(enlist `alias)!enlist `diff_naive]]
 fe:.fc.features[t; (.fc.trend[; 1D00:00:00;]; .fc.fourier[; 1D00:00:00; 7; 1;]; .fc.time_features[; 1D00:00:00; `dayofweek`month;]); 2];
 cols fe`future                                            / `id`ds`trend`sin1_7`cos1_7`dayofweek`month
 ```
+
+## Simulation, Scale, and Benchmarks
+
+`.fc.simulate[models;t;h;opts]` generates `n_paths` simulated future paths per series from models implementing `sample` (`.fc.naive`, `.fc.seasonal_naive`, or custom specs), supporting seeded normal or bootstrap draws and deterministic innovation replay via the `draws` option. `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.cross_validation`, and `.fc.simulate` accept `threads` + `chunk` for chunked `peach` execution, and `.fc.panel` accepts splayed and partitioned tables with `id_range` / `ids` filtering:
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
+.fc.simulate[.fc.naive[()!()]; t; 2; `n_paths`draws!(2; (1 2f; -1 -2f))]
+.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t; 4; `n_paths`seed`threads`chunk!(100; 42; 1b; 50)]
+.fc.panel[t; (enlist `id_range)!enlist `s0`s0]
+```
+
+Run the benchmark scripts for `N = 1,000; 10,000; 100,000` series of 144 daily observations (`h = 12`):
+
+```bash
+q benchmarks/run.q -q
+"$PEACHQ_Q" benchmarks/run.q
+python3 benchmarks/run.py --ns 1000,10000,100000 --t 144 --h 12 --n-jobs 1
+```
+
+Observed single-thread wall-clock seconds (`T = 144`, `h = 12`; kdb+ 4.1 and PeachQ 0.94 run in `linux/amd64` containers under Apple Silicon emulation, Python 3.12 runs natively; per-series fitted dictionaries cap at `N = 10,000` by default via `BENCH_MAX_PS_N`, while `panel_fit` scales cleanly to `N = 100,000`):
+
+| Engine & Path | Model | N = 1,000 | N = 10,000 | N = 100,000 |
+|---|---|---:|---:|---:|
+| kdb+ 4.1 (`panel`) | `naive` | 0.020 s | 0.868 s | 10.54 s |
+| kdb+ 4.1 (`panel`) | `seasonal_naive` | 0.026 s | 0.709 s | 6.60 s |
+| kdb+ 4.1 (`per_series`) | `naive` | 0.029 s | 0.459 s | — |
+| kdb+ 4.1 (`per_series`) | `seasonal_naive` | 0.035 s | 0.400 s | — |
+| kdb+ 4.1 (`panel_slice` / `per_series`) | `ema` | 0.014 s / 0.004 s | 0.116 s / 0.012 s | — |
+| PeachQ 0.94 (`panel`) | `naive` | 0.127 s | 1.241 s | 15.53 s |
+| PeachQ 0.94 (`panel`) | `seasonal_naive` | 0.127 s | 1.159 s | 15.73 s |
+| PeachQ 0.94 (`per_series`) | `naive` | 0.153 s | 3.604 s | — |
+| PeachQ 0.94 (`per_series`) | `seasonal_naive` | 0.196 s | 3.739 s | — |
+| PeachQ 0.94 (`panel_slice` / `per_series`) | `ema` | 0.055 s / 0.002 s | 0.447 s / 0.022 s | — |
+| Python `statsforecast` 2.1.1 | `naive` | 0.072 s | 0.259 s | 15.20 s |
+| Python `statsforecast` 2.1.1 | `seasonal_naive` | 0.031 s | 0.284 s | 12.80 s |
+
+Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `panel_predict` (avoids allocating `N` per-series dictionaries at `N = 100,000` and is ~3x faster than per-series on PeachQ at `N = 10,000`); `ema`-based recursions default to per-series unpadded `ema` under chunked `peach` (10–20x faster than `.fc._ema_panel` at `N = 10,000`).
 
 ## Baselines and Analytic Intervals (`.sf`)
 

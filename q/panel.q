@@ -227,15 +227,67 @@
   flip cols_f
  };
 
+.fc._resolve_source:{[t]
+  if[98h=type t; :t];
+  if[-11h=type t;
+    s:string t;
+    if[(0<count s) and ":"=first s;
+      p:$["/"=last s; t; `$s,"/"];
+      ks:@[{key x};p;{()}];
+      .fc.validate[(11h=type ks) and `.d in ks; "splayed table not found: ",s];
+      :p];
+    v:@[{value x};t;{(::)}];
+    .fc.validate[98h=type v; "input must be an unkeyed table or splayed/partitioned table"];
+    :v];
+  .fc.validate[0b; "input must be an unkeyed table or splayed/partitioned table"];
+  t
+ };
+
+.fc._materialize_table:{[t;ic;tc;yc;o]
+  src:.fc._resolve_source t;
+  has_rng:`id_range in key o;
+  has_ids:`ids in key o;
+  .fc.validate[not has_rng and has_ids; "id_range cannot be combined with ids"];
+  wc:();
+  if[has_rng;
+    rng:o`id_range;
+    .fc.validate[$[11h=type rng; (2=count rng) and not any null rng; 0b];
+      "id_range must be a 2-element symbol list without nulls"];
+    .fc.validate[rng[0]<=rng 1; "id_range start must be <= end"];
+    wc:enlist (within; ic; enlist rng)];
+  if[has_ids;
+    iv:.fc._norm_syms[o`ids;"ids"];
+    .fc.validate[(0<count iv) and not any null iv; "ids must be a non-empty symbol list without nulls"];
+    wc:enlist (in; ic; enlist iv)];
+  cs:cols src;
+  .fc.validate[(-11h=type ic) and (-11h=type tc) and -11h=type yc; "column names must be symbol atoms"];
+  .fc.validate[ic in cs; "missing id_col: ",string ic];
+  .fc.validate[tc in cs; "missing time_col: ",string tc];
+  .fc.validate[yc in cs; "missing target_col: ",string yc];
+  qp:@[{.Q.qp x};src;{0}];
+  is_mem:(98h=type src) and 0~qp;
+  is_par:1b~qp;
+  if[is_mem and 0=count wc; :src];
+  sel_cols:$[is_par and not (first cs) in (ic;tc;yc); cs except first cs; cs];
+  proj:$[is_par and (count sel_cols)<count cs; sel_cols!sel_cols; ()];
+  mt:?[src; wc; 0b; proj];
+  if[20h<=type mt ic;
+    d:flip mt;
+    d[ic]:value d ic;
+    mt:flip d];
+  mt
+ };
+
 .fc.panel:{[t;opts]
-  o:.fc._opts[opts;`id_col`time_col`target_col`freq];
+  o:.fc._opts[opts;`id_col`time_col`target_col`freq`id_range`ids];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
-  .fc._check_table[t;ic;tc];
-  .fc.validate[(-11h=type yc) and yc in cols t; "missing target_col: ",string yc];
-  .fc.validate[(type t yc) in 5 6 7 8 9h; "target column must be numeric"];
-  ids:t ic; ds:t tc; yv:`float$t yc;
+  mt:.fc._materialize_table[t;ic;tc;yc;o];
+  .fc._check_table[mt;ic;tc];
+  .fc.validate[(-11h=type yc) and yc in cols mt; "missing target_col: ",string yc];
+  .fc.validate[(type mt yc) in 5 6 7 8 9h; "target column must be numeric"];
+  ids:mt ic; ds:mt tc; yv:`float$mt yc;
   .fc._check_no_dups[ids;ds];
   freq:$[`freq in key o; o`freq; .fc.freq_infer ds];
   .fc._check_time_compat[type ds;freq];
@@ -249,12 +301,12 @@
   env:{[pos;idx] max pos idx}[pos] each g uids;
   nv:1+env-stv;
   ym:.fc._to_mat[nt;g;uids;pos;yv];
-  xc:(cols t) except ic,tc,yc;
+  xc:(cols mt) except ic,tc,yc;
   xmap:$[0=count xc;
     (0#`)!();
     [
-      {[t;c] .fc.validate[(type t c) in 1 5 6 7 8 9h; "exogenous column must be numeric: ",string c]}[t] each xc;
-      xc!{[nt;g;uids;pos;t;c] .fc._to_mat[nt;g;uids;pos;`float$t c]}[nt;g;uids;pos;t] each xc
+      {[mt;c] .fc.validate[(type mt c) in 1 5 6 7 8 9h; "exogenous column must be numeric: ",string c]}[mt] each xc;
+      xc!{[nt;g;uids;pos;mt;c] .fc._to_mat[nt;g;uids;pos;`float$mt c]}[nt;g;uids;pos;mt] each xc
     ]];
   `ids`ds`freq`Y`n`start`X!(uids;gds;freq;ym;nv;stv;xmap)
  };
