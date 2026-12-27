@@ -141,6 +141,60 @@ if[.fc.has `.dist.qnorm;
 .ex.check["conformal cross_validation cols";
   cols .ex.cv_ci; `id`ds`cutoff`y`naive`naive_lo_80`naive_hi_80];
 
+/ Target transforms and pipeline: .fc.log, .fc.diff, .fc.standard, .fc.minmax, .fc.robust,
+/ .fc.global, .fc.tfm_fit_transform, .fc.tfm_inverse, .fc.tfm_update, .fc.pipeline
+.ex.tt1:([] id:3#`a; ds:2020.01.01+til 3; y:1 2 4f);
+.ex.tf_log:.fc.tfm_fit_transform[enlist .fc.log[()!()]; .ex.tt1; ()!()];
+.ex.check["log round-trip"; all 1e-12>abs ((.fc.tfm_inverse[.ex.tf_log; .ex.tf_log`data; ()!()])`y)-1 2 4f; 1b];
+
+.ex.tt2:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
+.ex.tf_diff:.fc.tfm_fit_transform[enlist .fc.diff 1; .ex.tt2; ()!()];
+.ex.check["diff forward"; (.ex.tf_diff`data)`y; 0n 2 3 4 5f];
+.ex.check["tfm_inverse diff forecast";
+  (.fc.tfm_inverse[.ex.tf_diff; ([] id:3#`a; ds:2020.01.06+til 3; y:5 5 5f); ()!()])`y; 29 34 39f];
+.ex.tf_du:.fc.tfm_update[.ex.tf_diff; ([] id:`a`a; ds:2020.01.06 2020.01.07; y:30 37f)];
+.ex.check["tfm_update diff"; (.ex.tf_du`data)`y; 6 7f];
+
+.ex.tt3:([] id:5#`a; ds:2020.01.01+til 5; y:1 2 3 4 5f);
+.ex.tf_std:.fc.tfm_fit_transform[enlist .fc.standard[()!()]; .ex.tt3; ()!()];
+.ex.check["standard round-trip";
+  all 1e-12>abs ((.fc.tfm_inverse[.ex.tf_std; .ex.tf_std`data; ()!()])`y)-1 2 3 4 5f; 1b];
+.ex.check["minmax forward";
+  ((.fc.tfm_fit_transform[enlist .fc.minmax[()!()]; .ex.tt3; ()!()])`data)`y; 0 0.25 0.5 0.75 1f];
+.ex.check["robust mad forward";
+  ((.fc.tfm_fit_transform[enlist .fc.robust[(enlist `scale)!enlist `mad]; .ex.tt3; ()!()])`data)`y; -2 -1 0 1 2f];
+.ex.tf_cmp:.fc.tfm_fit_transform[(.fc.diff 1; .fc.standard[()!()]); .ex.tt2; ()!()];
+.ex.check["tfm_fit_transform compound state count"; count .ex.tf_cmp`state; 2];
+
+.ex.gstep:.fc.global[{[y] `m`s!(avg y; dev y)}; {[st;y] (y-st`m)%st`s}; {[st;y] (st`m)+y*st`s}];
+.ex.ttg:([] id:`a`a`b`b; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 3 10 30f);
+.ex.tfg:.fc.tfm_fit_transform[enlist .ex.gstep; .ex.ttg; ()!()];
+.ex.check["global round-trip";
+  all 1e-12>abs ((.fc.tfm_inverse[.ex.tfg; .ex.tfg`data; ()!()])`y)-1 3 10 30f; 1b];
+
+.ex.tpipe:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 19 24 30f);
+.ex.mpipe:.fc.pipeline[enlist .fc.diff 1; .fc.naive[(enlist `alias)!enlist `diff_naive]];
+.ex.check["pipeline diff+naive";
+  (.fc.forecast[enlist .ex.mpipe; .ex.tpipe; 3; ()!()])`diff_naive; 36 42 48f];
+
+/ Exogenous features: .fc.fourier, .fc.trend, .fc.time_features, .fc.future_exog_to_historic, .fc.features
+.ex.tfe:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f; x1:100 101 102 103 104 200 201 202f);
+.ex.rfour:.fc.fourier[.ex.tfe; 1D00:00:00; 7; 2; 2];
+.ex.check["fourier future cols"; cols .ex.rfour`future; `id`ds`sin1_7`sin2_7`cos1_7`cos2_7];
+.ex.rtrend:.fc.trend[.ex.tfe; 1D00:00:00; 2];
+.ex.check["trend df"; (.ex.rtrend`df)`trend; 1 2 3 4 5 3 4 5f];
+.ex.check["trend future"; (.ex.rtrend`future)`trend; 6 7 6 7f];
+.ex.ttf:([] id:2#`a; ds:2020.12.31 2021.01.01; y:1 2f);
+.ex.rtf:.fc.time_features[.ex.ttf; 1D00:00:00; `dayofweek`week; 1];
+.ex.check["time_features iso week"; (.ex.rtf`df)`week; 53 53];
+.ex.check["time_features future dow"; (.ex.rtf`future)`dayofweek; enlist 5];
+.ex.tex:([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f; x1:10 20 30 40f);
+.ex.rex:.fc.future_exog_to_historic[.ex.tex; 1D00:00:00; enlist `x1; 2];
+.ex.check["future_exog_to_historic df"; (.ex.rex`df)`x1; 0n 0n 10 20f];
+.ex.check["future_exog_to_historic future"; (.ex.rex`future)`x1; 30 40f];
+.ex.rfeats:.fc.features[.ex.tfe; (.fc.trend[; 1D00:00:00;]; .fc.fourier[; 1D00:00:00; 7; 1;]); 2];
+.ex.check["features future cols"; cols .ex.rfeats`future; `id`ds`trend`sin1_7`cos1_7];
+
 / qforecast.sf baselines: .sf.naive, .sf.seasonal_naive, .sf.rwd, .sf.historic_average,
 / .sf.window_average, .sf.seasonal_window_average, .sf.constant, .sf.zero, .sf.nan
 .ex.tsf1:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);

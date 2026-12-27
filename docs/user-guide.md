@@ -111,6 +111,45 @@ fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(3; 2; enlist 80f; ci)]
 ```
 
+## Target Transforms and Pipeline
+
+Core target transforms live in `q/transform.q` and provide invertible local and global transformations that work both standalone (`.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`) and wrapped around any model spec (`.fc.pipeline`):
+
+- **Local steps** (fitted independently per series in chronological order):
+  - `.fc.log[()!()]` (shorthand `` `log ``): natural log on strictly positive series, inverted by `exp`.
+  - `.fc.diff[lags]`: sequential differencing (`1`, `12`, `1 4`, ...) requiring `n >= sum lags`, inverted for multi-step forecasts via cumulative `sums` from stored tails and for in-sample fitted values via lag addition.
+  - `.fc.standard[opts]`, `.fc.minmax[opts]`, `.fc.robust[opts]` (shorthands `` `standard ``, `` `minmax ``, `` `robust ``): per-series standardization (population `dev`), min-max `[0, 1]` scaling, and median-centered robust scaling (``scale:`iqr`` or ``scale:`mad``). Leading nulls (for example after `.fc.diff`) are skipped automatically, and zero-scale/constant series use an effective scale of `1f` so round-trip inversion is exact.
+- **Global step**:
+  - `.fc.global[fit;transform;inverse]` fits once over the pooled target column across all series, reuses that single fitted state on `.fc.tfm_update` without refitting, and inverts every forecast column in `.fc.tfm_inverse`.
+- **Model pipeline**:
+  - `.fc.pipeline[steps;model]` wraps any `.fc` model spec with left-to-right forward transforms and right-to-left inversion for forecasts, intervals, and in-sample fitted values. Because `.fc.pipeline` implements `panel_fit`/`panel_predict`, global steps pool across all series once in `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation`.
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 19 24 30f);
+m:.fc.pipeline[(.fc.diff 1; .fc.standard[()!()]); .fc.naive[(enlist `alias)!enlist `ds_naive]];
+.fc.forecast[enlist m; t; 3; (enlist `fitted)!enlist 1b]
+```
+
+## Exogenous Feature Engineering
+
+`q/features.q` generates aligned historical and future exogenous feature tables (returning `` `df`future ``) that plug directly into `.fc.fit`, `.fc.predict`, and `.fc.forecast`:
+
+- `.fc.fourier[t;freq;season_length;k;h]` and `.fc.trend[t;freq;h]` build a shared `N + h` grid (`N = max n_i`) using float32 (`real`) intermediates matching `utilsforecast`: series `i` takes `[N - n_i; N)` historically (preserving original row order) and every series takes `[N; N + h)` for future rows.
+- `.fc.time_features[t;freq;features;h]` computes built-in calendar attributes (including Monday=0 `dayofweek` and exact ISO 8601 `week`) and custom callables on unique timestamps.
+- `.fc.future_exog_to_historic[t;freq;features;h]` shifts exogenous columns forward by `h` steps into historical and future tables.
+- `.fc.features[t;steps;h]` composes multiple feature steps (as q projections, `` `trend ``, or step dictionaries) into a single `` `df`future `` pair.
+
+```q
+t:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f; x1:100 101 102 103 104 200 201 202f);
+r:.fc.features[t; (
+  .fc.future_exog_to_historic[; 1D00:00:00; enlist `x1;];
+  .fc.fourier[; 1D00:00:00; 7; 2;];
+  .fc.trend[; 1D00:00:00;];
+  .fc.time_features[; 1D00:00:00; `dayofweek`month;]); 2];
+r`df      / training table with shifted x1, harmonics, trend, and calendar features
+r`future  / aligned h-step future exogenous table for .fc.predict
+```
+
 ## Baselines and Analytic Intervals (`qforecast.sf`)
 
 Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:use`qforecast.sf`` on PeachQ/KDB-X (which automatically loads `qforecast` core). All nine baseline constructors register under `.sf` and provide both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution:

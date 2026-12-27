@@ -448,6 +448,261 @@ cols .fc.predict[fs; 2; (enlist `level)!enlist 80 95]
 / -> `id`ds`naive`naive_lo_95`naive_lo_80`naive_hi_80`naive_hi_95
 ```
 
+## Target Transforms and Pipeline
+
+### `.fc.log[opts]`
+
+Constructs a local natural-logarithm target transform step (`log y`, inverted by `exp y`). Bare symbol `` `log `` is accepted as shorthand in step lists.
+
+- **Arguments**: `opts` dictionary (`()!()`, no options).
+- **Returns**: step spec dictionary `` `step`scope!(`log; `local) ``.
+- **Errors**: `invalid_arg` on non-dictionary `opts` or unknown keys; at transform/update time, non-positive non-null target values (`y <= 0`) signal `invalid_arg`.
+
+```q
+t:([] id:3#`a; ds:2020.01.01+til 3; y:1 2 4f);
+tf:.fc.tfm_fit_transform[enlist .fc.log[()!()]; t; ()!()];
+(.fc.tfm_inverse[tf; tf`data; ()!()])`y
+/ -> 1 2 4f
+```
+
+### `.fc.diff[lags]`
+
+Constructs a local sequential differencing transform step (`y - d xprev y` for each lag `d`, inverted in reverse order by cumulative `sums` with stored tails).
+
+- **Arguments**: `lags`, a positive integer atom (for example `1` or `12`) or a non-empty list of positive integers (for example `1 4`).
+- **Returns**: step spec dictionary `` `step`scope`lags `` with `lags` normalized to a `long` list.
+- **Errors**: `invalid_arg` on empty, null, non-integer, or non-positive `lags`; at fit time, any series with length `< sum lags` signals `invalid_arg`.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
+tf:.fc.tfm_fit_transform[enlist .fc.diff 1; t; ()!()];
+(tf`data)`y
+/ -> 0n 2 3 4 5f
+```
+
+### `.fc.standard[opts]`
+
+Constructs a local per-series standardizer (`(y - avg v) % dev v`, population standard deviation `ddof=0`). Constant series (`scale = 0f`) use an effective scale of `1f` so transformed values are `0f` and inversion is exact. Bare symbol `` `standard `` is accepted as shorthand.
+
+- **Arguments**: `opts` dictionary accepting optional `skipna` (boolean, default `0b`; leading nulls are always skipped, and `skipna:1b` also skips interior nulls).
+- **Returns**: step spec dictionary `` `step`scope`skipna ``.
+- **Errors**: `invalid_arg` on unknown keys or non-boolean `skipna`.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:1 2 3 4 5f);
+tf:.fc.tfm_fit_transform[enlist .fc.standard[()!()]; t; ()!()];
+(.fc.tfm_inverse[tf; tf`data; ()!()])`y
+/ -> 1 2 3 4 5f
+```
+
+### `.fc.minmax[opts]`
+
+Constructs a local per-series min-max scaler (`(y - min v) % (max v - min v)`). Constant series (`scale = 0f`) use an effective scale of `1f`. Bare symbol `` `minmax `` is accepted as shorthand.
+
+- **Arguments**: `opts` dictionary accepting optional `skipna` (boolean, default `0b`).
+- **Returns**: step spec dictionary `` `step`scope`skipna ``.
+- **Errors**: `invalid_arg` on unknown keys or non-boolean `skipna`.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:1 2 3 4 5f);
+((.fc.tfm_fit_transform[enlist .fc.minmax[()!()]; t; ()!()])`data)`y
+/ -> 0 0.25 0.5 0.75 1f
+```
+
+### `.fc.robust[opts]`
+
+Constructs a local per-series robust scaler centered at the median and scaled by either the interquartile range (`` `iqr ``, default, linear quantiles at 0.25 and 0.75) or the median absolute deviation (`` `mad ``, `med abs v - med v`). Zero-scale series use an effective scale of `1f`. Bare symbol `` `robust `` is accepted as shorthand (defaults to ``scale:`iqr``).
+
+- **Arguments**: `opts` dictionary accepting optional `scale` (`` `iqr `` or `` `mad ``, default `` `iqr ``) and `skipna` (boolean, default `0b`).
+- **Returns**: step spec dictionary `` `step`scope`scale`skipna ``.
+- **Errors**: `invalid_arg` on unknown keys, unsupported `scale`, or non-boolean `skipna`.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:1 2 3 4 5f);
+((.fc.tfm_fit_transform[enlist .fc.robust[(enlist `scale)!enlist `mad]; t; ()!()])`data)`y
+/ -> -2 -1 0 1 2f
+```
+
+### `.fc.global[fit;transform;inverse]`
+
+Constructs a global target transform step whose `fit` runs once over the pooled target values of every series in the input, whose `transform` applies that single fitted state (reused without refitting on updates), and whose `inverse` maps forecast columns back to the original scale.
+
+- **Arguments**:
+  - `fit`: unary callable `fit[y]` returning a fitted state over the pooled float target vector `y`
+  - `transform`: binary callable `transform[state;y]` returning a float vector of the same length as `y`
+  - `inverse`: binary callable `inverse[state;y]` returning a float vector of the same length as `y`
+- **Returns**: step spec dictionary `` `step`scope`fit`transform`inverse `` with ``scope:`global``.
+- **Errors**: `invalid_arg` if any argument is not callable, or if `transform`/`inverse` returns a mismatched length.
+
+```q
+g:.fc.global[{[y] `m`s!(avg y; dev y)}; {[st;y] (y-st`m)%st`s}; {[st;y] (st`m)+y*st`s}];
+t:([] id:`a`a`b`b; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:1 3 10 30f);
+tf:.fc.tfm_fit_transform[enlist g; t; ()!()];
+(.fc.tfm_inverse[tf; tf`data; ()!()])`y
+/ -> 1 3 10 30f
+```
+
+### `.fc.tfm_fit_transform[steps;t;opts]`
+
+Fits and applies one or more transform steps left-to-right to the target column of long table `t`. Local steps fit independently per series in chronological order; global steps fit once across all series. Original row order of `t` is preserved.
+
+- **Arguments**:
+  - `steps`: single step spec (or shorthand symbol `` `log ``/`` `standard ``/`` `minmax ``/`` `robust ``) or non-empty list of steps
+  - `t`: unkeyed long table
+  - `opts`: dictionary accepting optional `id_col`, `time_col`, `target_col` (defaults `` `id`ds`y ``)
+- **Returns**: dictionary `` `data`state`steps`ids`id_col`time_col`target_col `` where `data` is `t` with the transformed float target column and `state` holds each step's fitted state (per-id dictionary for local steps; single state for global steps).
+- **Errors**: `invalid_arg` on empty/invalid `steps`, invalid table, missing/non-numeric target, duplicate `(id, ds)`, or step-specific failures (non-positive `log`, short series for `diff`).
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
+tf:.fc.tfm_fit_transform[(.fc.diff 1; .fc.standard[()!()]); t; ()!()];
+count tf`state
+/ -> 2
+```
+
+### `.fc.tfm_inverse[tf;t;opts]`
+
+Applies the inverse of every step in fitted transform dictionary `tf` in reverse order across the numeric forecast columns of `t`.
+
+- **Arguments**:
+  - `tf`: fitted transform dictionary from `.fc.tfm_fit_transform` or `.fc.tfm_update`
+  - `t`: unkeyed table containing `id_col` and one or more numeric columns to invert
+  - `opts`: dictionary accepting optional `cols` (symbol or symbol list to invert; defaults to all columns except `id_col`, `time_col`, `cutoff`) and `fitted` (boolean, default `0b`; when `1b`, uses in-sample lag addition for `diff` steps)
+- **Returns**: table with the selected columns inverted to the original scale.
+- **Errors**: `invalid_arg` on invalid `tf`, unknown `id`, missing/non-numeric columns, or unknown options.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
+tf:.fc.tfm_fit_transform[enlist .fc.diff 1; t; ()!()];
+fc:([] id:3#`a; ds:2020.01.06+til 3; y:5 5 5f);
+(.fc.tfm_inverse[tf; fc; ()!()])`y
+/ -> 29 34 39f
+```
+
+### `.fc.tfm_update[tf;tnew]`
+
+Transforms new observations `tnew` using the stored states in `tf` without refitting scalers or global steps, while advancing stored tails for `diff` steps.
+
+- **Arguments**:
+  - `tf`: fitted transform dictionary from `.fc.tfm_fit_transform` or `.fc.tfm_update`
+  - `tnew`: unkeyed table of new observations (`id_col`, `time_col`, `target_col`) for ids present in `tf`ids`
+- **Returns**: updated transform dictionary `` `data`state`steps`ids`id_col`time_col`target_col `` where `data` holds the transformed `tnew` rows and `state` holds updated `diff` tails.
+- **Errors**: `invalid_arg` on invalid `tf`, unknown `id`, duplicate `(id, ds)`, non-positive `y` for `log`, or missing columns.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
+tf:.fc.tfm_fit_transform[enlist .fc.diff 1; t; ()!()];
+tu:.fc.tfm_update[tf; ([] id:`a`a; ds:2020.01.06 2020.01.07; y:30 37f)];
+(tu`data)`y
+/ -> 6 7f
+```
+
+### `.fc.pipeline[steps;model]`
+
+Wraps any `.fc` model spec with invertible target transform steps applied before fitting and inverted on forecasts, intervals, and in-sample fitted values. Implements both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution so global steps pool across all series once in `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation`.
+
+- **Arguments**:
+  - `steps`: single step spec/symbol or non-empty list of transform steps
+  - `model`: validated model spec dictionary (for example `.fc.naive[()!()]`)
+- **Returns**: model spec with ``name:`pipeline``, `alias` inherited from `model`, `panel_fit`/`panel_predict`, and `fitted`, `forward`, `needs`, `intervals` forwarded from `model` when present.
+- **Errors**: `invalid_arg` on empty/invalid `steps` or invalid `model`; transform errors propagate at fit time (and trigger `fallback` when configured).
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 19 24 30f);
+m:.fc.pipeline[enlist .fc.diff 1; .fc.naive[(enlist `alias)!enlist `diff_naive]];
+(.fc.forecast[enlist m; t; 3; ()!()])`diff_naive
+/ -> 36 42 48f
+```
+
+## Exogenous Feature Engineering
+
+### `.fc.fourier[t;freq;season_length;k;h]`
+
+Generates `2k` Fourier harmonic columns (`sin1_<m>..sin<k>_<m>`, `cos1_<m>..cos<k>_<m>`) on a shared grid of length `max n + h` using float32 (`real`) intermediates matching `utilsforecast.feature_engineering.fourier`. Series `i` receives historical slice `[N - n_i; N)` (preserving original row order) and every series receives future slice `[N; N + h)`.
+
+- **Arguments**:
+  - `t`: unkeyed long table with `id` and `ds`
+  - `freq`: supported frequency compatible with `t`ds`
+  - `season_length`: positive integer seasonal period `m`
+  - `k`: positive integer number of sine/cosine pairs
+  - `h`: non-negative integer forecast horizon (`0` returns an empty future table)
+- **Returns**: dictionary `` `df`future `` where `df` is `t` with the `2k` float harmonic columns appended and `future` is the `h`-step future table (empty when `h = 0`).
+- **Errors**: `invalid_arg` on invalid table/freq, `season_length < 1`, `k < 1`, or `h < 0`.
+
+```q
+t:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f);
+r:.fc.fourier[t; 1D00:00:00; 7; 2; 2];
+cols r`future
+/ -> `id`ds`sin1_7`sin2_7`cos1_7`cos2_7
+```
+
+### `.fc.trend[t;freq;h]`
+
+Adds a `trend` column of consecutive `1..N + h` indices on the shared panel grid (`[N - n_i; N)` per series historically, `[N; N + h)` for future rows), matching `utilsforecast.feature_engineering.trend`.
+
+- **Arguments**: `t` (unkeyed long table with `id`, `ds`), `freq` (compatible frequency), `h` (non-negative integer horizon).
+- **Returns**: dictionary `` `df`future `` with float column `trend` appended to `df` and in `future` (empty when `h = 0`).
+- **Errors**: `invalid_arg` on invalid table/freq or `h < 0`.
+
+```q
+t:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f);
+r:.fc.trend[t; 1D00:00:00; 2];
+((r`df)`trend; (r`future)`trend)
+/ -> (1 2 3 4 5 3 4 5f; 6 7 6 7f)
+```
+
+### `.fc.time_features[t;freq;features;h]`
+
+Computes calendar and custom timestamp-based features for both historical rows and future timestamps, matching `utilsforecast.feature_engineering.time_features`.
+
+- **Arguments**:
+  - `t`: unkeyed long table with `id` and `ds`
+  - `freq`: compatible frequency
+  - `features`: built-in symbol or symbol list from `` `year`month`day`dayofweek`weekday`dayofyear`quarter`week`weekofyear`hour`minute`second`is_month_start`is_month_end`is_quarter_start`is_quarter_end`is_year_start`is_year_end `` (`dayofweek`/`weekday` are Monday=0..Sunday=6; `week`/`weekofyear` are ISO 8601 week 1..53), a dictionary ``name -> fn[ds]``, or a mixed list containing built-in symbols and ``(`name; fn)`` pairs
+  - `h`: non-negative integer horizon
+- **Returns**: dictionary `` `df`future `` with feature columns (`long` for built-ins) appended to `df` and in `future` (empty when `h = 0`).
+- **Errors**: `invalid_arg` on unknown feature name, non-temporal `ds` with calendar built-ins, wrong length from custom callable, or `h < 0`.
+
+```q
+t:([] id:2#`a; ds:2020.12.31 2021.01.01; y:1 2f);
+r:.fc.time_features[t; 1D00:00:00; `dayofweek`week; 1];
+((r`df)`week; (r`future)`dayofweek)
+/ -> (53 53; enlist 5)
+```
+
+### `.fc.future_exog_to_historic[t;freq;features;h]`
+
+Shifts exogenous feature columns forward by `h` frequency steps so historical rows receive values from `h` steps earlier (with nulls where unavailable) and the next `h` future rows receive the last `h` observed values, matching `utilsforecast.feature_engineering.future_exog_to_historic`.
+
+- **Arguments**: `t` (unkeyed long table without duplicate `(id, ds)`), `freq` (compatible frequency), `features` (non-empty symbol or symbol list of existing columns other than `id`/`ds`), `h` (non-negative integer horizon; `h = 0` returns `t` unchanged and an empty future table).
+- **Returns**: dictionary `` `df`future `` with shifted feature columns on both tables.
+- **Errors**: `invalid_arg` on missing feature columns, `id`/`ds` in `features`, duplicate `(id, ds)`, or `h < 0`.
+
+```q
+t:([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f; x1:10 20 30 40f);
+r:.fc.future_exog_to_historic[t; 1D00:00:00; enlist `x1; 2];
+((r`df)`x1; (r`future)`x1)
+/ -> (0n 0n 10 20f; 30 40f)
+```
+
+### `.fc.features[t;steps;h]`
+
+Runs a sequence of exogenous feature steps and merges their historical and future columns into one `` `df`future `` pair, matching `utilsforecast.feature_engineering.pipeline`.
+
+- **Arguments**:
+  - `t`: unkeyed long table with `id` and `ds`
+  - `steps`: single step or non-empty list where each step is a 2-arg projection `[t;h]` (for example `.fc.fourier[; 1D00:00:00; 7; 2;]`), a 3-arg callable `[t;freq;h]` (inferring `freq` via `.fc.freq_infer`), symbol `` `trend ``, or a step dictionary (`step` in `` `fourier`trend`time_features`future_exog_to_historic `` plus step parameters and optional `freq`)
+  - `h`: non-negative integer horizon
+- **Returns**: dictionary `` `df`future `` combining all generated feature columns without duplicate column names.
+- **Errors**: `invalid_arg` on empty/invalid `steps`, missing required step keys, or `h < 0`.
+
+```q
+t:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f; x1:100 101 102 103 104 200 201 202f);
+r:.fc.features[t; (.fc.trend[; 1D00:00:00;]; .fc.fourier[; 1D00:00:00; 7; 1;]); 2];
+cols r`future
+/ -> `id`ds`trend`sin1_7`cos1_7
+```
+
 ## Baselines and Analytic Intervals (`.sf`)
 
 All constructors below live in the `.sf` namespace loaded by `sf/q/load.q` (after `q/load.q`) or ``use`qforecast.sf``. Every constructor returns a validated model spec dictionary implementing both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution.
