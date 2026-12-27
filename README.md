@@ -6,7 +6,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 
 | Namespace | Entry | Surface |
 |-----------|-------|---------|
-| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values` |
+| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 
 ## Installation
@@ -73,6 +73,32 @@ fs:.fc.fit[ms; t; ()!()];
 .fc.fitted_values fs                                      / in-sample fitted values
 res:.fc.forecast[ms; t; 2; `level`fitted!(80 95; 1b)];   / one-shot forecast + fitted table
 ```
+
+## Temporal Cross-Validation and Backtesting
+
+`.fc.cv_splits[P;opts]` generates per-series training/test index ranges and cutoffs, `.fc.cross_validation[models;t;opts]` evaluates models across those windows with optional refit scheduling (`refit`: `1b`, `0b`, or integer `k`), confidence intervals (`level`), and in-sample predictions (`fitted:1b`), and `.fc.cv_fitted_values[res]` extracts the cross-validation fitted table.
+
+```q
+t:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
+p:.fc.panel[t; ()!()];
+.fc.cv_splits[p; `h`n_windows`step_size!(2; 3; 2)]                 / end-anchored expanding windows
+.fc.cv_splits[p; `h`initial`step_size`input_size!(2; 5; 3; 5)]     / start-anchored sliding windows
+cv:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size!(2; 3; 2)];
+res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitted!(2; 3; 2; 1b)];
+.fc.cv_fitted_values res
+```
+
+### Splitter Mapping (sktime, pmdarima, Darts)
+
+| Reference splitter / method | `.fc.cv_splits` / `.fc.cross_validation` options |
+|---|---|
+| `sktime` `ExpandingWindowSplitter(fh=1..h, initial_window=w0, step_length=s)` | `` `h`initial`step_size!(h; w0; s) `` (`input_size` null/omitted) |
+| `sktime` `SlidingWindowSplitter(fh=1..h, window_length=w, step_length=s)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
+| `sktime` `SingleWindowSplitter(fh=1..h, window_length=w)` | `` `h`n_windows`input_size!(h; 1; w) `` |
+| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` |
+| `pmdarima` `RollingForecastCV(h=h, step=s, initial=w0)` | `` `h`initial`step_size!(h; w0; s) `` |
+| `pmdarima` `SlidingWindowForecastCV(h=h, step=s, window_size=w)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
+| `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; filter `ds=max ds` per cutoff for `last_points_only`) |
 
 ## Dependency Checks and Capability Registry
 

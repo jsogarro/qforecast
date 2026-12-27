@@ -351,3 +351,78 @@ t:([] id:`a`a`a; ds:2020.01.01+til 3; y:1 2 3f);
 (.fc.fitted_values .fc.fit[enlist .fc.naive[()!()]; t; ()!()])`naive
 / -> 0n 1 2f
 ```
+
+## Temporal Cross-Validation and Backtesting
+
+### `.fc.cv_splits[P;opts]`
+
+Generates per-series temporal cross-validation split indices and cutoff timestamps for panel `P`.
+
+- **Arguments**:
+  - `P`: panel dictionary returned by `.fc.panel`
+  - `opts`: dictionary accepting:
+    - `h` (required): positive integer forecast horizon
+    - `step_size`: positive integer step between consecutive windows (default `1`)
+    - `input_size`: positive integer maximum training window length (sliding window), or omitted/`0N` for expanding windows (clamped to `0` when `train_end < input_size`)
+    - `n_windows`: positive integer number of end-anchored windows (default `1` when `test_size` and `initial` are omitted)
+    - `test_size`: positive integer total test span (`>= h`, `(test_size - h) mod step_size = 0`); overrides `n_windows` and recomputes `n_windows = 1 + (test_size - h) div step_size`
+    - `initial`: positive integer first training window length for start-anchored splits (windows advance by `step_size` while at least `h` observations remain); mutually exclusive with `n_windows` and `test_size`
+- **Returns**: unkeyed table sorted by `(id, window)` ascending with columns:
+  - `id` (symbol): series identifier
+  - `window` (long): 0-based window index
+  - `train_start` (long): 0-based series-local inclusive start of training slice
+  - `train_end` (long): 0-based series-local exclusive end of training slice
+  - `test_start` (long): 0-based series-local inclusive start of test slice (`= train_end`)
+  - `test_end` (long): 0-based series-local exclusive end of test slice (`= train_end + h`)
+  - `cutoff_idx` (long): 0-based series-local index of cutoff observation (`= train_end - 1`)
+  - `cutoff`: timestamp of the cutoff observation (same type as `P`ds`)
+- **Errors**: `invalid_arg` on malformed `P`, missing/invalid `h` or split options, unknown options, `initial` combined with `n_windows`/`test_size`, `(test_size - h)` not divisible by `step_size`, `test_size < h`, or any series too short (`n <= test_size` in end-anchored mode or `n < initial + h` in start-anchored mode; offending series ids are listed in the message).
+
+```q
+t:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
+p:.fc.panel[t; ()!()];
+sp:.fc.cv_splits[p; `h`initial`step_size!(2; 5; 3)];
+(sp`train_end)-sp`train_start
+/ -> 5 8 11
+```
+
+### `.fc.cross_validation[models;t;opts]`
+
+Runs temporal cross-validation for one or more models over long-format table `t`.
+
+- **Arguments**:
+  - `models`: single model spec or non-empty list of model specs (aliases must be unique)
+  - `t`: long-format input table matching the `.fc.panel` contract (including any exogenous columns required by `needs`)
+  - `opts`: dictionary accepting all `.fc.panel` options (`id_col`, `time_col`, `target_col`, `freq`), all `.fc.cv_splits` options (`h`, `n_windows`, `step_size`, `test_size`, `input_size`, `initial`), plus:
+    - `refit`: boolean or non-negative integer (default `1b`). `1b` refits on every window (using `panel_fit`/`panel_predict` when available and all series share equal window counts, or per-series `fit`/`predict`). `0b` or `0` fits once at window `0` and calls `forward` on every window. Positive integer `k` fits at zero-based windows `0, k, 2k, ...` and calls `forward` on every window carrying the most recent fitted state.
+    - `level`: numeric scalar or list of confidence levels in `(0, 100)`
+    - `fitted`: boolean (default `0b`); when `1b`, collects in-sample fitted values for every window
+    - `fallback`: model spec used per series when primary fit signals (must implement `forward` when `refit` is not `1b`)
+    - `threads`: boolean or positive integer enabling `peach` (over series, and across windows when `refit:1b`)
+    - `intervals`: conformal interval spec dictionary (requires `level`)
+- **Returns**:
+  - When `fitted` is `0b` or omitted: unkeyed table sorted by `(id_col, cutoff, time_col)` ascending with columns ``(id_col; time_col; `cutoff; target_col)`` followed by `<alias>` (and `<alias>_lo_<level>`, `<alias>_hi_<level>` when `level` is non-empty) per model.
+  - When `fitted:1b`: dictionary `` `cv`fitted `` holding the CV forecast table (`cv`) and the in-sample fitted table (`fitted`, ordered by `(window, id_col, time_col)` with columns ``(id_col; time_col; `cutoff; target_col)`` plus one column per model alias).
+- **Errors**: `invalid_arg` on invalid models/options, missing exogenous columns, invalid splits or short series, `refit` not `1b` with a model or `fallback` lacking `forward`, `intervals` without `level`, `level` on a model without interval support, or `fitted:1b` on a model that does not supply fitted values.
+
+```q
+t:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
+cv:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size!(2; 3; 2)];
+cv`naive
+/ -> 8 8 10 10 12 12f
+```
+
+### `.fc.cv_fitted_values[x]`
+
+Extracts the in-sample cross-validation fitted table from a `.fc.cross_validation` result dictionary created with `fitted:1b`.
+
+- **Arguments**: `x` — `` `cv`fitted `` dictionary returned by `.fc.cross_validation[..., fitted:1b]`.
+- **Returns**: unkeyed table with columns ``(id_col; time_col; `cutoff; target_col)`` plus one column per model alias, ordered by `(window, id_col, time_col)`.
+- **Errors**: `invalid_arg` if `x` is not a `` `cv`fitted `` dictionary whose `fitted` entry is a table.
+
+```q
+t:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitted!(2; 2; 2; 1b)];
+count .fc.cv_fitted_values res
+/ -> 14
+```
