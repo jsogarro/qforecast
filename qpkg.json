@@ -11,6 +11,11 @@
       "path": ".",
       "namespace": [".fc", ".fcm"],
       "requires": []
+    },
+    "qforecast.sf": {
+      "path": "sf",
+      "namespace": [".sf"],
+      "requires": ["qforecast"]
     }
   },
   "dependencies": {

@@ -46,7 +46,7 @@ check_val(){
 
 mkdir -p "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/other" "$T/repo"
 for d in "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/repo"; do
-  for f in q init.q qpkg.json VERSION test; do
+  for f in q sf init.q qpkg.json VERSION test; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -62,6 +62,36 @@ check_exact "use\`qforecast loads quietly and exports .fc and .fcm" "$T/other" "
 
 check_exact "use\`qforecast works with space in QPATH and preserves cwd" "$T/other" "USE SMOKE OK" \
   env QPATH="$T/mod sp" "$PQ" "$T/use_smoke.q"
+
+cat <<'EOF' > "$T/use_sf_smoke.q"
+.t.cwd:system "cd";
+.t.sf:use`qforecast.sf;
+{
+  m:.t.sf;
+  m2:use`qforecast.sf;
+  ok:all (
+    m~m2;
+    (asc key m)~asc key .sf;
+    `rwd~(.t.sf.rwd[()!()])`alias;
+    `historic_average~(.t.sf.historic_average[()!()])`alias;
+    `window_average~(.t.sf.window_average[(enlist `window_size)!enlist 3])`alias;
+    `seasonal_window_average~(.t.sf.seasonal_window_average[`season_length`window_size!(4;2)])`alias;
+    `constant~(.t.sf.constant[(enlist `constant)!enlist 5f])`alias;
+    `zero~(.t.sf.zero[()!()])`alias;
+    `nan~(.t.sf.nan[()!()])`alias;
+    `naive~(.t.sf.naive[()!()])`alias;
+    `seasonal_naive~(.t.sf.seasonal_naive[(enlist `season_length)!enlist 4])`alias;
+    .t.cwd~system "cd"
+  );
+  -1 $[ok;"USE SF OK";"USE SF FAIL"];
+  exit $[ok;0;1];
+ }[];
+EOF
+check_exact "use\`qforecast.sf loads quietly, auto-loads core, exports .sf" "$T/other" "USE SF OK" \
+  env QPATH="$T/mod" "$PQ" "$T/use_sf_smoke.q"
+
+check_exact "use\`qforecast.sf works with space in QPATH and preserves cwd" "$T/other" "USE SF OK" \
+  env QPATH="$T/mod sp" "$PQ" "$T/use_sf_smoke.q"
 
 if [ -f "$T/mod/qstats/init.q" ]; then
   cat <<'EOF' > "$T/both_use.q"
@@ -89,7 +119,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error must exit non-zero
   mkdir -p "$T/bad_pq"
-  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
   printf '(1+2\n' > "$T/bad_pq/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_pq" && "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
@@ -98,7 +128,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: skips a listed failing test
   mkdir -p "$T/gap_skip"
-  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
   printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
   printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
   check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
@@ -106,7 +136,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: fails when a listed test starts passing (prevents rot)
   mkdir -p "$T/gap_rot"
-  cp -R "$T/repo/q" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
   printf 'validate passes on 1b\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_rot/test/peachq-known-gaps.txt"
   rot_out=$(cd "$T/gap_rot" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
   rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
