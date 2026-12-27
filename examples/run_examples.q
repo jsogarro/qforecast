@@ -200,6 +200,19 @@ if[.fc.has `.dist.qnorm;
 .ex.rfeats:.fc.features[.ex.tfe; (.fc.trend[; 1D00:00:00;]; .fc.fourier[; 1D00:00:00; 7; 1;]); 2];
 .ex.check["features future cols"; cols .ex.rfeats`future; `id`ds`trend`sin1_7`cos1_7];
 
+/ Simulation, chunked execution, and id_range selection: .fc.simulate, chunk, id_range
+.ex.tsim:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
+.ex.sim_d:.fc.simulate[.fc.naive[()!()]; .ex.tsim; 2; `n_paths`draws!(2; (1 2f; -1 -2f))];
+.ex.check["simulate replay cols"; cols .ex.sim_d; `id`ds`sample_id`naive];
+.ex.check["simulate replay values"; .ex.sim_d`naive; 17 19 15 13f];
+.ex.sim_s1:.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]);
+  .ex.tsim; 4; `n_paths`seed!(10; 42)];
+.ex.sim_s2:.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]);
+  .ex.tsim; 4; `n_paths`seed`threads`chunk!(10; 42; 1b; 1)];
+.ex.check["simulate seeded reproducible with chunk"; .ex.sim_s1; .ex.sim_s2];
+.ex.prng:.fc.panel[.ex.t3; (enlist `id_range)!enlist `b`b];
+.ex.check["panel id_range selection"; .ex.prng`ids; enlist `b];
+
 / qforecast.sf baselines: .sf.naive, .sf.seasonal_naive, .sf.rwd, .sf.historic_average,
 / .sf.window_average, .sf.seasonal_window_average, .sf.constant, .sf.zero, .sf.nan
 .ex.tsf1:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
