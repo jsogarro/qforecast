@@ -127,7 +127,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_panel.q";
   "test/unit/test_panel.q";
   "test/tieout/test_driver.q";
-  "test/unit/test_model.q");
+  "test/unit/test_model.q";
+  "test/tieout/test_cv.q";
+  "test/unit/test_cv.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
