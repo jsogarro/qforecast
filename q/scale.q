@@ -198,14 +198,12 @@
     ni#0N];
 
   / Pre-draw uniforms on the main thread when peach workers or seed are active
-  / so workers never invoke system "S" and unseeded workers draw distinct paths.
+  / so workers never invoke system "S" and unseeded workers draw distinct paths per model.
   need_pre_u:(not has_draws) and (has_seed or (use_p and 0<system "s"));
   u_len:$[dist~`normal; 2*np*hl; np*hl];
-  u_by_i:$[need_pre_u;
-    $[has_seed;
-      {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
-      {[ul;i] ul?1f}[u_len] each til ni];
-    ni#enlist (::)];
+  seeded_u:$[need_pre_u and has_seed;
+    {[ul;gs] .fc._with_seed[gs; {[n;d] n?1f}[ul]]}[u_len] each gseeds;
+    ()];
 
   ctxs:.fc._extract_ctxs p;
   out_ids:raze (np*hl)#/:uids;
@@ -220,6 +218,9 @@
     ps:.fc._fit_per_series[m; ()!(); 0b; ctxs; use_p; ch];
     fst:ps`fitted;
     dm:$[has_draws; d_by_m j; ni#enlist (::)];
+    u_by_i:$[not need_pre_u; ni#enlist (::);
+      has_seed; seeded_u;
+      {[ul;i] ul?1f}[u_len] each til ni];
     scfg:(m; fst; fds_per_id; fx`per_id; hl; np; dm; gseeds; dist; eparams; u_by_i; al);
     sim_per_i:.fc._map_chunked[
       {[c;i]

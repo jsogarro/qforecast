@@ -350,3 +350,26 @@ if[99h=type .ut.fchain;
 .tst.assert_throws["features rejects empty steps"; {.fc.features[.ut.t_feat; (); 2]}];
 .tst.assert_throws["pipeline rejects empty steps"; {.fc.pipeline[(); .fc.naive[()!()]]}];
 
+/ .fc.features h=0 chaining, arity/return validation, and (id, ds) future alignment
+.ut.fchain0:@[{.fc.features[.ut.t_feat; (`trend; {[t;h] `df`future!(update tr2:2f*t`trend from t; 0#select id, ds from t)}); 0]}; ::; {(`err; x)}];
+.tst.assert["features dependent chaining at h=0 succeeds"; 99h=type .ut.fchain0];
+if[99h=type .ut.fchain0;
+  .tst.assert_approx["features h=0 chained col values";
+    (.ut.fchain0`df)`tr2; 2f*(.ut.fchain0`df)`trend; 1e-12]];
+
+.tst.assert_throws["features rejects wrong-arity callable (.fc.fourier)";
+  {.fc.features[.ut.t_feat; .fc.fourier; 2]}];
+.tst.assert_throws["features rejects callable returning non-dict";
+  {.fc.features[.ut.t_feat; {[t;h] t}; 2]}];
+
+.ut.t_uns:([] id:`b`b`a`a; ds:2020.01.01 2020.01.02 2020.01.01 2020.01.02; y:10 20 1 2f);
+.ut.f_rev_step:{[t;h]
+  df:update tag:?[t[`id]=`a; 1f; 2f] from t;
+  fut:([] id:`b`b`a`a; ds:2020.01.03 2020.01.04 2020.01.03 2020.01.04; tag:200 201 100 101f);
+  `df`future!(df; fut)
+ };
+.ut.f_al:@[{.fc.features[.ut.t_uns; (`trend; .ut.f_rev_step); 2]}; ::; {(`err; x)}];
+.tst.assert["features aligns reversed future rows by (id, ds)"; 99h=type .ut.f_al];
+if[99h=type .ut.f_al;
+  .tst.assert_approx["features aligned future tag matches (id, ds)";
+    (.ut.f_al`future)`tag; 100 101 200 201f; 1e-12]];

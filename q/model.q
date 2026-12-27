@@ -92,11 +92,31 @@
   if[0=count lvl; :0#0f];
   lv:$[0>type lvl; enlist `float$lvl; `float$lvl];
   .fc.validate[not any null lv; "level must not contain nulls"];
-  .fc.validate[all (lv>0f) and lv<100f; "level values must be in (0, 100)"];
+  .fc.validate[all (lv>0f) and (100f-lv)>0f; "level values must be in (0, 100)"];
   asc distinct lv
  };
 
-.fc._lvl_str:{[l] $[l=floor l; string `long$l; string l]};
+.fc._fmt_sig15:{[v]
+  x:`float$v;
+  if[(null x) or 0w=abs x; :string x];
+  if[0f=x; :"0"];
+  sg:$[x<0f; "-"; ""]; ax:abs x;
+  e:`long$floor 10 xlog ax;
+  sc:$[(14-e)>300; (ax*10f xexp 200)*10f xexp (14-e)-200; ax*10f xexp 14-e];
+  m:`long$floor 0.5+sc;
+  if[m>=1000000000000000; m:m div 10; e+:1];
+  if[m<100000000000000; m:`long$floor 0.5+sc*10f; e-:1];
+  ds:string m;
+  k:count ds; while[(k>1) and "0"=ds k-1; k-:1]; ds:k#ds;
+  if[(e<-4) or e>=15;
+    es:string abs e; if[1=count es; es:"0",es];
+    :sg,(1#ds),($[1<count ds; ".",1_ds; ""]),"e",($[e<0; "-"; "+"]),es];
+  if[e<0; :sg,"0.",((neg e+1)#"0"),ds];
+  p:e+1;
+  $[p>=count ds; sg,ds,((p-count ds)#"0"); sg,(p#ds),".",p _ ds]
+ };
+
+.fc._lvl_str:{[l] .fc._fmt_sig15 l};
 .fc._col_lo:{[al;l] `$(string al),"_lo_",.fc._lvl_str l};
 .fc._col_hi:{[al;l] `$(string al),"_hi_",.fc._lvl_str l};
 
@@ -104,16 +124,20 @@
   .fc.need[enlist `.dist.qnorm;"analytic intervals"];
   lv:$[0>type lvls; enlist `float$lvls; `float$lvls];
   if[0=count lv; :0#0f];
-  q:?[lv>=50f; (100f-lv)%200f; 0.5f-lv%200f];
+  small:lv<1e-2;
+  t:(sqrt 2f*acos -1f)*lv%200f;
+  t2:t*t;
+  z_sm:t*1f+(t2%6f)+(7f*t2*t2)%120f;
+  q:?[small; 0.25f; ?[lv>=50f; (100f-lv)%200f; 0.5f-lv%200f]];
   z:neg `float$.dist.qnorm[q;0f;1f];
   if[0>type z; z:enlist z];
-  / One lower-tail Halley step refines Acklam-era .dist.qnorm to full float64 precision.
-  if[.fc.has `.dist.pnorm`.dist.dnorm;
+  / Gate Halley refinement on .special.erfc so Abramowitz-Stegun .dist.pnorm cannot degrade Acklam qnorm.
+  if[.fc.has `.special.erfc`.dist.pnorm`.dist.dnorm;
     d:`float$.dist.dnorm[z;0f;1f];
-    ok:d>0f;
+    ok:(not small) and d>0f;
     u:?[ok; ((`float$.dist.pnorm[neg z;0f;1f])-q)%?[ok;d;1f]; 0f];
     z:z+u%1f-0.5*z*u];
-  z
+  ?[small; z_sm; z]
  };
 
 .fc._use_threads:{[o]
@@ -336,6 +360,7 @@
  };
 
 .fc._align_future_x:{[xt;ic;tc;out_ids;out_ds;req_x;ni;hl]
+  xt:.fc._unenum_id[xt;ic];
   .fc._check_table[xt;ic;tc];
   .fc.validate[(type xt tc)=type out_ds; "X time_col type does not match fitted ds"];
   .fc._check_no_dups[xt ic; xt tc];

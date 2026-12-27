@@ -35,8 +35,8 @@
   if[p<=0f; :first s];
   if[p>=1f; :s n-1];
   pos:(n-1)*p;
-  lo:`long$floor pos;
-  fr:pos-lo;
+  lo:0|(n-2)&`long$floor pos;
+  fr:0f|1f&pos-lo;
   s[lo]+fr*(s[lo+1]-s[lo])
  };
 

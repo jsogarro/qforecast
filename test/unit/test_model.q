@@ -481,5 +481,26 @@ if[.fc.has `.dist.qnorm;
   .tm.np_sc:.fc._naive_predict[`last`sigma!(10f;1f); 2; ()!(); 80];
   .tst.assert_equal["_naive_predict scalar level lo is 0h list"; type .tm.np_sc`lo; 0h];
   .tst.assert_equal["_naive_predict scalar level hi is 0h list"; type .tm.np_sc`hi; 0h];
+
+  / _z_scores empty input, lv < 50, tiny levels (1e-12, 5e-15), and _norm_levels / _lvl_str precision
+  .tst.assert_equal["_z_scores empty vector returns 0#0f"; .fc._z_scores 0#0f; 0#0f];
+  .tst.assert_approx["_z_scores lv < 50 (level 20)"; .fc._z_scores enlist 20f; enlist 0.2533471031357997; 1e-12];
+  .tm.z_tiny:.fc._z_scores 1e-12 5e-15;
+  .tm.z_tiny_exp:(sqrt 2f*acos -1f)*(1e-12 5e-15)%200f;
+  .tst.assert_approx["_z_scores tiny 1e-12 accurate without cancellation";
+    .tm.z_tiny[0]%.tm.z_tiny_exp 0; 1f; 1e-12];
+  .tst.assert_approx["_z_scores tiny 5e-15 non-zero and accurate";
+    .tm.z_tiny[1]%.tm.z_tiny_exp 1; 1f; 1e-12];
  ];
+
+/ Exact (0, 100) level bound on both engines and \P-free _lvl_str formatting
+.tst.assert_equal["_norm_levels accepts 100f - 2e-14 on both engines";
+  @[{count .fc._norm_levels enlist 100f-2e-14}; ::; {(`err; x)}]; 1];
+.tst.assert_equal["_lvl_str integer 80"; .fc._lvl_str 80f; "80"];
+.tst.assert_equal["_lvl_str integer 95"; .fc._lvl_str 95f; "95"];
+.tst.assert_equal["_lvl_str float 99.5"; .fc._lvl_str 99.5; "99.5"];
+.tst.assert_equal["_lvl_str scientific 1e-5"; .fc._lvl_str 1e-5; "1e-05"];
+.tst.assert_equal["_lvl_str high precision 99.99999999"; .fc._lvl_str 99.99999999; "99.99999999"];
+.tst.assert["_lvl_str distinguishes 99.999999 from 99.99999999";
+  not (.fc._lvl_str 99.999999)~.fc._lvl_str 99.99999999];
 

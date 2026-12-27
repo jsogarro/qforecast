@@ -168,10 +168,19 @@
   $[td=7h; `long$val; td=6h; `int$val; val]
  };
 
+.fc._unenum_id:{[t;ic]
+  if[(98h=type t) and -11h=type ic;
+    if[ic in cols t;
+      if[(type t ic) within 20 76h;
+        d:flip t; d[ic]:value d ic; :flip d]]];
+  t
+ };
+
 .fc.id_time_grid:{[t;freq;opts]
   o:.fc._opts[opts;`id_col`time_col`start`end];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   ids:t ic; ds:t tc; td:type ds;
   .fc._check_time_compat[td;freq];
@@ -196,6 +205,7 @@
   o:.fc._opts[opts;`id_col`time_col`start`end];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   .fc._check_no_dups[t ic;t tc];
   grid:.fc.id_time_grid[t;freq;o];
@@ -208,6 +218,7 @@
   o:.fc._opts[opts;`id_col`time_col`freq];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
+  t:.fc._unenum_id[t;ic];
   .fc._check_table[t;ic;tc];
   .fc.validate[((-7h=type h) or -6h=type h) and (not null h) and h>0; "h must be a positive integer"];
   ids:t ic; ds:t tc;
@@ -268,13 +279,9 @@
   is_mem:(98h=type src) and 0~qp;
   is_par:1b~qp;
   sel_cols:$[is_par and not (first cs) in (ic;tc;yc); cs except first cs; cs];
-  proj:$[is_par and (count sel_cols)<count cs; sel_cols!sel_cols; ()];
+  proj:$[is_par; sel_cols!sel_cols; ()];
   mt:$[is_mem and 0=count wc; src; ?[src; wc; 0b; proj]];
-  if[20h<=type mt ic;
-    d:flip mt;
-    d[ic]:value d ic;
-    mt:flip d];
-  mt
+  .fc._unenum_id[mt; ic]
  };
 
 .fc.panel:{[t;opts]
@@ -337,9 +344,16 @@
 
 .fc._is_level:{[s]
   if[0=count s; :0b];
-  if[not all s in "0123456789."; :0b];
-  if[not any s in "0123456789"; :0b];
-  if[1<sum s="."; :0b];
+  ep:where s in "eE";
+  if[1<count ep; :0b];
+  if[1=count ep;
+    i:first ep;
+    exp_s:(i+1)_s;
+    if[(0<count exp_s) and (first exp_s) in "+-"; exp_s:1_exp_s];
+    if[(0=count exp_s) or not all exp_s in "0123456789"; :0b];
+    s:i#s];
+  if[(0=count s) or not all s in "0123456789."; :0b];
+  if[(not any s in "0123456789") or 1<sum s="."; :0b];
   not ("."=first s) or "."=last s
  };
 

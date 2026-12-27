@@ -72,7 +72,7 @@
 
 .fcm._check_level:{[lvl]
   lv:.fcm._check_scalar[lvl;"level"];
-  .fc.validate[(lv>0f) and lv<100f; "level must satisfy 0 < level < 100"];
+  .fc.validate[(lv>0f) and (100f-lv)>0f; "level must satisfy 0 < level < 100"];
   lv
  };
 
@@ -183,7 +183,7 @@
   ix:where not null y;
   if[0=count ix; :0n];
   yv:y ix; hv:yh ix;
-  .fc.validate[all hv>0f; "all predictions must be strictly positive for tweedie_deviance"];
+  .fc.validate[all (null hv) or hv>0f; "all predictions must be strictly positive for tweedie_deviance"];
   if[p>=2f; .fc.validate[all yv>0f; "power >= 2 requires strictly positive targets"]];
   if[0f=p; e:yv-hv; :avg e*e];
   if[1f=p; t:?[yv>0f; yv*log yv%hv; 0f]; :avg 2f*((t-yv)+hv)];
@@ -304,7 +304,7 @@
   lv:$[0>type lvl; enlist `float$lvl; `float$lvl];
   .fc.validate[0<count lv; "level must be non-empty"];
   .fc.validate[not any null lv; "level must not contain nulls"];
-  .fc.validate[all (lv>0f) and lv<100f; "level values must be in (0, 100)"];
+  .fc.validate[all (lv>0f) and (100f-lv)>0f; "level values must be in (0, 100)"];
   distinct lv
  };
 
@@ -372,12 +372,16 @@
   uids:grps`ids;
   if[not has_co;
     :{[yv;gtr;u] yv gtr u}[yv;gtr] each uids];
-  dv:trs tc;
+  dv:trs tc; cosv:grps`cos;
+  td:type dv; tco:type cosv;
+  if[(td in 6 7h) and tco in 6 7h; dv:`long$dv; cosv:`long$cosv];
+  if[(td in 12 14h) and tco in 12 14h; dv:`timestamp$dv; cosv:`timestamp$cosv];
+  .fc.validate[(type dv)=type cosv; "cutoff column type does not match train time_col"];
   {[yv;dv;gtr;u;co]
     ix:gtr u;
     k:1+(dv ix) bin co;
     $[k<=0; 0#0f; k#yv ix]
-   }[yv;dv;gtr]'[uids; grps`cos]
+   }[yv;dv;gtr]'[uids; cosv]
  };
 
 .fc._eval_mk_tbl:{[ctx;mlbl;vals]
@@ -401,7 +405,7 @@
   {[ctx;nm;lbl;mv;ls;q;sd]
     t:ctx`t; yc:ctx`yc; ixs:(ctx`grps)`ixs; tr:ctx`tr_s;
     fn:$[nm~`quantile_loss; {[q;y;yh;yt] .fcm.quantile_loss[y;yh;q]} q;
-         nm~`scaled_quantile_loss; {[q;mv;y;yh;yt] .fcm.scaled_quantile_loss[y;yh;q;yt;mv]}[q;mv];
+         nm~`scaled_quantile_loss; {[q;mv;y;yh;yt] $[0=count yt; 0n; .fcm.scaled_quantile_loss[y;yh;q;yt;mv]]}[q;mv];
          {[y;yh;yt] .fcm.calibration[y;yh]}];
     vals:(ctx`models)!{[fn;t;yc;ixs;tr;sd;ls;m]
       pc:`$(string m),sd,ls;
@@ -416,7 +420,7 @@
   qs:(reverse (100f-sl)%200f),1f-(100f-sl)%200f;
   sds:("_lo_",/:.fc._lvl_str each reverse sl),"_hi_",/:.fc._lvl_str each sl;
   fn:$[nm~`mqloss; {[qs;y;yqs;yt] .fcm.mqloss[y;yqs;qs]} qs;
-       nm~`scaled_mqloss; {[qs;mv;y;yqs;yt] .fcm.scaled_mqloss[y;yqs;qs;yt;mv]}[qs;mv];
+       nm~`scaled_mqloss; {[qs;mv;y;yqs;yt] $[0=count yt; 0n; .fcm.scaled_mqloss[y;yqs;qs;yt;mv]]}[qs;mv];
        {[qs;y;yqs;yt] .fcm.scaled_crps[y;yqs;qs]} qs];
   t:ctx`t; yc:ctx`yc; ixs:(ctx`grps)`ixs; tr:ctx`tr_s;
   vals:(ctx`models)!{[fn;sds;t;yc;ixs;tr;m]
@@ -461,12 +465,12 @@
     f:.fcm nm;
     :enlist .fc._eval_rows[ctx;lbl;{[f;y;yh;yt] f[y;yh]} f]];
   if[nm~`spis;
-    :enlist .fc._eval_rows[ctx;lbl;{[y;yh;yt] .fcm.spis[y;yh;yt]}]];
+    :enlist .fc._eval_rows[ctx;lbl;{[y;yh;yt] $[0=count yt; 0n; .fcm.spis[y;yh;yt]]}]];
   if[nm in `mase`msse`rmsse;
     .fc.validate[`seasonality in key sp; (string nm)," requires seasonality"];
     mv:.fcm._check_m sp`seasonality;
     f:.fcm nm;
-    :enlist .fc._eval_rows[ctx;lbl;{[f;mv;y;yh;yt] f[y;yh;yt;mv]}[f;mv]]];
+    :enlist .fc._eval_rows[ctx;lbl;{[f;mv;y;yh;yt] $[0=count yt; 0n; f[y;yh;yt;mv]]}[f;mv]]];
   if[nm~`linex;
     av:$[`a in key sp; sp`a; 1f];
     :enlist .fc._eval_rows[ctx;lbl;{[av;y;yh;yt] .fcm.linex[y;yh;av]} av]];
@@ -570,6 +574,9 @@
   .fc.validate[(type t yc) in .fcm._NUM_VEC; "target column must be numeric"];
   .fc.validate[-11h=type cc; "cutoff_col must be a symbol atom"];
   has_co:cc in cols t;
+  if[has_co;
+    .fc.validate[((type t cc) in .fc._TIME_TYPES) and not any null t cc;
+      "cutoff column must be non-null temporal or integer"]];
   models:$[`models in key o;
     .fc._norm_syms[o`models;"models"];
     (cols t) where not ((cols t) in (ic;tc;yc;cc)) or .fc._is_interval_col each cols t];

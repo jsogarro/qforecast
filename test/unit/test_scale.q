@@ -252,8 +252,11 @@
       .fc.panel[`series; (enlist `id_range)!enlist `s1`s2]; p_rng_exp];
     .tst.assert_equal["panel partitioned ids un-enumerated type 11h"; type p_par_rng`ids; 11h];
 
-    / 4. Mapped partitioned table where virtual `date` IS time_col
+    / 4. Mapped partitioned table where virtual `date` IS time_col (full scan and id_range)
     t_dt:select date:ds, id, y, x1 from t;
+    p_dt_full_exp:.fc.panel[t_dt; (enlist `time_col)!enlist `date];
+    p_dt_full_got:.fc.panel[bydate; (enlist `time_col)!enlist `date];
+    .tst.assert_equal["panel partitioned time_col:`date full scan matches"; p_dt_full_got; p_dt_full_exp];
     p_dt_exp:.fc.panel[select from t_dt where id within `s1`s2; (enlist `time_col)!enlist `date];
     p_dt_got:.fc.panel[bydate; `time_col`id_range!(`date; `s1`s2)];
     .tst.assert_equal["panel partitioned time_col:`date matches"; p_dt_got; p_dt_exp];

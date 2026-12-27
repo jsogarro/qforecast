@@ -192,7 +192,11 @@
 .fc._run_feat_step:{[t;hl;step]
   if[.fc._is_callable step;
     ar:.fc._fn_arity step;
-    :$[ar=2; step[t; hl]; step[t; .fc.freq_infer t`ds; hl]]];
+    .fc.validate[ar in 2 3; "callable feature step must take 2 ([t;h]) or 3 ([t;freq;h]) arguments"];
+    r:$[ar=2; step[t; hl]; step[t; .fc.freq_infer t`ds; hl]];
+    .fc.validate[$[99h=type r; all `df`future in key r; 0b];
+      "callable feature step must return `df`future dictionary"];
+    :r];
   if[step~`trend; :.fc.trend[t; .fc.freq_infer t`ds; hl]];
   .fc.validate[(99h=type step) and `step in key step;
     "each feature step must be a callable, `trend, or a step dictionary"];
@@ -227,10 +231,18 @@
     ri:.fc._run_feat_step[acc_df; hl; st_list i];
     acc_df:ri`df;
     if[0<hl;
-      fcols:(cols ri`future) except `id`ds;
+      rf:ri`future;
+      .fc.validate[$[98h=type rf; (all `id`ds in cols rf) and (count rf)=count acc_fut; 0b];
+        "feature step future table shape mismatch"];
+      fcols:(cols rf) except `id`ds;
       if[0<count fcols;
+        .fc._check_no_dups[rf`id; rf`ds];
+        aligned:`id`ds xkey rf;
+        lkp:flip `id`ds!(acc_fut`id; acc_fut`ds);
+        got:aligned lkp;
+        .fc.validate[all (key aligned) in lkp; "feature step future (id, ds) rows do not match future_frame"];
         d_fut:(cols acc_fut)!value flip acc_fut;
-        acc_fut:flip d_fut,fcols!(ri`future) each fcols]];
+        acc_fut:flip d_fut,fcols!got each fcols]];
     i+:1];
   `df`future!(acc_df; acc_fut)
  };

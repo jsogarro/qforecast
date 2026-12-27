@@ -73,3 +73,26 @@ if[@[{value `.dist.qnorm;1b};::;{0b}];
 .tst.assert_equal["assert_approx rejects 0w vs 0n"; .tst._approx_ok[0w; 0n; 1e-12]; 0b];
 .tst.assert_equal["assert_approx matches 2D numeric matrices"; .tst._approx_ok[(1 2f; 3 4f); (1 2f; 3 4f); 1e-12]; 1b];
 .tst.assert_equal["assert_approx rejects 2D matrix with 0n mismatch"; .tst._approx_ok[(1 0nf; 3 4f); (1 2f; 3 4f); 1e-12]; 0b];
+
+/ _dep_present qlearn and unknown dep branches + q/load.q "ref"-only and "pinned" fallbacks
+.tst.assert_equal["_dep_present qlearn false when .ql absent";
+  .fc._dep_present[`qlearn; enlist `.ql.no_such]; `ql in key `];
+.tst.assert_equal["_dep_present unknown dep false when ns absent";
+  .fc._dep_present[`no_such_dep_xyz; enlist `.no_such_dep_xyz.fn]; 0b];
+.t._test_ref_and_pinned_qpkg:{[]
+  d0:.fc._deps; r0:.fc._registry;
+  td:"/tmp/qfc_refpin_",string .z.i;
+  system "rm -rf ",td;
+  system "mkdir -p ",td;
+  system "cp -R q ",td,"/q";
+  (hsym `$td,"/qpkg.json") 0: enlist "{\"name\":\"qforecast\",\"dependencies\":{\"qstats\":{\"git\":\"https://example.com/qstats\",\"ref\":\"abc12345ref\"},\"other\":{\"git\":\"https://example.com/other\"}}}";
+  res:@[{system "l ",x,"/q/load.q"; `ok}; td; {(`err; x)}];
+  pin_qs:.fc._dep_pin `qstats;
+  pin_ot:.fc._dep_pin `other;
+  .fc._deps:d0; .fc._registry:r0;
+  system "rm -rf ",td;
+  .tst.assert_equal["load.q ref-only manifest loads cleanly"; res; `ok];
+  .tst.assert_equal["load.q falls back to ref field"; pin_qs; "abc12345ref"];
+  .tst.assert_equal["load.q falls back to pinned when no tag/commit/ref"; pin_ot; "pinned"];
+ };
+.t._test_ref_and_pinned_qpkg[];

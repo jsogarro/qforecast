@@ -246,3 +246,29 @@
 .tu.ecv_w:.fc.evaluate[.tu.ecv; `mae; `agg`weights!(`weighted_mean; `auto)];
 .tst.assert_equal["evaluate multi-cutoff weighted_mean cutoffs"; .tu.ecv_w`cutoff; 0 2];
 .tst.assert_approx["evaluate multi-cutoff weighted_mean mae"; .tu.ecv_w`m1; 1 1f; 1e-12];
+
+/ tweedie_deviance allows 0n predictions without throwing
+.tst.assert_approx["tweedie_deviance allows 0n prediction";
+  .fcm.tweedie_deviance[1 2f; 0n 2f; 1.5]; .fcm.tweedie_deviance[enlist 2f; enlist 2f; 1.5]; 1e-12];
+
+/ evaluate validates cutoff_col, promotes compatible int/long & date/timestamp, and guards empty train slice
+.tst.assert_throws["evaluate rejects null cutoff_col";
+  {.fc.evaluate[([] id:`a`a; ds:1 2; cutoff:0 0N; y:1 2f; m1:1 2f); `mae; ()!()]}];
+.tst.assert_throws["evaluate rejects symbol cutoff_col";
+  {.fc.evaluate[([] id:`a`a; ds:1 2; cutoff:`c1`c1; y:1 2f; m1:1 2f); `mae; ()!()]}];
+.tu.ev_i32:([] id:`a`a; ds:3 4; cutoff:2 2i; y:10 12f; m1:9 13f);
+.tu.tr_i64:([] id:`a`a`a; ds:0 1 2; y:4 6 8f);
+.tst.assert_approx["evaluate promotes int cutoff vs long train ds";
+  (.fc.evaluate[.tu.ev_i32; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_i64])`m1; enlist 0.5; 1e-12];
+.tu.ev_dt:([] id:`a`a; ds:2020.01.04 2020.01.05; cutoff:2020.01.03 2020.01.03; y:10 12f; m1:9 13f);
+.tu.tr_ts:([] id:`a`a`a; ds:`timestamp$2020.01.01 2020.01.02 2020.01.03; y:4 6 8f);
+.tst.assert_approx["evaluate promotes date cutoff vs timestamp train ds";
+  (.fc.evaluate[.tu.ev_dt; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_ts])`m1; enlist 0.5; 1e-12];
+.tst.assert_throws["evaluate rejects incompatible cutoff vs train ds types";
+  {.fc.evaluate[([] id:`a`a; ds:3 4; cutoff:2020.01.01 2020.01.01; y:10 12f; m1:9 13f);
+    `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_i64]}];
+.tu.tr_late:([] id:`a`a; ds:3 4; y:10 12f);
+.tst.assert["evaluate returns 0n for scaled metric when cutoff precedes all train rows";
+  all null (.fc.evaluate[.tu.ev_i32; `name`seasonality!(`mase; 1); (enlist `train)!enlist .tu.tr_late])`m1];
+.tst.assert["evaluate returns 0n for spis when cutoff precedes all train rows";
+  all null (.fc.evaluate[.tu.ev_i32; `spis; (enlist `train)!enlist .tu.tr_late])`m1];
