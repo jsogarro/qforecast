@@ -39,7 +39,15 @@ from mlforecast.lag_transforms import (
     SeasonalRollingQuantile,
     SeasonalRollingStd,
 )
+from mlforecast.target_transforms import (
+    Differences,
+    GlobalSklearnTransformer,
+    LocalMinMaxScaler,
+    LocalRobustScaler,
+    LocalStandardScaler,
+)
 from sklearn.base import BaseEstimator
+from sklearn.preprocessing import StandardScaler
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -555,8 +563,490 @@ def gen_mlf_lagtfm() -> dict[str, Any]:
     return data
 
 
+def _fmt_time_val(val: Any, kind: str) -> str | int:
+    if kind == "int":
+        return int(val)
+    ts = pd.Timestamp(val)
+    if kind == "date":
+        return ts.strftime("%Y.%m.%d")
+    return ts.strftime("%Y.%m.%dD%H:%M:%S.%f000")
+
+
+def _serialize_df(df: pd.DataFrame, time_kind: str) -> dict[str, Any]:
+    cols = [str(c) for c in df.columns]
+    col_types: dict[str, str] = {}
+    data: dict[str, list[Any]] = {}
+    for col in cols:
+        s = df[col]
+        if col == "unique_id":
+            col_types[col] = "sym"
+            data[col] = [str(v) for v in s.tolist()]
+        elif col == "ds":
+            col_types[col] = time_kind
+            data[col] = [_fmt_time_val(v, time_kind) for v in s.tolist()]
+        elif pd.api.types.is_string_dtype(s) or s.dtype == object:
+            col_types[col] = "sym"
+            data[col] = [str(v) for v in s.tolist()]
+        elif pd.api.types.is_bool_dtype(s) or pd.api.types.is_integer_dtype(s):
+            col_types[col] = "int"
+            data[col] = [int(v) for v in s.tolist()]
+        else:
+            col_types[col] = "float"
+            data[col] = [_fmt_float(v) for v in s.tolist()]
+    return {"cols": cols, "types": col_types, "n_rows": len(df), "data": data}
+
+
+def _make_preprocess_daily_panel() -> pd.DataFrame:
+    """6 ragged daily series with static, dynamic, and partition columns."""
+    base_df = _make_daily_panel()
+    stat_cat_map = {"d0": "north", "d1": "south", "d2": "north", "d3": "east", "d4": "west", "d5": "south"}
+    stat_num_map = {"d0": 1.5, "d1": 2.5, "d2": 3.5, "d3": 4.5, "d4": 5.5, "d5": 6.5}
+    df = base_df.copy()
+    # Replace the trailing one-off bucket with a seen bucket so only short series d5 has its tail dropped
+    df["p1"] = df["p1"].replace("RARE", "A")
+    df["stat_cat"] = df["unique_id"].map(stat_cat_map)
+    df["stat_num"] = df["unique_id"].map(stat_num_map).astype(float)
+    df["dyn_x"] = np.round(np.arange(len(df), dtype=float) * 0.25 + 1.0, 6)
+    return df[["unique_id", "ds", "y", "stat_cat", "stat_num", "dyn_x", "p1"]]
+
+
+def _make_hourly_panel() -> pd.DataFrame:
+    """2 hourly series spanning leap day, month end, and midnight."""
+    times0 = pd.date_range(start="2020-02-28 20:00:00", periods=36, freq="h")
+    times1 = pd.date_range(start="2020-12-31 18:00:00", periods=32, freq="h")
+    rows: list[dict[str, Any]] = []
+    for uid, times, base in [("h0", times0, 10.0), ("h1", times1, 50.0)]:
+        for i, ds in enumerate(times):
+            rows.append(
+                {
+                    "unique_id": uid,
+                    "ds": ds,
+                    "y": round(base + 0.5 * i + 2.0 * math.sin(i / 4.0), 6),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _make_tfm_panel() -> pd.DataFrame:
+    """3 series of varying lengths and scales for target-transform tie-outs."""
+    specs = [
+        ("t0", 14, 10.0, 1.8, 3.0),
+        ("t1", 18, 120.0, 4.5, 11.0),
+        ("t2", 12, 5.0, 0.7, 1.5),
+    ]
+    rows: list[dict[str, Any]] = []
+    end_date = pd.Timestamp("2020-01-18")
+    for s_idx, (uid, n, base, slope, amp) in enumerate(specs):
+        dates = pd.date_range(end=end_date, periods=n, freq="D")
+        for t, ds in enumerate(dates):
+            val = round(
+                base + slope * t + 0.12 * (t**2) + amp * math.sin(2.0 * math.pi * t / 4.0 + s_idx),
+                6,
+            )
+            rows.append(
+                {
+                    "unique_id": uid,
+                    "ds": ds,
+                    "y": val,
+                    "p1": "A" if (t % 2 == 0) else "B",
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+class _ConstStubRegressor(BaseEstimator):
+    """Constant predictor used to isolate target-transform inversion in MLForecast.predict."""
+
+    def __init__(self, value: float = 0.25) -> None:
+        self.value = value
+
+    def fit(self, _X: pd.DataFrame, _y: pd.Series) -> _ConstStubRegressor:
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return np.full(len(X), self.value, dtype=np.float64)
+
+
+def _sample_preprocessed_df(df: pd.DataFrame, edge: int = 12) -> pd.DataFrame:
+    """Keep first and last `edge` rows per series (preserving original row order)."""
+    keep_mask = np.zeros(len(df), dtype=bool)
+    for _, grp in df.groupby("unique_id", sort=False):
+        pos = grp.index.to_numpy()
+        idxs = _sample_indices(n=len(pos), edge=edge)
+        keep_mask[pos[idxs]] = True
+    return df.loc[keep_mask].reset_index(drop=True)
+
+
+def _extract_ga_history(mlf: MLForecast) -> dict[str, list[float | None]]:
+    ga = mlf.ts.ga
+    uids = [str(u) for u in mlf.ts.uids.tolist()]
+    return {
+        uid: [_fmt_float(v) for v in ga.data[ga.indptr[i] : ga.indptr[i + 1]].tolist()]
+        for i, uid in enumerate(uids)
+    }
+
+
+def _gen_preprocess_tables() -> dict[str, Any]:
+    daily_df = _make_preprocess_daily_panel()
+    all_date_feats = [
+        "year",
+        "month",
+        "day",
+        "dayofweek",
+        "day_of_week",
+        "weekday",
+        "dayofyear",
+        "day_of_year",
+        "quarter",
+        "week",
+        "daysinmonth",
+        "is_month_start",
+        "is_month_end",
+        "is_quarter_start",
+        "is_quarter_end",
+        "is_year_start",
+        "is_year_end",
+    ]
+
+    # 1. Full daily panel with dropna=True (short series d5 dropped completely)
+    mlf_full = MLForecast(
+        models=[],
+        freq="D",
+        lags=[1, 7, 14],
+        lag_transforms={
+            1: [RollingMean(window_size=7), ExpandingMean(), LookupLag(partition_by=["p1"])],
+            7: [RollingStd(window_size=7)],
+        },
+        date_features=all_date_feats,
+    )
+    out_full = mlf_full.preprocess(
+        df=daily_df.copy(),
+        static_features=["stat_cat", "stat_num"],
+        dropna=True,
+    )
+    out_full_reset = out_full.reset_index(drop=True)
+    full_counts = {
+        str(uid): int(cnt) for uid, cnt in out_full_reset.groupby("unique_id", sort=True).size().items()
+    }
+    dropped_full = (
+        [str(mlf_full.ts.uids[i]) for i in mlf_full.ts._dropped_series]
+        if mlf_full.ts._dropped_series is not None
+        else []
+    )
+
+    # 2. Daily panel with dropna=False and keep_last_n=10
+    mlf_kln = MLForecast(
+        models=[],
+        freq="D",
+        lags=[1, 7],
+        lag_transforms={1: [RollingMean(window_size=3)]},
+        date_features=["dayofweek", "month"],
+    )
+    out_kln = mlf_kln.preprocess(
+        df=daily_df.copy(),
+        static_features=["stat_cat", "stat_num"],
+        dropna=False,
+        keep_last_n=10,
+    ).reset_index(drop=True)
+
+    # 3. Hourly timestamps with hour/minute/second + calendar boundaries
+    hourly_df = _make_hourly_panel()
+    hourly_feats = ["year", "month", "day", "hour", "minute", "second", "dayofweek", "daysinmonth", "is_month_end"]
+    mlf_hr = MLForecast(
+        models=[],
+        freq="h",
+        lags=[1, 24],
+        date_features=hourly_feats,
+    )
+    out_hr = mlf_hr.preprocess(df=hourly_df.copy(), static_features=[], dropna=True).reset_index(drop=True)
+
+    # 4. Unsorted monthly panel (verifies input row order preservation)
+    monthly_df = _make_monthly_panel()[["unique_id", "ds", "y"]].copy()
+    perm = list(reversed(range(len(monthly_df))))
+    # Interleave to make row order non-monotonic across series and time
+    perm = perm[::3] + perm[1::3] + perm[2::3]
+    monthly_shuf = monthly_df.iloc[perm].reset_index(drop=True)
+    mlf_mo = MLForecast(
+        models=[],
+        freq="MS",
+        lags=[1, 12],
+        date_features=["year", "month", "quarter", "daysinmonth"],
+    )
+    out_mo = mlf_mo.preprocess(df=monthly_shuf.copy(), static_features=[], dropna=False).reset_index(drop=True)
+
+    # 5. Auto-detected static_features (static_features omitted / None)
+    static_only_df = daily_df[daily_df["unique_id"].isin(["d0", "d1"])][
+        ["unique_id", "ds", "y", "stat_cat", "stat_num"]
+    ].groupby("unique_id", sort=True).head(15).reset_index(drop=True)
+    mlf_st = MLForecast(models=[], freq="D", lags=[1, 3], date_features=["dayofweek"])
+    out_st = mlf_st.preprocess(df=static_only_df.copy(), dropna=True).reset_index(drop=True)
+
+    return {
+        "daily_input": _serialize_df(daily_df, "date"),
+        "daily_full_dropna_true": {
+            "lags": [1, 7, 14],
+            "date_features": all_date_feats,
+            "static_features": ["stat_cat", "stat_num"],
+            "features_order": list(mlf_full.ts.features_order_),
+            "dropped_ids": dropped_full,
+            "row_counts": full_counts,
+            "total_rows": len(out_full_reset),
+            "sampled": _serialize_df(_sample_preprocessed_df(out_full_reset, edge=10), "date"),
+            "static_table": _serialize_df(mlf_full.ts.static_features_.reset_index(drop=True), "date"),
+        },
+        "daily_dropna_false_keep_last_n": {
+            "lags": [1, 7],
+            "date_features": ["dayofweek", "month"],
+            "static_features": ["stat_cat", "stat_num"],
+            "keep_last_n": 10,
+            "features_order": list(mlf_kln.ts.features_order_),
+            "total_rows": len(out_kln),
+            "sampled": _serialize_df(_sample_preprocessed_df(out_kln, edge=8), "date"),
+            "history": _extract_ga_history(mlf_kln),
+        },
+        "hourly": {
+            "input": _serialize_df(hourly_df, "timestamp"),
+            "lags": [1, 24],
+            "date_features": hourly_feats,
+            "features_order": list(mlf_hr.ts.features_order_),
+            "output": _serialize_df(out_hr, "timestamp"),
+        },
+        "monthly_unsorted": {
+            "input": _serialize_df(monthly_shuf, "date"),
+            "lags": [1, 12],
+            "date_features": ["year", "month", "quarter", "daysinmonth"],
+            "features_order": list(mlf_mo.ts.features_order_),
+            "output": _serialize_df(out_mo, "date"),
+        },
+        "static_auto_detect": {
+            "input": _serialize_df(static_only_df, "date"),
+            "lags": [1, 3],
+            "date_features": ["dayofweek"],
+            "features_order": list(mlf_st.ts.features_order_),
+            "static_table": _serialize_df(mlf_st.ts.static_features_.reset_index(drop=True), "date"),
+            "output": _serialize_df(out_st, "date"),
+        },
+    }
+
+
+def _gen_preprocess_target_transforms() -> dict[str, Any]:
+    tfm_df = _make_tfm_panel()
+    base_df = tfm_df[["unique_id", "ds", "y"]].copy()
+    uids = sorted(base_df["unique_id"].unique().tolist())
+
+    # 1. Local scalers: per-series stats, preprocessed table, round-trip, stub predict inverse
+    scaler_cases: list[dict[str, Any]] = []
+    for name, ctor in [
+        ("local_standard", LocalStandardScaler),
+        ("local_minmax", LocalMinMaxScaler),
+        ("local_robust_iqr", lambda: LocalRobustScaler(scale="iqr")),
+        ("local_robust_mad", lambda: LocalRobustScaler(scale="mad")),
+    ]:
+        mlf_pp = MLForecast(models=[], freq="D", lags=[1, 2], target_transforms=[ctor()])
+        pp_out = mlf_pp.preprocess(df=base_df.copy(), static_features=[], dropna=False).reset_index(drop=True)
+        stats_arr = mlf_pp.ts.target_transforms[0].scaler_.stats_
+        stats_map = {
+            uid: [_fmt_float(stats_arr[i, 0]), _fmt_float(stats_arr[i, 1])]
+            for i, uid in enumerate(uids)
+        }
+
+        mlf_fit = MLForecast(
+            models={"stub": _ConstStubRegressor(value=0.35)},
+            freq="D",
+            lags=[1, 2],
+            target_transforms=[ctor()],
+        )
+        mlf_fit.fit(df=base_df.copy(), static_features=[])
+        pred_out = mlf_fit.predict(h=4)
+
+        scaler_cases.append(
+            {
+                "name": name,
+                "stats": stats_map,
+                "preprocessed": _serialize_df(pp_out, "date"),
+                "stub_value": 0.35,
+                "h": 4,
+                "pred_inverse": _serialize_df(pred_out, "date"),
+            }
+        )
+
+    # 2. Differences + lag transforms (tests leading-NaN handling + dropna=False/True + multi-step inverse)
+    mlf_d1 = MLForecast(
+        models=[],
+        freq="D",
+        lags=[1, 2],
+        lag_transforms={
+            1: [
+                RollingMean(window_size=3),
+                RollingMean(window_size=3, min_samples=1),
+                ExpandingMean(),
+                ExponentiallyWeightedMean(alpha=0.3),
+                LookupLag(partition_by=["p1"]),
+            ]
+        },
+        target_transforms=[Differences(differences=[1])],
+    )
+    out_d1_false = mlf_d1.preprocess(df=tfm_df.copy(), static_features=[], dropna=False).reset_index(drop=True)
+
+    mlf_d1_t = MLForecast(
+        models=[],
+        freq="D",
+        lags=[1, 2],
+        lag_transforms={
+            1: [
+                RollingMean(window_size=3),
+                RollingMean(window_size=3, min_samples=1),
+                ExpandingMean(),
+                ExponentiallyWeightedMean(alpha=0.3),
+                LookupLag(partition_by=["p1"]),
+            ]
+        },
+        target_transforms=[Differences(differences=[1])],
+    )
+    out_d1_true = mlf_d1_t.preprocess(df=tfm_df.copy(), static_features=[], dropna=True).reset_index(drop=True)
+
+    mlf_d14_fit = MLForecast(
+        models={"stub": _ConstStubRegressor(value=0.5)},
+        freq="D",
+        lags=[1],
+        target_transforms=[Differences(differences=[1, 4])],
+    )
+    out_d14_pp = mlf_d14_fit.preprocess(df=base_df.copy(), static_features=[], dropna=False).reset_index(drop=True)
+    mlf_d14_fit.fit(df=base_df.copy(), static_features=[])
+    pred_d14 = mlf_d14_fit.predict(h=6)
+
+    # 3. Compound order sensitivity: [Differences([1, 4]), LocalStandardScaler()] vs reversed
+    compound_cases: list[dict[str, Any]] = []
+    for cname, make_tt in [
+        ("diff_then_std", lambda: [Differences(differences=[1, 4]), LocalStandardScaler()]),
+        ("std_then_diff", lambda: [LocalStandardScaler(), Differences(differences=[1, 4])]),
+    ]:
+        mlf_c = MLForecast(
+            models={"stub": _ConstStubRegressor(value=0.25)},
+            freq="D",
+            lags=[1, 2],
+            target_transforms=make_tt(),
+        )
+        c_pp = mlf_c.preprocess(df=base_df.copy(), static_features=[], dropna=False).reset_index(drop=True)
+        mlf_c.fit(df=base_df.copy(), static_features=[])
+        c_pred = mlf_c.predict(h=5)
+        compound_cases.append(
+            {
+                "name": cname,
+                "stub_value": 0.25,
+                "h": 5,
+                "preprocessed": _serialize_df(c_pp, "date"),
+                "pred_inverse": _serialize_df(c_pred, "date"),
+            }
+        )
+
+    # 4. GlobalSklearnTransformer(StandardScaler()) on widely different scales + update reusing pooled stats
+    g_tr_rows: list[dict[str, Any]] = []
+    g_upd_rows: list[dict[str, Any]] = []
+    g_specs = [
+        ("g0", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [7.0, 8.0]),
+        ("g1", [100.0, 120.0, 140.0, 160.0, 180.0], [200.0, 220.0]),
+        ("g2", [10000.0, 12000.0, 14000.0, 16000.0, 18000.0, 20000.0, 22000.0], [24000.0, 26000.0]),
+    ]
+    for uid, tr_vals, upd_vals in g_specs:
+        dates = pd.date_range(start="2020-01-01", periods=len(tr_vals) + len(upd_vals), freq="D")
+        for i, v in enumerate(tr_vals):
+            g_tr_rows.append({"unique_id": uid, "ds": dates[i], "y": v})
+        for j, v in enumerate(upd_vals):
+            g_upd_rows.append({"unique_id": uid, "ds": dates[len(tr_vals) + j], "y": v})
+    df_g_tr = pd.DataFrame(g_tr_rows)
+    df_g_upd = pd.DataFrame(g_upd_rows)
+
+    mlf_g = MLForecast(
+        models={"stub": _ConstStubRegressor(value=0.15)},
+        freq="D",
+        lags=[1],
+        target_transforms=[GlobalSklearnTransformer(transformer=StandardScaler())],
+    )
+    g_pp = mlf_g.preprocess(df=df_g_tr.copy(), static_features=[], dropna=False).reset_index(drop=True)
+    mlf_g.fit(df=df_g_tr.copy(), static_features=[])
+    g_tfm = mlf_g.ts.target_transforms[0]
+    g_mean = _fmt_float(g_tfm.transformer_.mean_[0])
+    g_scale = _fmt_float(g_tfm.transformer_.scale_[0])
+    g_pred = mlf_g.predict(h=3)
+
+    # Standalone GlobalSklearnTransformer.update to capture updated transformed y
+    gst_standalone = GlobalSklearnTransformer(transformer=StandardScaler())
+    gst_standalone.set_column_names(id_col="unique_id", time_col="ds", target_col="y")
+    gst_standalone.fit_transform(df=df_g_tr.copy())
+    g_upd_out = gst_standalone.update(df=df_g_upd.copy())
+
+    # Compound: Differences([1]) then GlobalSklearnTransformer(StandardScaler())
+    mlf_dg = MLForecast(
+        models={"stub": _ConstStubRegressor(value=0.1)},
+        freq="D",
+        lags=[1],
+        target_transforms=[Differences(differences=[1]), GlobalSklearnTransformer(transformer=StandardScaler())],
+    )
+    dg_pp = mlf_dg.preprocess(df=df_g_tr.copy(), static_features=[], dropna=False).reset_index(drop=True)
+    mlf_dg.fit(df=df_g_tr.copy(), static_features=[])
+    dg_pred = mlf_dg.predict(h=3)
+    dg_tfm = mlf_dg.ts.target_transforms[1]
+
+    return {
+        "input_full": _serialize_df(tfm_df, "date"),
+        "input_base": _serialize_df(base_df, "date"),
+        "scalers": scaler_cases,
+        "diff_single_lagtfms": {
+            "lags": [1, 2],
+            "dropna_false": _serialize_df(out_d1_false, "date"),
+            "dropna_true": _serialize_df(out_d1_true, "date"),
+        },
+        "diff_seasonal": {
+            "lags": [1, 4],
+            "stub_value": 0.5,
+            "h": 6,
+            "preprocessed": _serialize_df(out_d14_pp, "date"),
+            "pred_inverse": _serialize_df(pred_d14, "date"),
+        },
+        "compounds": compound_cases,
+        "global_standard": {
+            "train": _serialize_df(df_g_tr, "date"),
+            "update": _serialize_df(df_g_upd, "date"),
+            "pooled_mean": g_mean,
+            "pooled_scale": g_scale,
+            "preprocessed": _serialize_df(g_pp, "date"),
+            "updated": _serialize_df(g_upd_out, "date"),
+            "stub_value": 0.15,
+            "h": 3,
+            "pred_inverse": _serialize_df(g_pred, "date"),
+        },
+        "compound_diff_global": {
+            "pooled_mean": _fmt_float(dg_tfm.transformer_.mean_[0]),
+            "pooled_scale": _fmt_float(dg_tfm.transformer_.scale_[0]),
+            "preprocessed": _serialize_df(dg_pp, "date"),
+            "stub_value": 0.1,
+            "h": 3,
+            "pred_inverse": _serialize_df(dg_pred, "date"),
+        },
+    }
+
+
+def gen_mlf_preprocess() -> dict[str, Any]:
+    """Generate reference fixtures for Wave M2 (preprocessing table and fixed target transforms)."""
+    data = {
+        "mlforecast_version": mlforecast.__version__,
+        "coreforecast_version": coreforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "tables": _gen_preprocess_tables(),
+        "target_transforms": _gen_preprocess_target_transforms(),
+    }
+    out_path = OUT_DIR / "mlf_preprocess.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_mlf_lagtfm()
+    gen_mlf_preprocess()
 
 
 if __name__ == "__main__":

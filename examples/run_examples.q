@@ -355,6 +355,35 @@ if[.fc.has `.dist.qnorm;
 .ex.mlu_u:.mlf._update_lag_tfm[.mlf.lookup_lag `p; .ex.mlu_b`state; 50f; (enlist `X)!enlist (enlist `p)!enlist `A];
 .ex.check["mlf.lookup_lag"; (.ex.mlu_b`values; .ex.mlu_u`value); (0n 0n 10 20f; 30f)];
 .ex.check["mlf.feature_name"; .mlf.feature_name[.mlf.rolling_mean[7; ()!()]; 1]; `rolling_mean_lag1_window_size7];
+
+/ qforecast.mlf preprocessing table and fixed target transforms:
+/ .mlf.forecaster, .mlf.preprocess, .mlf.differences, .mlf.local_standard,
+/ .mlf.local_minmax, .mlf.local_robust, .mlf.global_transform
+.ex.check["mlf.differences"; (.mlf.differences 1 4)`step; `diff];
+.ex.check["mlf.local_standard"; (.mlf.local_standard[])`step; `standard];
+.ex.check["mlf.local_minmax"; (.mlf.local_minmax[])`step; `minmax];
+.ex.check["mlf.local_robust"; (.mlf.local_robust[`mad])`scale; `mad];
+.ex.mlf_gt:.mlf.global_transform[{[y] `m`s!(avg y; dev y)}; {[st;y] (y-st`m)%st`s}; {[st;y] (st`m)+y*st`s}];
+.ex.check["mlf.global_transform"; .ex.mlf_gt`step; `global];
+.ex.mlf_t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f; st:5#100f);
+.ex.mlf_fc:.mlf.forecaster[();
+  `freq`lags`lag_transforms`date_features`target_transforms!(
+    1D00:00:00;
+    enlist 1;
+    (enlist 1)!enlist enlist .mlf.rolling_mean[2; ()!()];
+    `dayofweek`daysinmonth;
+    enlist .mlf.differences 1)];
+.ex.check["mlf.forecaster lags"; .ex.mlf_fc`lags; enlist 1];
+.ex.mlf_pp:.mlf.preprocess[.ex.mlf_fc; .ex.mlf_t; `static_features`dropna!(enlist `st; 1b)];
+.ex.check["mlf.preprocess cols";
+  cols .ex.mlf_pp; `id`ds`y`st`lag1`rolling_mean_lag1_window_size2`dayofweek`daysinmonth];
+.ex.check["mlf.preprocess diff y"; .ex.mlf_pp`y; 4 5f];
+.ex.check["mlf.preprocess lag1"; .ex.mlf_pp`lag1; 3 4f];
+.ex.mlf_st:.mlf.preprocess[.ex.mlf_fc; .ex.mlf_t; `static_features`dropna`keep_last_n`return_state!(enlist `st; 0b; 3; 1b)];
+.ex.check["mlf.preprocess keep_last_n history"; (.ex.mlf_st`history)`a; 3 4 5f];
+.ex.check["mlf.preprocess target_tf inverse";
+  (.fc.tfm_inverse[.ex.mlf_st`target_tf; ([] id:2#`a; ds:2020.01.06 2020.01.07; y:5 5f); ()!()])`y;
+  29 34f];
 / qforecast.hts single-level reconciliation and driver: .hts.bottom_up, .hts.top_down,
 / .hts.middle_out, .hts.reconcile
 .ex.hts_bu:.hts.bottom_up[];
