@@ -143,6 +143,7 @@
 / 3. Short-series warning fixture (n=8, h=3, n_windows=5 -> warns, uses 2)
 / ---------------------------------------------------------------------------
 .tcf._run_short_warning:{[sw]
+  .tst.assert["tieout conformal short_warning cases non-empty"; 0<count sw`cases];
   kind:sw`kind;
   t:.tcf._make_input[sw`input;kind];
   models:(.fc.naive[(enlist `alias)!enlist `Naive]; .tcf._make_drift_stub[]);
@@ -167,6 +168,7 @@
 / 4. Cross-validation conformal fixtures on 40-point series
 / ---------------------------------------------------------------------------
 .tcf._run_cv_cases:{[cv40]
+  .tst.assert["tieout conformal cv40 cases non-empty"; 0<count cv40`cases];
   kind:cv40`kind;
   m_len:`long$cv40`season_length;
   t:.tcf._make_input[cv40`input;kind];

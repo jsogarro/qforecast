@@ -64,6 +64,7 @@
     count where t[`id]=`s7; m_len+1];
 
   hz:fp`horizons;
+  .tst.assert["tieout driver full_panel horizons non-empty"; 0<count key hz];
   {[t;models;models_ps;lvls;kind;hz;hk]
     spec:hz hk;
     h:`long$spec`h;
@@ -118,6 +119,7 @@
 /    Verifies both n=5 (< m) and n=12 (= m) across modes (a), (b), (c).
 / ---------------------------------------------------------------------------
 .td._test_driver_partial_season_modes:{[cases]
+  .tst.assert["tieout driver partial_season_cases non-empty"; 0<count cases];
   nms:`${x`name} each cases;
   .tst.assert["test_driver_partial_season_modes: partial_5 fixture present"; `partial_5 in nms];
   .tst.assert["test_driver_partial_season_modes: exact_12 fixture present"; `exact_12 in nms];

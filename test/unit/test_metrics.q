@@ -104,8 +104,9 @@
 .tu.crps_yq:(-1 -2f; 1 2f);
 .tu.crps_qs:0.1 0.9;
 .tu.crps_exp:(2f*.fcm.mqloss[.tu.crps_y;.tu.crps_yq;.tu.crps_qs]*2f)%2.220446049250313e-16;
+.tu.crps_got:.fcm.scaled_crps[.tu.crps_y;.tu.crps_yq;.tu.crps_qs];
 .tst.assert["scaled_crps all-zero actuals matches 2*mql*n/eps";
-  1e-12>=abs (.fcm.scaled_crps[.tu.crps_y;.tu.crps_yq;.tu.crps_qs]-.tu.crps_exp)%.tu.crps_exp];
+  (not null .tu.crps_got) and 1e-12>=abs (.tu.crps_got-.tu.crps_exp)%.tu.crps_exp];
 
 / winkler crossing quantiles and invalid level
 .tst.assert_approx["winkler crossing quantiles matches utilsforecast";

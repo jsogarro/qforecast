@@ -10,6 +10,9 @@ set -u
 unset CDPATH
 : "${QHOME:?set QHOME to your q home directory}"
 W=$(cd "$(dirname "$0")/../.." && pwd -P) || exit 1
+if [ -n "${QSTATS_DIR:-}" ] && [ -d "$QSTATS_DIR" ]; then
+  QSTATS_DIR=$(cd "$QSTATS_DIR" && pwd -P) || exit 1
+fi
 T=$(mktemp -d) && T=$(cd "$T" && pwd -P) || exit 1
 case $T in
   *" "*|*"	"*)
@@ -129,8 +132,8 @@ ok:all (
   30 10 20f~.hts._sum_up[.t.hr`S; 10 20f];
   40 50f~.hts._sum_down_t[.t.hr`S; 30 10 20f];
   30 12 18f~.t.rec`m_bottom_up;
-  all 1e-12>abs (.t.rec`m_top_down_forecast_proportions)-35 14 21f;
-  all 1e-12>abs (.t.rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
+  (not any null .t.rec`m_top_down_forecast_proportions) and all 1e-12>abs (.t.rec`m_top_down_forecast_proportions)-35 14 21f;
+  (not any null .t.rec`m_middle_out_Country_average_proportions) and all 1e-12>abs (.t.rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
   .t.cwd~system "cd"
  );
 -1 $[ok;"HTS SMOKE OK";"HTS SMOKE FAIL"];
@@ -206,14 +209,17 @@ cat <<'EOF' > "$T/prophet_smoke.q"
 .t.pfm:.prophet._changepoints[.t.psr`model];
 .t.pig:.prophet._init_growth[.t.pfm; .t.psr`df];
 .t.pfm[`params]:`k`m`delta!(.t.pig`k; .t.pig`m; (count .t.pfm`changepoints_t)#0f);
+.t.p_lin:.prophet.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f];
+.t.p_log:.prophet.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f];
+.t.p_prd:.prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds)];
 ok:all (
   `linear~.t.pm`growth;
   28f~.t.pfm`y_scale;
   3=count .t.pfm`changepoints;
-  all 1e-12>abs .prophet.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f]-3 4 5f;
-  all 1e-12>abs .prophet.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f]-enlist 5f;
+  (not any null .t.p_lin) and all 1e-12>abs .t.p_lin-3 4 5f;
+  (not any null .t.p_log) and all 1e-12>abs .t.p_log-enlist 5f;
   2 2f~.prophet.flat_trend[0 1f; 2f];
-  all 1e-10>abs .prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds)]-.t.pt`y;
+  (not any null .t.p_prd) and all 1e-10>abs .t.p_prd-.t.pt`y;
   .t.cwd~system "cd"
  );
 -1 $[ok;"PROPHET SMOKE OK";"PROPHET SMOKE FAIL"];
@@ -309,6 +315,27 @@ if [ -f "$T/repo/scripts/install.sh" ] && [ -n "${QSTATS_DIR:-}" ] && [ -d "$QST
       inst_git_ok=OK
     fi
     check_val "install.sh --deps-only installs pinned qstats from local git ref" "^OK$" "$inst_git_ok"
+
+    # 1b. Full install (without --deps-only) copies core + all present satellite packages and loads via \l
+    inst_full_out=$(cd "$T/repo" && sh scripts/install.sh --dir "$T/mod_full" --qstats-source "$QSTATS_DIR" 2>&1); inst_full_rc=$?
+    inst_full_ok="FAIL rc=$inst_full_rc $(printf '%s\n' "$inst_full_out" | head -4)"
+    if [ "$inst_full_rc" -eq 0 ] && [ -f "$T/mod_full/qforecast/q/load.q" ] && [ -f "$T/mod_full/qforecast/sf/q/load.q" ] && [ -f "$T/mod_full/qforecast/hts/q/load.q" ] && [ -f "$T/mod_full/qforecast/mlf/q/load.q" ] && [ -f "$T/mod_full/qforecast/prophet/q/load.q" ]; then
+      inst_full_ok=OK
+    fi
+    check_val "install.sh full install copies core and all satellite packages" "^OK$" "$inst_full_ok"
+
+    cat <<EOF > "$T/full_load.q"
+\l $T/mod_full/qforecast/q/load.q
+\l $T/mod_full/qforecast/sf/q/load.q
+\l $T/mod_full/qforecast/hts/q/load.q
+\l $T/mod_full/qforecast/mlf/q/load.q
+\l $T/mod_full/qforecast/prophet/q/load.q
+ok:all \`fc\`fcm\`sf\`hts\`mlf\`prophet in key \`;
+-1 \$[ok;"FULL LOAD OK";"FULL LOAD FAIL"];
+exit \$[ok;0;1];
+EOF
+    check_exact "install.sh full install loads core and all satellite packages via \\l" "$T/other" "FULL LOAD OK" \
+      q_clean q "$T/full_load.q" -q
   fi
 
   # 2. Local tarball archive with sha256 verification (pass + checksum mismatch refusal)

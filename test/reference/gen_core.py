@@ -1269,7 +1269,7 @@ def _local_scaler_fixture(
         for u in uids
     ]
     tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
-    ga_tr = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    ga_tr = MlfGroupedArray(data=np.concatenate(tr_arrs), indptr=tr_indptr)
     ga_out = tfm.fit_transform(ga=ga_tr)
     ga_inv = tfm.inverse_transform(ga=ga_out)
 
@@ -1278,7 +1278,9 @@ def _local_scaler_fixture(
         for u in uids
     ]
     upd_indptr = np.cumsum([0] + [len(a) for a in upd_arrs]).astype(np.int32)
-    ga_upd_out = tfm.update(ga=MlfGroupedArray(np.concatenate(upd_arrs), upd_indptr))
+    ga_upd_out = tfm.update(
+        ga=MlfGroupedArray(data=np.concatenate(upd_arrs), indptr=upd_indptr)
+    )
 
     stats = tfm.scaler_.stats_
     return {
@@ -1306,7 +1308,7 @@ def _diff_fixture(
         for u in uids
     ]
     tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
-    ga_tr = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    ga_tr = MlfGroupedArray(data=np.concatenate(tr_arrs), indptr=tr_indptr)
     tfm = mlf_tt.Differences(differences=lags)
     tfm.store_fitted = True
     ga_out = tfm.fit_transform(ga=ga_tr)
@@ -1314,16 +1316,20 @@ def _diff_fixture(
 
     fc_arrs = [np.asarray(fc_vals[u], dtype=np.float64) for u in uids]
     fc_indptr = np.cumsum([0] + [len(a) for a in fc_arrs]).astype(np.int32)
-    ga_fc_inv = tfm.inverse_transform(ga=MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr))
+    ga_fc_inv = tfm.inverse_transform(
+        ga=MlfGroupedArray(data=np.concatenate(fc_arrs), indptr=fc_indptr)
+    )
 
     upd_arrs = [
         df_upd.loc[df_upd["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
         for u in uids
     ]
     upd_indptr = np.cumsum([0] + [len(a) for a in upd_arrs]).astype(np.int32)
-    ga_upd = tfm.update(ga=MlfGroupedArray(np.concatenate(upd_arrs), upd_indptr))
+    ga_upd = tfm.update(
+        ga=MlfGroupedArray(data=np.concatenate(upd_arrs), indptr=upd_indptr)
+    )
     ga_fc_inv_after = tfm.inverse_transform(
-        ga=MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr)
+        ga=MlfGroupedArray(data=np.concatenate(fc_arrs), indptr=fc_indptr)
     )
     return {
         "name": name,
@@ -1388,14 +1394,14 @@ def _gen_local_transforms_section() -> dict[str, Any]:
         for u in uids_d
     ]
     tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
-    ga_c = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    ga_c = MlfGroupedArray(data=np.concatenate(tr_arrs), indptr=tr_indptr)
     t_diff = mlf_tt.Differences(differences=[1, 4])
     t_std = mlf_tt.LocalStandardScaler()
     ga_c1 = t_diff.fit_transform(ga=ga_c)
     ga_c2 = t_std.fit_transform(ga=ga_c1)
     fc_arrs = [np.asarray(fc_vals[u], dtype=np.float64) for u in uids_d]
     fc_indptr = np.cumsum([0] + [len(a) for a in fc_arrs]).astype(np.int32)
-    ga_fc = MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr)
+    ga_fc = MlfGroupedArray(data=np.concatenate(fc_arrs), indptr=fc_indptr)
     ga_fc_inv = t_diff.inverse_transform(ga=t_std.inverse_transform(ga=ga_fc))
 
     return {

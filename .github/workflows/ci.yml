@@ -35,6 +35,12 @@ jobs:
           "$QCMD" test/run_all.q | tee test-output.log
           grep 'RESULTS:' test-output.log >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run examples suite on PeachQ
+        env:
+          QPATH: ${{ github.workspace }}/_mod
+          QSTATS_LIB: ${{ github.workspace }}/_mod/qstats/src/load.q
+        run: '"$QCMD" examples/run_examples.q'
+
   test-peachq-use:
     runs-on: ubuntu-latest
     steps:

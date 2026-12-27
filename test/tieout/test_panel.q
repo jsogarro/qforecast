@@ -154,4 +154,5 @@
  };
 
 .tp.ref:.j.k raze read0 `:test/reference/panel.json;
+.tst.assert["tieout panel cases non-empty"; 0<count .tp.ref`cases];
 .tp._run_case each .tp.ref`cases;

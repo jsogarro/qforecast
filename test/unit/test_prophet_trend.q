@@ -264,8 +264,8 @@
   .prophet.piecewise_logistic[0 0.5 1f; 10f; 0.5 -0.3; 1.2; 0.4; 0.3 0.7];
   .prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0.5 -0.3; 1.2; 0.4; 0.3 0.7]; 1e-12];
 .tptu.lcont:.prophet.piecewise_logistic[(0.3-1e-9; 0.3; 0.7-1e-9; 0.7); 10f; 0.8 -0.4; 1.5; 0.5; 0.3 0.7];
-.tst.assert["piecewise_logistic continuous at changepoints";
-  (1e-7>abs .tptu.lcont[0]-.tptu.lcont 1) and 1e-7>abs .tptu.lcont[2]-.tptu.lcont 3];
+.tst.assert_approx["piecewise_logistic continuous at changepoints";
+  .tptu.lcont 0 2; .tptu.lcont 1 3; 1e-7];
 .tst.assert_approx["piecewise_logistic unsorted changepoints match sorted";
   .prophet.piecewise_logistic[0 0.25 0.5 0.75 1f; 10f; -0.4 0.8; 1.5; 0.5; 0.7 0.3];
   .prophet.piecewise_logistic[0 0.25 0.5 0.75 1f; 10f; 0.8 -0.4; 1.5; 0.5; 0.3 0.7]; 1e-12];

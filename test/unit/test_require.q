@@ -64,3 +64,12 @@ if[@[{value `.dist.qnorm;1b};::;{0b}];
     msg like "qforecast needs qstats names: .no_such_ns.fn (*install qstats >= deadbeef1234)"];
  };
 .t._test_null_tag_qpkg[];
+
+/ .tst._approx_ok numeric type, infinity, 2D matrix, and null hardening
+.tst.assert_equal["assert_approx rejects string vs float"; .tst._approx_ok["abc"; 97 98 99f; 1e-12]; 0b];
+.tst.assert_equal["assert_approx rejects date vs float"; .tst._approx_ok[2000.01.02; 1f; 1e-12]; 0b];
+.tst.assert_equal["assert_approx matches 0w vs 0w"; .tst._approx_ok[0w; 0w; 1e-12]; 1b];
+.tst.assert_equal["assert_approx rejects 0w vs -0w"; .tst._approx_ok[0w; -0w; 1e-12]; 0b];
+.tst.assert_equal["assert_approx rejects 0w vs 0n"; .tst._approx_ok[0w; 0n; 1e-12]; 0b];
+.tst.assert_equal["assert_approx matches 2D numeric matrices"; .tst._approx_ok[(1 2f; 3 4f); (1 2f; 3 4f); 1e-12]; 1b];
+.tst.assert_equal["assert_approx rejects 2D matrix with 0n mismatch"; .tst._approx_ok[(1 0nf; 3 4f); (1 2f; 3 4f); 1e-12]; 0b];

@@ -46,7 +46,7 @@
   h:(`long$count v) div ns;
   mat:h cut v;
   imp:.hts._sum_up[s; (ns-nb)_mat];
-  ok:all {[g;w] all 1e-9>=abs g-w}'[mat; imp];
+  ok:(not any null v) and .tst._approx_ok[mat; imp; 1e-9];
   .tst.assert[nm; ok];
  };
 

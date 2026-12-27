@@ -64,15 +64,25 @@ fi
 qstats_field() {
   awk -v k="$1" '
     /"qstats"[ \t]*:/ { in_q = 1 }
-    in_q && $0 ~ "\"" k "\"[ \t]*:[ \t]*\"" {
-      s = $0
-      sub(/^.*:[ \t]*"/, "", s)
-      sub(/".*$/, "", s)
+    in_q && match($0, "\"" k "\"[ \t]*:[ \t]*\"[^\"]*\"") {
+      s = substr($0, RSTART, RLENGTH)
+      sub(/^[^:]*:[ \t]*"/, "", s)
+      sub(/"$/, "", s)
       print s
       exit 0
     }
     in_q && /\}/ { exit 0 }
   ' "$PKG_FILE"
+}
+
+is_hex() {
+  val=$1
+  len=$2
+  [ "${#val}" -eq "$len" ] || return 1
+  case "$val" in
+    *[!0-9a-fA-F]*) return 1 ;;
+    *) return 0 ;;
+  esac
 }
 
 sha256_file() {
@@ -102,7 +112,8 @@ qs_archive=$(qstats_field archive_url)
 qs_tag=$(qstats_field tag)
 qs_sha=$(qstats_field sha256)
 qs_git=$(qstats_field git)
-qs_ref=$(qstats_field ref)
+qs_ref=$(qstats_field commit)
+[ -n "$qs_ref" ] || qs_ref=$(qstats_field ref)
 
 if [ -n "$qs_archive" ] || [ -n "$qs_tag" ]; then
   url=$qs_archive
@@ -111,9 +122,10 @@ if [ -n "$qs_archive" ] || [ -n "$qs_tag" ]; then
     url="${qs_git%/}/archive/refs/tags/${qs_tag}.tar.gz"
   fi
   [ -n "$qs_sha" ] || { echo "qpkg.json qstats archive install requires sha256" >&2; exit 1; }
+  is_hex "$qs_sha" 64 || { echo "invalid qstats sha256: $qs_sha" >&2; exit 1; }
   case "$url" in
-    file://*) cp "${url#file://}" "$T/qstats.tar.gz" ;;
-    *) curl -fsSL "$url" -o "$T/qstats.tar.gz" ;;
+    file://*) cp -- "${url#file://}" "$T/qstats.tar.gz" ;;
+    *) curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$T/qstats.tar.gz" ;;
   esac
   got=$(sha256_file "$T/qstats.tar.gz")
   if [ "$got" != "$qs_sha" ]; then
@@ -122,15 +134,22 @@ if [ -n "$qs_archive" ] || [ -n "$qs_tag" ]; then
   fi
   mkdir -p "$T/extract"
   tar -xzf "$T/qstats.tar.gz" -C "$T/extract"
-  top=$(find "$T/extract" -mindepth 1 -maxdepth 1 -type d | head -1)
+  top=""
+  for d in "$T/extract"/*; do
+    if [ -d "$d" ]; then
+      top=$d
+      break
+    fi
+  done
   [ -n "$top" ] || { echo "qstats archive did not unpack a directory" >&2; exit 1; }
   rm -rf "$DIR/qstats"
   mv "$top" "$DIR/qstats"
 elif [ -n "$qs_ref" ]; then
+  is_hex "$qs_ref" 40 || { echo "invalid qstats commit/ref: $qs_ref" >&2; exit 1; }
   src=${QSTATS_SRC:-$qs_git}
   [ -n "$src" ] || { echo "qpkg.json qstats missing git URL" >&2; exit 1; }
-  git clone --quiet "$src" "$T/qstats_repo"
-  git -C "$T/qstats_repo" checkout --quiet --detach "$qs_ref"
+  git clone --quiet -- "$src" "$T/qstats_repo"
+  git -C "$T/qstats_repo" checkout --quiet --detach "$qs_ref" --
   got_ref=$(git -C "$T/qstats_repo" rev-parse HEAD)
   if [ "$got_ref" != "$qs_ref" ]; then
     echo "qstats git ref mismatch: expected $qs_ref got $got_ref" >&2
@@ -140,24 +159,25 @@ elif [ -n "$qs_ref" ]; then
   rm -rf "$DIR/qstats"
   mv "$T/qstats_repo" "$DIR/qstats"
 else
-  echo "qpkg.json qstats entry must define tag/archive_url or ref" >&2
+  echo "qpkg.json qstats entry must define tag/archive_url or commit/ref" >&2
   exit 1
 fi
 
 if [ "$DEPS_ONLY" -eq 0 ]; then
   if [ -n "$VERSION_ARG" ]; then
-    pkg_ver=$(awk '/"version"[ \t]*:/ { s=$0; sub(/^.*:[ \t]*"/, "", s); sub(/".*$/, "", s); print s; exit 0 }' "$PKG_FILE")
+    pkg_ver=$(awk 'match($0, /"version"[ \t]*:[ \t]*"[^"]*"/) { s=substr($0, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*"/, "", s); sub(/"$/, "", s); print s; exit 0 }' "$PKG_FILE")
     if [ "$VERSION_ARG" != "$pkg_ver" ]; then
       echo "requested version $VERSION_ARG does not match local qpkg.json version $pkg_ver" >&2
       exit 1
     fi
   fi
   mkdir -p "$T/qforecast"
-  for item in init.q qpkg.json VERSION LICENSE CHANGELOG.md q; do
+  for item in init.q qpkg.json VERSION LICENSE CHANGELOG.md q sf hts mlf prophet pmd docs examples; do
     [ -e "$W/$item" ] && cp -R "$W/$item" "$T/qforecast/"
   done
   rm -rf "$DIR/qforecast"
   mv "$T/qforecast" "$DIR/qforecast"
 fi
 
-echo "export QPATH=\"$DIR\""
+q_dir=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
+printf "export QPATH='%s'\n" "$q_dir"

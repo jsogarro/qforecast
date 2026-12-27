@@ -81,14 +81,35 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   .tst._record[nm; actual~expected; "actual=",(-3!actual)," expected=",-3!expected]
  };
 
+.tst._approx_num_atom:{[a;e;tol]
+  if[not ((type a) in -5 -6 -7 -8 -9h) and (type e) in -5 -6 -7 -8 -9h; :0b];
+  af:`float$a; ef:`float$e;
+  $[null ef; null af;
+    null af; 0b;
+    0w=abs ef; af=ef;
+    0w=abs af; 0b;
+    [d:abs af-ef; (not null d) and tol>=d]]
+ };
+
+.tst._approx_ok:{[actual;expected;tol]
+  ta:type actual; te:type expected;
+  if[(ta in -5 -6 -7 -8 -9h) and te in -5 -6 -7 -8 -9h;
+    :.tst._approx_num_atom[actual;expected;tol]];
+  if[(ta in 5 6 7 8 9h) and te in 5 6 7 8 9h;
+    if[not (count actual)=count expected; :0b];
+    if[0=count actual; :1b];
+    :all .tst._approx_num_atom[;;tol]'[actual;expected]];
+  if[(0h=ta) and 0h=te;
+    if[not (count actual)=count expected; :0b];
+    if[0=count actual; :1b];
+    if[not all ((type each actual) in 5 6 7 8 9h) and (type each expected) in 5 6 7 8 9h; :0b];
+    :all .tst._approx_ok[;;tol]'[actual;expected]];
+  0b
+ };
+
 .tst.assert_approx:{[nm;actual;expected;tol]
-  ok:$[(0>type actual) and 0>type expected;
-    $[null expected; null actual; (not null actual) and tol>=abs (`float$actual)-`float$expected];
-    (count actual)=count expected;
-    [na:null actual; ne:null expected; idx:where not ne;
-     (na~ne) and all tol>=abs (`float$actual idx)-`float$expected idx];
-    0b];
-  .tst._record[nm; ok; "actual=",(-3!actual)," expected=",(-3!expected)," tol=",string tol]
+  .tst._record[nm; .tst._approx_ok[actual;expected;tol];
+    "actual=",(-3!actual)," expected=",(-3!expected)," tol=",string tol]
  };
 
 .tst.assert_throws:{[nm;f]

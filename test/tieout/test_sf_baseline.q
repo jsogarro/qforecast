@@ -130,6 +130,7 @@
  };
 
 .tsfb._run_series_cases:{[cases]
+  .tst.assert["tieout sf_baseline series_cases non-empty"; 0<count cases];
   {[c]
     nm:c`name;
     kind:c`kind;

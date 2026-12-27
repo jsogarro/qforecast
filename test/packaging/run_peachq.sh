@@ -10,6 +10,9 @@ unset CDPATH
 PQ=${PEACHQ_Q:-${QCMD:-}}
 : "${PQ:?set PEACHQ_Q or QCMD to the PeachQ q binary}"
 W=$(cd "$(dirname "$0")/../.." && pwd -P) || exit 1
+if [ -n "${QSTATS_DIR:-}" ] && [ -d "$QSTATS_DIR" ]; then
+  QSTATS_DIR=$(cd "$QSTATS_DIR" && pwd -P) || exit 1
+fi
 T=$(mktemp -d) && T=$(cd "$T" && pwd -P) || exit 1
 case $T in
   *" "*|*"	"*)
@@ -113,8 +116,8 @@ cat <<'EOF' > "$T/use_hts_smoke.q"
     1b~.t.hts.is_strictly_hierarchical[hr`S; hr`tags];
     (hr`S)~.t.hts.from_dense[.t.hts.smatrix hr`S; (hr`S)`ids];
     30 12 18f~rec`m_bottom_up;
-    all 1e-12>abs (rec`m_top_down_forecast_proportions)-35 14 21f;
-    all 1e-12>abs (rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
+    (not any null rec`m_top_down_forecast_proportions) and all 1e-12>abs (rec`m_top_down_forecast_proportions)-35 14 21f;
+    (not any null rec`m_middle_out_Country_average_proportions) and all 1e-12>abs (rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE HTS OK";"USE HTS FAIL"];
@@ -173,16 +176,19 @@ cat <<'EOF' > "$T/use_prophet_smoke.q"
   pfm:.t.p._changepoints[psr`model];
   pig:.t.p._init_growth[pfm; psr`df];
   pfm[`params]:`k`m`delta!(pig`k; pig`m; (count pfm`changepoints_t)#0f);
+  p_lin:.t.p.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f];
+  p_log:.t.p.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f];
+  p_prd:.t.p.predict_trend[pfm; ([] ds:pt`ds)];
   ok:all (
     m~m2;
     (asc key m)~asc key .prophet;
     `linear~pm`growth;
     28f~pfm`y_scale;
     3=count pfm`changepoints;
-    all 1e-12>abs .t.p.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f]-3 4 5f;
-    all 1e-12>abs .t.p.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f]-enlist 5f;
+    (not any null p_lin) and all 1e-12>abs p_lin-3 4 5f;
+    (not any null p_log) and all 1e-12>abs p_log-enlist 5f;
     2 2f~.t.p.flat_trend[0 1f; 2f];
-    all 1e-10>abs .t.p.predict_trend[pfm; ([] ds:pt`ds)]-pt`y;
+    (not any null p_prd) and all 1e-10>abs p_prd-pt`y;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE PROPHET OK";"USE PROPHET FAIL"];
@@ -205,6 +211,33 @@ exit $[ok;0;1];
 EOF
   check_exact "use\`qstats and use\`qforecast work together quietly" "$T/other" "BOTH OK" \
     env QPATH="$T/mod" "$PQ" "$T/both_use.q"
+
+  if [ -f "$W/scripts/install.sh" ] && command -v git >/dev/null 2>&1; then
+    inst_out=$(cd "$W" && sh scripts/install.sh --dir "$T/mod_inst" --qstats-source "$QSTATS_DIR" 2>&1); inst_rc=$?
+    inst_ok="FAIL rc=$inst_rc $(printf '%s\n' "$inst_out" | head -4)"
+    [ "$inst_rc" -eq 0 ] && [ -f "$T/mod_inst/qforecast/init.q" ] && [ -f "$T/mod_inst/qforecast/sf/init.q" ] && [ -f "$T/mod_inst/qforecast/hts/init.q" ] && [ -f "$T/mod_inst/qforecast/mlf/init.q" ] && [ -f "$T/mod_inst/qforecast/prophet/init.q" ] && inst_ok=OK
+    check_val "install.sh full install populates QPATH for PeachQ use" "^OK$" "$inst_ok"
+
+    cat <<'EOF' > "$T/use_all_inst.q"
+.t.qs:use`qstats;
+.t.fc:use`qforecast;
+.t.sf:use`qforecast.sf;
+.t.hts:use`qforecast.hts;
+.t.mlf:use`qforecast.mlf;
+.t.p:use`qforecast.prophet;
+ok:all (
+  1b~.t.fc.fc.require[`qstats;`.dist.qnorm`.lm.fit];
+  `rwd~(.t.sf.rwd[()!()])`alias;
+  `bottom_up~(.t.hts.bottom_up[])`name;
+  `lag1~.t.mlf.feature_name[.t.mlf.lag[]; 1];
+  `linear~(.t.p.model[()!()])`growth
+ );
+-1 $[ok;"USE ALL OK";"USE ALL FAIL"];
+exit $[ok;0;1];
+EOF
+    check_exact "install.sh full install loads all packages via use in PeachQ" "$T/other" "USE ALL OK" \
+      env QPATH="$T/mod_inst" "$PQ" "$T/use_all_inst.q"
+  fi
 else
   fail=$((fail+1))
   echo "  FAIL: QSTATS_DIR must point to qstats checkout with init.q"

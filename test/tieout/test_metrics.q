@@ -247,7 +247,7 @@
   got_cz:.fcm.scaled_crps[`float$cz`y; `float$cz`YQ; `float$cz`quantiles];
   exp_cz:`float$cz`expected;
   .tst.assert["tieout edge scaled_crps all-zero actuals";
-    tol>=abs (got_cz-exp_cz)%exp_cz];
+    (not null got_cz) and tol>=abs (got_cz-exp_cz)%exp_cz];
  };
 
 .tm._run_eval:{[ctx;raw;tr]
@@ -295,6 +295,7 @@
 .tm._run:{[]
   raw:.j.k "\n" sv read0 hsym `$"test/reference/metrics.json";
   models:`$raw`models;
+  .tst.assert["tieout metrics models non-empty"; 0<count models];
   tr:.tm._make_tbl raw`train;
   ev:.fc.from_ref_names .tm._make_tbl raw`eval;
   uids:asc distinct ev`id;

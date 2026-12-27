@@ -50,7 +50,7 @@
   mat:h cut v;
   y_bot:(ns-nb)_mat;
   implied:.hts._sum_up[s; y_bot];
-  ok:all {[g;w;tol] all tol>=abs g-w}[;;tol]'[mat; implied];
+  ok:(not any null v) and .tst._approx_ok[mat; implied; tol];
   .tst.assert[lbl," coherent ",string col; ok];
  };
 
@@ -108,4 +108,5 @@
   .tst.assert_approx[lbl," scrambled yhat values match"; got_rev c0; got1 c0; 1e-12];
  };
 
+.tst.assert["tieout hts_single cases non-empty"; 0<count .thts2.ref`cases];
 .thts2._run_case each .thts2.ref`cases;
