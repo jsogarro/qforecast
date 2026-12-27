@@ -31,6 +31,8 @@
 
 .tst.assert["test_mlf_uses_core_transforms: loading .mlf defines no name in .fc";
   (asc key .fc)~.tst._fc_keys_before_mlf];
+.tst.assert["test_mlf_uses_core_transforms: loading .mlf does not mutate .fc functions";
+  (-8!.fc .tst._fc_keys_before_mlf except (`$"_registry"),`$"_warnings")~.tst._fc_vals_before_mlf];
 .tst.assert["test_mlf_uses_core_transforms: guard catches .fc assignment";
   .umlf2._is_fc_assign ".fc.bad:{x}"];
 .tst.assert["test_mlf_uses_core_transforms: no mlf source assigns to .fc";
@@ -158,36 +160,39 @@
 .tst.assert_equal["forecaster static_features respected"; cols .umlf2.r_st`static_features; `id`st];
 .tst.assert_equal["forecaster static_features table values"; (.umlf2.r_st`static_features)`st; 100 200f];
 
-/ Existing date_feature preserved; colliding lag column overwritten by computed lag
+/ Existing date_feature AND existing lag column preserved (matches MLForecast 1.1.0)
 .umlf2.t_pre:([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f; month:4#99; lag1:4#-1f);
 .umlf2.fc_pre:.mlf.forecaster[(); `freq`lags`date_features!(1D00:00:00; 1 2; `month`dayofweek)];
 .umlf2.o_pre:.mlf.preprocess[.umlf2.fc_pre; .umlf2.t_pre; `static_features`dropna!(`month`lag1; 0b)];
-.tst.assert_equal["existing month preserved and colliding lag1 overwritten";
-  (.umlf2.o_pre`month; .umlf2.o_pre`lag1); (4#99; 0n 1 2 3f)];
+.tst.assert_equal["existing month and existing lag1 preserved";
+  (.umlf2.o_pre`month; .umlf2.o_pre`lag1); (4#99; 4#-1f)];
 .tst.assert_equal["existing cols not duplicated";
   cols .umlf2.o_pre; `id`ds`y`month`lag1`lag2`dayofweek];
-
-/ Re-preprocessing a table with pre-existing lag1 overwrites stale values and applies dropna
-.umlf2.t_re:([] id:4#`a; ds:2020.01.01+til 4; y:10 20 35 55f);
-.umlf2.p0:.mlf.preprocess[.mlf.forecaster[(); `freq`lags!(1D00:00:00; enlist 1)]; .umlf2.t_re; (enlist `dropna)!enlist 0b];
-.umlf2.fc_re:.mlf.forecaster[(); `freq`lags`target_transforms!(1D00:00:00; enlist 1; enlist .mlf.differences 1)];
-.umlf2.p1:.mlf.preprocess[.umlf2.fc_re; .umlf2.p0; `static_features`dropna!(0#`; 1b)];
-.tst.assert_equal["re-preprocess overwrites stale lag1 with differenced lag1"; .umlf2.p1`lag1; 10 15f];
-.tst.assert_equal["re-preprocess dropna drops rows with null recomputed lag1"; count .umlf2.p1; 2];
+.umlf2.o_pre_drop:.mlf.preprocess[.umlf2.fc_pre; .umlf2.t_pre; `static_features`dropna!(`month`lag1; 1b)];
+.tst.assert_equal["existing lag1 preserved and dropna filters only newly computed lag2";
+  (.umlf2.o_pre_drop`lag1; .umlf2.o_pre_drop`lag2); (2#-1f; 1 2f)];
 
 / Duplicate lags deduplicated preserving order
 .umlf2.fc_dupl:.mlf.forecaster[(); `freq`lags!(1D00:00:00; 2 1 2)];
 .tst.assert_equal["forecaster deduplicates lags"; .umlf2.fc_dupl`lags; 2 1];
 
-/ keep_last_n: inferred for bounded transforms, 0N for unbounded, explicit overrides
+/ keep_last_n: matches MLForecast update_samples (1 for expanding/ewm, l for lookup_lag,
+/ (l-1)+sl*w for seasonal rolling, unbounded 0N for expanding_quantile)
 .umlf2.fc_bnd:.mlf.forecaster[(); `freq`lags`lag_transforms!(1D00:00:00; 1 3; (enlist 1)!enlist enlist .mlf.rolling_mean[4; ()!()])];
 .umlf2.r_bnd:.mlf.preprocess[.umlf2.fc_bnd; .umlf2.t_ord; `dropna`return_state!(0b; 1b)];
 .tst.assert_equal["keep_last_n inferred max update_samples (1+4-1=4)"; .umlf2.r_bnd`keep_last_n; 4];
 .tst.assert_equal["history trimmed to inferred keep_last_n"; count (.umlf2.r_bnd`history)`s0; 4];
 
-.umlf2.fc_unb:.mlf.forecaster[(); `freq`lags`lag_transforms!(1D00:00:00; enlist 1; (enlist 1)!enlist enlist .mlf.expanding_mean[])];
+.umlf2.fc_exp1:.mlf.forecaster[(); `freq`lags`lag_transforms!(1D00:00:00; 0#0; (enlist 1)!enlist (.mlf.expanding_mean[]; .mlf.ewm 0.2))];
+.umlf2.r_exp1:.mlf.preprocess[.umlf2.fc_exp1; .umlf2.t_ord; `dropna`return_state!(0b; 1b)];
+.tst.assert_equal["keep_last_n for expanding_mean and ewm is 1"; .umlf2.r_exp1`keep_last_n; 1];
+.umlf2.fc_srm:.mlf.forecaster[(); `freq`lags`lag_transforms!(1D00:00:00; 0#0; (enlist 1)!enlist enlist .mlf.seasonal_rolling_mean[2; 3; ()!()])];
+.umlf2.r_srm:.mlf.preprocess[.umlf2.fc_srm; .umlf2.t_ord; `dropna`return_state!(0b; 1b)];
+.tst.assert_equal["keep_last_n for seasonal_rolling_mean(2,3) at lag=1 is 6"; .umlf2.r_srm`keep_last_n; 6];
+
+.umlf2.fc_unb:.mlf.forecaster[(); `freq`lags`lag_transforms!(1D00:00:00; enlist 1; (enlist 1)!enlist enlist .mlf.expanding_quantile 0.5)];
 .umlf2.r_unb:.mlf.preprocess[.umlf2.fc_unb; .umlf2.t_ord; `dropna`return_state!(0b; 1b)];
-.tst.assert["keep_last_n null when unbounded transform present"; null .umlf2.r_unb`keep_last_n];
+.tst.assert["keep_last_n null when expanding_quantile present"; null .umlf2.r_unb`keep_last_n];
 .tst.assert_equal["history keeps full series when unbounded"; count (.umlf2.r_unb`history)`s0; 10];
 
 .umlf2.r_k3:.mlf.preprocess[.umlf2.fc_unb; .umlf2.t_ord; `dropna`keep_last_n`return_state!(0b; 3; 1b)];
@@ -227,3 +232,24 @@
 .tst.assert_throws["local_minmax rejects unknown opt"; {.mlf.local_minmax (enlist `bad)!enlist 1}];
 .tst.assert_throws["local_robust rejects unknown scale"; {.mlf.local_robust `bad}];
 .tst.assert_throws["global_transform rejects non-callable"; {.mlf.global_transform[1; {[s;y] y}; {[s;y] y}]}];
+
+/ ---------------------------------------------------------------------------
+/ Phase 3 edge cases: reserved col collisions, duplicate custom Combine names,
+/ duplicate date_features, and top-level partition key in _apply_lag_tfm_lead
+/ ---------------------------------------------------------------------------
+.tst.assert_throws["preprocess rejects lag colliding with target_col";
+  {.mlf.preprocess[.umlf2.fc_l1; ([] id:4#`a; ds:2020.01.01+til 4; lag1:1 2 3 4f); (enlist `target_col)!enlist `lag1]}];
+.tst.assert_throws["preprocess rejects date_feature colliding with id_col";
+  {.mlf.preprocess[.mlf.forecaster[(); `freq`date_features!(1D00:00:00; enlist `dayofweek)];
+    ([] dayofweek:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f); (enlist `id_col)!enlist `dayofweek]}];
+.tst.assert_throws["preprocess rejects distinct custom Combine transforms sharing feature name";
+  {fc:.mlf.forecaster[(); `freq`lag_transforms!(1D00:00:00; (enlist 1)!enlist (
+    .mlf.combine[.mlf.lag[]; .mlf.lag[]; {[a;b] a+2f*b}];
+    .mlf.combine[.mlf.lag[]; .mlf.lag[]; {[a;b] a-2f*b}]))];
+   .mlf.preprocess[fc; .umlf2.t_ord; ()!()]}];
+.umlf2.fc_dd:.mlf.forecaster[(); `freq`date_features!(1D00:00:00; `dayofweek`dayofweek)];
+.tst.assert_equal["preprocess deduplicates duplicate date_features";
+  cols .mlf.preprocess[.umlf2.fc_dd; .umlf2.t_ord; ()!()]; `id`ds`y`dayofweek];
+.umlf2.lead_top:.mlf._apply_lag_tfm_lead[.mlf.lookup_lag `p1; 1; `y`p1!(0n 10 20 30f; `A`A`B`A)];
+.tst.assert_approx["_apply_lag_tfm_lead preserves top-level partition key";
+  .umlf2.lead_top`values; 0n 0n 0n 10f; 1e-12];

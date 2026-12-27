@@ -17,7 +17,7 @@
         (type features) in 0 11h; features;
         [.fc.validate[0b; "date_features must be a symbol, list, or dictionary"]; ()]];
   if[0=count raw; :()];
-  {[item]
+  parsed:{[item]
     if[-11h=type item;
       .fc.validate[item in .mlf._DATE_FEATS; "unknown date feature: ",string item];
       :(`builtin; item; (::))];
@@ -25,7 +25,14 @@
       :(`fn; item 0; item 1)];
     .fc.validate[0b; "each date feature must be a known symbol or (`name; fn) pair"];
     ()
-   } each raw
+   } each raw;
+  dedup:(); seen:0#`;
+  i:0;
+  while[i<count parsed;
+    it:parsed i; nm:it 1;
+    if[not nm in seen; seen,:nm; dedup,:enlist it];
+    i+:1];
+  dedup
  };
 
 .mlf._eval_date_feat:{[u;feat]
@@ -149,11 +156,12 @@
 
 .mlf._update_samples:{[s;l]
   k:s`kind;
-  if[k~`lag; :l];
+  if[k in `lag`lookup_lag; :l];
+  if[k in `expanding_mean`expanding_std`expanding_min`expanding_max`ewm; :1];
   if[k in `rolling_mean`rolling_std`rolling_min`rolling_max`rolling_quantile;
     :l+(s`window_size)-1];
   if[k in `seasonal_rolling_mean`seasonal_rolling_std`seasonal_rolling_min`seasonal_rolling_max`seasonal_rolling_quantile;
-    :l+((s`window_size)-1)*s`season_length];
+    :(l-1)+(s`season_length)*s`window_size];
   if[k~`offset; :.mlf._update_samples[s`tfm; l+s`n]];
   if[k~`combine;
     u1:.mlf._update_samples[s`tfm1; l];
@@ -183,7 +191,11 @@
     while[j<count sps;
       sp:sps j;
       nm:.mlf.feature_name[sp; l];
-      if[not nm in seen; seen,:nm; tasks,:enlist (sp; l; nm)];
+      $[nm in seen;
+        [pt:tasks seen?nm;
+         .fc.validate[(-8!(sp; l))~(-8!(pt 0; pt 1));
+           "distinct lag transforms share feature name: ",string nm]];
+        [seen,:nm; tasks,:enlist (sp; l; nm)]];
       j+:1];
     i+:1];
   tasks
@@ -198,12 +210,17 @@
   if[0~fn; :.mlf._apply_lag_tfm[spec; lag; ctx]];
   xdict:$[`X in key ctx; ctx`X; (0#`)!()];
   xks:key xdict;
+  oks:(key ctx) except `y`X;
   if[null fn;
     ex:$[0=count xks; (0#`)!(); xks!{[xd;c] 0#xd c}[xdict] each xks];
-    r:.mlf._apply_lag_tfm[spec; lag; `y`X!(0#0f; ex)];
+    ectx:`y`X!(0#0f; ex);
+    if[0<count oks; ectx:ectx,oks!{[ctx;c] v:ctx c; $[0<=type v; 0#v; v]}[ctx] each oks];
+    r:.mlf._apply_lag_tfm[spec; lag; ectx];
     :`values`state`name!(n#0n; r`state; r`name)];
   tx:$[0=count xks; (0#`)!(); xks!{[xd;fn;c] fn _ xd c}[xdict;fn] each xks];
-  r:.mlf._apply_lag_tfm[spec; lag; `y`X!(fn _ y; tx)];
+  tctx:`y`X!(fn _ y; tx);
+  if[0<count oks; tctx:tctx,oks!{[ctx;fn;c] v:ctx c; $[(0<=type v) and (count v)=count ctx`y; fn _ v; v]}[ctx;fn] each oks];
+  r:.mlf._apply_lag_tfm[spec; lag; tctx];
   `values`state`name!((fn#0n),r`values; r`state; r`name)
  };
 
@@ -246,7 +263,14 @@
   ends:last each ix_by_i;
   last_ds:uids!ds_col ends;
 
-  tasks:.mlf._build_lag_tasks fc;
+  all_tasks:.mlf._build_lag_tasks fc;
+  all_tnames:$[0=count all_tasks; 0#`; {x 2} each all_tasks];
+  .fc.validate[not any all_tnames in (ic;tc;yc);
+    "generated lag feature collides with id, time, or target column"];
+  df_all_names:$[0=count fc`date_features; 0#`; {x 1} each fc`date_features];
+  .fc.validate[not any df_all_names in (ic;tc;yc);
+    "date feature collides with id, time, or target column"];
+  tasks:all_tasks where not all_tnames in t_cols;
   pcols:$[0=count tasks; 0#`; distinct raze {.mlf._part_cols_spec x 0} each tasks];
   miss_p:pcols where not pcols in t_cols;
   .fc.validate[0=count miss_p; "missing partition column(s): ",", " sv string miss_p];
@@ -321,13 +345,12 @@
    }[yt_all;kln] each ix_by_i;
   history:uids!hist_vals;
 
-  / Build filtered output table preserving input row order (overwrite colliding lag columns)
+  / Build filtered output table preserving input row order and pre-existing columns
   keep_ix:where keep_rows;
-  base_cols:t_cols except task_names;
   base_vals:{[t;yt;yc;keep_ix;c]
     $[c~yc; yt keep_ix; (t c) keep_ix]
-   }[t;yt_all;yc;keep_ix] each base_cols;
-  out_cols:base_cols,task_names;
+   }[t;yt_all;yc;keep_ix] each t_cols;
+  out_cols:t_cols,task_names;
   out_vals:base_vals,{[keep_ix;v] v keep_ix}[keep_ix] each lag_cols;
 
   / Append date features not already present in output table
@@ -342,7 +365,6 @@
 
   / Canonical feature column ordering (mlforecast features_order_)
   to_drop:$[sf_has_ic; tc,yc; ic,tc,yc];
-  df_all_names:$[0=count fc`date_features; 0#`; {x 1} each fc`date_features];
   f_order:distinct (t_cols except to_drop),(task_names except t_cols),(df_all_names except t_cols);
   if[fc`drop_auxiliary_columns; f_order:f_order except pcols];
 

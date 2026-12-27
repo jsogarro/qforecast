@@ -23,11 +23,12 @@
   ok:$[(type v) in -5 -6 -7 -8 -9h; not null v; 0b];
   .fc.validate[ok; nm," must be numeric"];
   fv:`float$v;
-  .fc.validate[(fv>=0f) and fv<=1f; nm," must be in [0, 1]"];
+  .fc.validate[(not 0w=abs fv) and (fv>=0f) and (fv-1f)<=0f; nm," must be in [0, 1]"];
   fv
  };
 
 .mlf._check_roll_opts:{[opts]
+  if[(::)~opts; :0N];
   o:.fc._opts[opts; enlist `min_samples];
   if[not `min_samples in key o; :0N];
   ms:o`min_samples;
@@ -41,6 +42,15 @@
   .fc._opts[opts; 0#`]
  };
 
+.mlf._check_ms_field:{[ms]
+  if[(type ms) in -6 -7h;
+    if[null ms; :1b];
+    .fc.validate[ms>0; "min_samples must be a positive integer"];
+    :1b];
+  .fc.validate[0b; "min_samples must be null or a positive integer"];
+  0b
+ };
+
 .mlf._check_spec:{[spec;nm]
   ok:$[99h=type spec;
     $[`kind in key spec;
@@ -48,6 +58,43 @@
       0b];
     0b];
   .fc.validate[ok; nm," must be a valid lag transform spec"];
+  k:spec`kind;
+  ks:key spec;
+  if[k in `rolling_mean`rolling_std`rolling_min`rolling_max`rolling_quantile;
+    .fc.validate[all `window_size`min_samples in ks; nm," missing rolling parameters"];
+    .mlf._check_pos_int[spec`window_size; "window_size"];
+    .mlf._check_ms_field spec`min_samples;
+    if[k~`rolling_quantile;
+      .fc.validate[`p in ks; nm," missing p"];
+      .mlf._check_unit_float[spec`p; "p"]]];
+  if[k in `seasonal_rolling_mean`seasonal_rolling_std`seasonal_rolling_min`seasonal_rolling_max`seasonal_rolling_quantile;
+    .fc.validate[all `season_length`window_size`min_samples in ks; nm," missing seasonal rolling parameters"];
+    .mlf._check_pos_int[spec`season_length; "season_length"];
+    .mlf._check_pos_int[spec`window_size; "window_size"];
+    .mlf._check_ms_field spec`min_samples;
+    if[k~`seasonal_rolling_quantile;
+      .fc.validate[`p in ks; nm," missing p"];
+      .mlf._check_unit_float[spec`p; "p"]]];
+  if[k~`expanding_quantile;
+    .fc.validate[`p in ks; nm," missing p"];
+    .mlf._check_unit_float[spec`p; "p"]];
+  if[k~`ewm;
+    .fc.validate[`alpha in ks; nm," missing alpha"];
+    .mlf._check_unit_float[spec`alpha; "alpha"]];
+  if[k~`offset;
+    .fc.validate[all `tfm`n in ks; nm," missing offset parameters"];
+    .mlf._check_spec[spec`tfm; nm];
+    .mlf._check_int[spec`n; "n"]];
+  if[k~`combine;
+    .fc.validate[all `tfm1`tfm2`op`op_name in ks; nm," missing combine parameters"];
+    .mlf._check_spec[spec`tfm1; nm];
+    .mlf._check_spec[spec`tfm2; nm];
+    .fc.validate[.fc._is_callable spec`op; nm," combine op must be callable"];
+    .fc.validate[(10h=type spec`op_name) and 0<count spec`op_name; nm," combine op_name must be a non-empty string"]];
+  if[k~`lookup_lag;
+    .fc.validate[`partition_by in ks; nm," missing partition_by"];
+    pb:spec`partition_by;
+    .fc.validate[(11h=type pb) and (0<count pb) and not any null pb; nm," invalid partition_by"]];
   spec
  };
 
@@ -242,7 +289,7 @@
  };
 
 / ---------------------------------------------------------------------------
-/ Sorted-window helpers (O(n*w) per series; heap replaces only if a benchmark asks)
+/ Sorted-window helpers (O(n*w) rolling, O(n^2) expanding_quantile; heap replaces only if a benchmark asks)
 / ---------------------------------------------------------------------------
 
 .mlf._sw_ins:{[s;v]
@@ -305,7 +352,7 @@
     rng:(mmax[w; ys])-mmin[w; ys];
     mag:maxs abs ys;
     has_nan:$[any null y; 0<msum[w; null y]; n#0b];
-    bad:where (not has_nan) and ((til n)>=sms-1) and (null out) or mag>1e4*rng;
+    bad:where (not has_nan) and ((til n)>=sms-1) and (null out) or mag>1e2*rng;
     if[0<count bad;
       out[bad]:{[y;w;sms;i]
         si:0|1+i-w;
@@ -319,8 +366,8 @@
   out:.mlf._mask_roll_nan[out; y; w];
   if[k~`rolling_mean;
     has_nan:$[any null y; 0<msum[w; null y]; n#0b];
-    wmag:mmax[w; abs y];
-    bad_m:where (not has_nan) and ((til n)>=ems-1) and (null out) or (maxs abs y)>1e8*1e-300|wmag;
+    risk:(maxs abs y)>1e8*1e-300|abs out;
+    bad_m:where (not has_nan) and ((til n)>=ems-1) and (null out) or risk;
     if[0<count bad_m;
       out[bad_m]:{[y;w;ems;i]
         si:0|1+i-w;
@@ -347,7 +394,8 @@
   k:count vals;
   if[rk~`rolling_std;
     if[(k<2|ems) or any null vals; :0n];
-    d:vals-avg vals;
+    z:vals-first vals;
+    d:z-avg z;
     :sqrt (sum d*d)%`float$k-1];
   if[(k<ems) or (0=k) or any null vals; :0n];
   if[rk~`rolling_mean; :avg vals];
@@ -402,37 +450,76 @@
   (::)
  };
 
-.mlf._atom_str:{[v]
-  tv:type v;
-  if[-11h=tv; :string v];
-  if[-10h=tv; :enlist v];
-  if[10h=tv; :v];
-  string v
+.mlf._lkp_is_null:{[v]
+  $[(type v)<0; null v; 0b]
  };
 
-.mlf._col_strs:{[v]
+.mlf._lkp_norm_atom:{[v]
   tv:type v;
-  if[11h=tv; :string each v];
-  if[0h=tv; :.mlf._atom_str each v];
-  string each v
+  if[tv in -5 -6 -7h; :`long$v];
+  if[tv in -8 -9h;
+    f:`float$v;
+    if[(not null f) and (0w>abs f) and (9e15>abs f) and f=`float$`long$f; :`long$f];
+    :0x0 vs f];
+  if[-10h=tv; :enlist v];
+  v
+ };
+
+.mlf._lkp_encode_col:{[v]
+  tv:type v;
+  if[tv in 5 6 7h;
+    :(null v; {`$"i:",string `long$x} each v)];
+  if[tv=11h;
+    :(null v; {`$"y:",-3!x} each v)];
+  if[tv=10h;
+    :(null v; {`$"s:",-3!enlist x} each v)];
+  if[tv in 8 9h;
+    nm:null v;
+    enc:{[x]
+      f:`float$x;
+      if[(not null f) and (0w>abs f) and (9e15>abs f) and f=`float$`long$f; :`$"i:",string `long$f];
+      `$"f:",raze string 0x0 vs f
+     } each v;
+    :(nm; enc)];
+  nm:$[tv=0h; .mlf._lkp_is_null each v; null v];
+  enc:{[x]
+    nv:.mlf._lkp_norm_atom x;
+    `$"g:",-3!nv
+   } each v;
+  (nm; enc)
+ };
+
+.mlf._lkp_encode_atom:{[v]
+  if[.mlf._lkp_is_null v; :(1b; `)];
+  tv:type v;
+  if[tv in -5 -6 -7h; :(0b; `$"i:",string `long$v)];
+  if[tv=-11h; :(0b; `$"y:",-3!v)];
+  if[tv in -8 -9h;
+    f:`float$v;
+    if[(0w>abs f) and (9e15>abs f) and f=`float$`long$f; :(0b; `$"i:",string `long$f)];
+    :(0b; `$"f:",raze string 0x0 vs f)];
+  if[tv in -10 10h; :(0b; `$"s:",-3!$[-10h=tv; enlist v; v])];
+  (0b; `$"g:",-3!.mlf._lkp_norm_atom v)
  };
 
 .mlf._batch_keys:{[ctx;pcols;n]
-  if[0=n; :0#`];
+  if[0=n; :`keys`nulls!(0#`; 0#0b)];
   if[1=count pcols;
-    v:.mlf._get_part_col[ctx; first pcols; n];
-    if[11h=type v; :v];
-    :`$.mlf._col_strs v];
-  mats:{[ctx;n;c] .mlf._col_strs .mlf._get_part_col[ctx; c; n]}[ctx;n] each pcols;
-  `$(.mlf._SEP sv) each flip mats
+    e:.mlf._lkp_encode_col .mlf._get_part_col[ctx; first pcols; n];
+    :`keys`nulls!(e 1; e 0)];
+  es:{[ctx;n;c] .mlf._lkp_encode_col .mlf._get_part_col[ctx; c; n]}[ctx;n] each pcols;
+  nm:(|) over es[;0];
+  ks:{`$-3!x} each flip es[;1];
+  `keys`nulls!(ks; nm)
  };
 
 .mlf._fut_key:{[fctx;pcols]
   if[1=count pcols;
-    v:.mlf._get_fut_part_val[fctx; first pcols];
-    if[-11h=type v; :v];
-    :`$.mlf._atom_str v];
-  `$.mlf._SEP sv {[fctx;c] .mlf._atom_str .mlf._get_fut_part_val[fctx; c]}[fctx] each pcols
+    e:.mlf._lkp_encode_atom .mlf._get_fut_part_val[fctx; first pcols];
+    :`key`is_null!(e 1; e 0)];
+  es:{[fctx;c] .mlf._lkp_encode_atom .mlf._get_fut_part_val[fctx; c]}[fctx] each pcols;
+  if[any es[;0]; :`key`is_null!(`; 1b)];
+  `key`is_null!(`$-3!es[;1]; 0b)
  };
 
 / ---------------------------------------------------------------------------
@@ -455,10 +542,12 @@
   i:0;
   while[i<n;
     v:y i;
-    $[hn or null v;
+    $[hn or (null v) or 0w=abs v;
       [hn:1b; cnt+:1; mn:0n; m2:0n];
-      [cnt+:1; d:v-mn; mn+:d%`float$cnt; m2:0f|m2+d*(v-mn);
-       if[cnt>1; out[i]:sqrt m2%`float$cnt-1]]];
+      [cnt+:1; d:v-mn; nmn:mn+d%`float$cnt; nm2:m2+d*(v-nmn);
+       $[(null nmn) or (null nm2) or (0w=abs d) or (0w=abs nmn) or 0w=abs nm2;
+         [hn:1b; mn:0n; m2:0n];
+         [mn:nmn; m2:0f|nm2; if[cnt>1; out[i]:sqrt m2%`float$cnt-1]]]]];
     if[i=m-1; scnt:cnt; smn:mn; sm2:m2; shn:hn];
     i+:1];
   vals:lag xprev out;
@@ -502,7 +591,11 @@
     r1:.mlf._apply_lag_tfm[s`tfm1; l; ctx];
     r2:.mlf._apply_lag_tfm[s`tfm2; l; ctx];
     nm:`$(string r1`name),"_",(s`op_name),"_",string r2`name;
-    :`values`state`name!((s`op)[r1`values; r2`values]; `s1`s2!(r1`state; r2`state); nm)];
+    op:s`op;
+    out:$[op in (+;-;*;%); op[r1`values; r2`values]; op'[r1`values; r2`values]];
+    .fc.validate[((type out) in 1 5 6 7 8 9h) and (count out)=count r1`values;
+      "combine operator must return a numeric vector of matching length"];
+    :`values`state`name!(`float$out; `s1`s2!(r1`state; r2`state); nm)];
   y:.mlf._extract_y ctx;
   n:count y;
   nm:.mlf.feature_name[s; l];
@@ -511,16 +604,18 @@
     st:`lag`buf!(l; (neg l) sublist y);
     :`values`state`name!(vals; st; nm)];
   if[k~`lookup_lag;
-    ks:.mlf._batch_keys[ctx; s`partition_by; n];
+    bk_info:.mlf._batch_keys[ctx; s`partition_by; n];
+    ks:bk_info`keys; nm_k:bk_info`nulls;
     vals:n#0n;
     bks:(0#`)!();
-    if[0<n;
-      g:group ks;
+    ok_ix:where not nm_k;
+    if[0<count ok_ix;
+      g:group ks ok_ix;
       gks:key g;
       i:0;
       while[i<count gks;
         bk:gks i;
-        ix:g bk;
+        ix:ok_ix g bk;
         yv:y ix;
         vals[ix]:l xprev yv;
         bks[bk]:(neg l) sublist yv;
@@ -592,7 +687,10 @@
   if[k~`combine;
     u1:.mlf._update_lag_tfm[s`tfm1; state`s1; ynew; fctx];
     u2:.mlf._update_lag_tfm[s`tfm2; state`s2; ynew; fctx];
-    :`value`state!((s`op)[u1`value; u2`value]; `s1`s2!(u1`state; u2`state))];
+    val:(s`op)[u1`value; u2`value];
+    .fc.validate[(0>type val) and abs[type val] in 1 5 6 7 8 9h;
+      "combine operator must return a numeric scalar"];
+    :`value`state!(`float$val; `s1`s2!(u1`state; u2`state))];
   yn:`float$ynew;
   l:state`lag;
   if[k~`lag;
@@ -601,8 +699,10 @@
     nbuf:(neg l) sublist buf,yn;
     :`value`state!(val; `lag`buf!(l; nbuf))];
   if[k~`lookup_lag;
-    bk:.mlf._fut_key[fctx; s`partition_by];
+    fk:.mlf._fut_key[fctx; s`partition_by];
     bks:state`buckets;
+    if[fk`is_null; :`value`state!(0n; `lag`buckets!(l; bks))];
+    bk:fk`key;
     hist:$[bk in key bks; bks bk; 0#0f];
     val:$[l<=count hist; hist (count hist)-l; 0n];
     bks[bk]:(neg l) sublist hist,yn;
@@ -628,8 +728,8 @@
     rk:.mlf._roll_kind k;
     buf:state`buf;
     bl:count buf;
-    ix:(bl-l)-sl*til w;
-    ix:ix where ix>=0;
+    cnt:$[bl<l; 0; w&1+(bl-l) div sl];
+    ix:$[0=cnt; 0#0; reverse (bl-l)-sl*til cnt];
     val:$[0=count ix; 0n; .mlf._stat_slice[rk; buf ix; ems; p]];
     cap:l+(w-1)*sl;
     nbuf:(neg cap) sublist buf,yn;
@@ -649,9 +749,12 @@
     qb:(state`qbuf),yn;
     if[l<=count qb;
       v:first qb; qb:1_qb;
-      $[hn or null v;
+      $[hn or (null v) or 0w=abs v;
         [hn:1b; cnt+:1; mn:0n; m2:0n];
-        [cnt+:1; d:v-mn; mn+:d%`float$cnt; m2:0f|m2+d*(v-mn)]]];
+        [cnt+:1; d:v-mn; nmn:mn+d%`float$cnt; nm2:m2+d*(v-nmn);
+         $[(null nmn) or (null nm2) or (0w=abs d) or (0w=abs nmn) or 0w=abs nm2;
+           [hn:1b; mn:0n; m2:0n];
+           [mn:nmn; m2:0f|nm2]]]]];
     :`value`state!(val; `lag`cnt`mean`m2`has_null`qbuf!(l; cnt; mn; m2; hn; qb))];
   if[k in `expanding_min`expanding_max;
     hv:state`has_val; hn:state`has_null; cv:state`val;

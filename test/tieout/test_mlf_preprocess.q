@@ -45,9 +45,9 @@
   tbl where keep
  };
 
-.tmlf2._tol_for:{[c]
+.tmlf2._tol_for:{[c;base_tol]
   s:string c;
-  $[0<count ss[s;"_std_"]; 1e-9; 1e-10]
+  $[0<count ss[s;"_std_"]; 1e-9; base_tol]
  };
 
 .tmlf2._check_tbl:{[lbl;got;exp_t;base_tol]
@@ -58,8 +58,8 @@
     gv:got c; ev:exp_t c;
     te:type ev;
     $[te in 11 12 13 14 16h; .tst.assert_equal[lbl," ",string c; gv; ev];
-      te in 6 7h; .tst.assert_equal[lbl," ",string c; `long$gv; `long$ev];
-      .tst.assert_approx[lbl," ",string c; `float$gv; `float$ev; base_tol|.tmlf2._tol_for c]]
+      te in 6 7h; .tst.assert_equal[lbl," ",string c; gv; ev];
+      .tst.assert_approx[lbl," ",string c; `float$gv; `float$ev; .tmlf2._tol_for[c; base_tol]]]
    }[lbl;got;exp_t;base_tol] each cols exp_t;
   1b
  };
