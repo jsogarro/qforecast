@@ -119,8 +119,9 @@
     if[o`temporal; '"nyi: temporal reconciliation"]];
   if[`level in key o;
     lv:o`level;
-    if[not ((::)~lv) or ()~lv;
-      if[0<count lv; '"nyi: probabilistic reconciliation intervals"]]];
+    if[not (::)~lv;
+      lvls:.fc._norm_levels lv;
+      if[0<count lvls; '"nyi: probabilistic reconciliation intervals"]]];
 
   al:.hts._align_yhat[yhat; s`ids; ic; tc];
   aligned:al`tbl;

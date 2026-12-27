@@ -218,6 +218,18 @@
 .tst.assert_equal["incomplete bottom tags omitting b2 is not strict";
   .hts.is_strictly_hierarchical[.thtsu.s_3b; `top`bot!(enlist `Total; `b0`b1)]; 0b];
 
+/ Omitted intermediate level or duplicate id across levels in tags -> 0b
+.thtsu.s_7:.hts.from_dense[(1 1 1 1f; 1 1 0 0f; 0 0 1 1f; 1 0 0 0f; 0 1 0 0f; 0 0 1 0f; 0 0 0 1f); `Tot`R1`R2`c1`c2`c3`c4];
+.tst.assert_equal["omitted intermediate level in tags is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_7; `Top`Bot!(enlist `Tot; `c1`c2`c3`c4)]; 0b];
+.tst.assert_equal["duplicate id across tag levels is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_3b; `L0`L1`L2!(enlist `Total; enlist `Total; `b0`b1`b2)]; 0b];
+
+/ Duplicate exog_vars output columns in .hts.aggregate rejected
+.thtsu.t_dupex:([] C:`A`A; S:`S1`S2; ds:2#2021.01.01; y:10 20f; temp:5 15f);
+.tst.assert_throws["aggregate rejects duplicate exog_vars output columns";
+  {.hts.aggregate[.thtsu.t_dupex; (`C; `C`S); (enlist `exog_vars)!enlist (enlist `temp)!enlist `mean`mean]}];
+
 / Validation on is_strictly_hierarchical
 .tst.assert_throws["is_strictly_hierarchical rejects empty tags";
   {.hts.is_strictly_hierarchical[.thtsu.s_int; (0#`)!()]}];

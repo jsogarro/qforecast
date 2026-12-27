@@ -134,6 +134,8 @@
   all_kcols:distinct raze sp;
   .hts._check_key_col[t] each all_kcols;
   ex_specs:$[`exog_vars in key o; .hts._norm_exog[t; o`exog_vars]; ()];
+  out_cols:ic,tc,tcols,$[0=count ex_specs; 0#`; ex_specs[;0]];
+  .fc.validate[(count out_cols)=count distinct out_cols; "duplicate output column names in aggregate"];
   .hts._check_no_nulls t;
 
   lnames:{`$"/" sv string x} each sp;
@@ -212,7 +214,9 @@
     svs
    }[sids] each value tags;
   ridxs:{[sids;v] sids?v}[sids] each tvals;
-  ridxs:ridxs iasc count each ridxs;
+  all_r:raze ridxs;
+  if[not ((count all_r)=count sids) and (count distinct all_r)=count sids; :0b];
+  ridxs:ridxs iasc flip (count each ridxs; min each ridxs);
   hiers:();
   k:0;
   while[k<count ridxs;

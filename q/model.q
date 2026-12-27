@@ -88,8 +88,8 @@
 / ---------------------------------------------------------------------------
 .fc._norm_levels:{[lvl]
   if[()~lvl; :0#0f];
-  if[0=count lvl; :0#0f];
   .fc.validate[abs[type lvl] in 5 6 7 8 9h; "level must be numeric"];
+  if[0=count lvl; :0#0f];
   lv:$[0>type lvl; enlist `float$lvl; `float$lvl];
   .fc.validate[not any null lv; "level must not contain nulls"];
   .fc.validate[all (lv>0f) and lv<100f; "level values must be in (0, 100)"];

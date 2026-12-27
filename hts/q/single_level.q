@@ -30,7 +30,10 @@
     .fc.validate[all svs in sids; "tags contains unknown series id"];
     sids?svs
    }[sids] each value tags;
-  ord:iasc count each ridxs;
+  all_r:raze ridxs;
+  .fc.validate[((count all_r)=count sids) and (count distinct all_r)=count sids;
+    "tags levels must disjointly partition S`ids"];
+  ord:iasc flip (count each ridxs; min each ridxs);
   `names`rows!(ks ord; ridxs ord)
  };
 
@@ -152,14 +155,6 @@
   nb:count s`bottom;
   h:count first yh;
   rec:@[ns#enlist h#0f; cut_nodes; :; yh cut_nodes];
-  if[mid_i>0;
-    b2m:@[nb#0N; raze ix cut_nodes; :; raze {[m;c] c#m}'[cut_nodes; count each ix cut_nodes]];
-    ancs:raze mid_i#lvls;
-    anc_vals:{[ix;yh;b2m;a]
-      ms:distinct b2m ix a;
-      $[1=count ms; yh first ms; sum yh ms]
-     }[ix;yh;b2m] each ancs;
-    rec:@[rec; ancs; :; anc_vals]];
   if[mid_i<(count lvls)-1;
     sub_lnms:mid_i _ lnms;
     sub_lvls_all:mid_i _ lvls;
@@ -177,6 +172,14 @@
       sub_rec:.hts._fp_top_down[sub_s; yh sub_nodes; sub_yi; sub_tags; td_opts];
       rec:@[rec; sub_nodes; :; sub_rec];
       k+:1]];
+  if[mid_i>0;
+    b2m:@[nb#0N; raze ix cut_nodes; :; raze {[m;c] c#m}'[cut_nodes; count each ix cut_nodes]];
+    ancs:raze mid_i#lvls;
+    anc_vals:{[ix;rec;b2m;a]
+      ms:distinct b2m ix a;
+      $[1=count ms; rec first ms; sum rec ms]
+     }[ix;rec;b2m] each ancs;
+    rec:@[rec; ancs; :; anc_vals]];
   rec
  };
 
