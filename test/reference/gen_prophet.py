@@ -35,6 +35,8 @@ def _fmt_float(val: Any) -> float:
 def _fmt_time(val: Any, ds_kind: str) -> str:
     ts = pd.Timestamp(val)
     if ds_kind == "timestamp":
+        if ts.nanosecond != 0 or ts.microsecond != 0:
+            return ts.strftime("%Y-%m-%dT%H:%M:%S") + f".{ts.microsecond * 1000 + ts.nanosecond:09d}"
         return ts.strftime("%Y-%m-%dT%H:%M:%S")
     return ts.strftime("%Y-%m-%d")
 
