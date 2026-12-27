@@ -21,6 +21,11 @@
       "path": "hts",
       "namespace": [".hts"],
       "requires": ["qforecast"]
+    },
+    "qforecast.prophet": {
+      "path": "prophet",
+      "namespace": [".prophet"],
+      "requires": ["qforecast"]
     }
   },
   "dependencies": {
