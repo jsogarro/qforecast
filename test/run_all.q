@@ -155,12 +155,17 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_hts_single.q";
   "test/unit/test_hts_single.q");
 
+/ Snapshot .fc keys before loading qforecast.mlf (for test_mlf_uses_core_transforms)
+.tst._fc_keys_before_mlf:asc key .fc;
+
 / Load qforecast.mlf
 .tst._load_file {$[count x;x;"mlf/q/load.q"]} getenv `QFORECAST_MLF_LIB;
 
 .tst._load_file each (
   "test/tieout/test_mlf_lag_transforms.q";
-  "test/unit/test_mlf_lag_transforms.q");
+  "test/unit/test_mlf_lag_transforms.q";
+  "test/tieout/test_mlf_preprocess.q";
+  "test/unit/test_mlf_preprocess.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
