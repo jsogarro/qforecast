@@ -2,9 +2,9 @@
 / Requires qforecast core (.fc) to be loaded first.
 
 {[p]
-  if[not @[{1b~.fc.has `.fc.validate`.fc.panel};::;{0b}];
+  if[not @[{1b~.fc.has `.fc.validate`.fc.panel`.fc.register};::;{0b}];
     '"qforecast.hts needs qforecast core (load q/load.q first)"];
-  ms:enlist "aggregate.q"; ld:{system each "l ",/:x};
+  ms:("aggregate.q";"single_level.q";"reconcile.q"); ld:{system each "l ",/:x};
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"hts/q"];
   da:$[d~enlist "/";"";d];
   a:$[("/"=first d) or d like "./*";da;"./",da];
@@ -19,4 +19,7 @@
      cd o;
      res]];
   if[not r~`ok;'r];
+  .fc.register[`hts;`bottom_up;0#`;.hts._bottom_up];
+  .fc.register[`hts;`top_down;0#`;.hts._top_down];
+  .fc.register[`hts;`middle_out;0#`;.hts._middle_out];
  }[{(reverse value x) 2}{}];

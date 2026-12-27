@@ -1,0 +1,169 @@
+/ reconcile.q — Hierarchical reconciliation driver (.hts.reconcile)
+
+.hts._INTERVAL_METHODS:`normality`bootstrap`permbu`conformal;
+.hts._REC_SPEC_KEYS:`name`method`opts;
+
+.hts._validate_s_reconcile:{[s]
+  .hts._validate_s s;
+  ns:count s`ids;
+  nb:count s`bottom;
+  .fc.validate[ns>=nb; "S`ids length must be at least count S`bottom"];
+  .fc.validate[((ns-nb)_s`ids)~s`bottom; "bottom rows of S`ids must match S`bottom"];
+  .fc.validate[((ns-nb)_s`idx)~enlist each til nb; "bottom block of S must be the identity matrix"];
+  1b
+ };
+
+.hts._is_interval_col:{[c]
+  s:string c;
+  (s like "*_lo_*") or (s like "*_hi_*") or (s like "*_median") or
+    (s like "*-lo-*") or (s like "*-hi-*") or (s like "*-median")
+ };
+
+.hts._norm_reconcilers:{[recs]
+  rs:$[99h=type recs; enlist recs;
+       ((type recs) in 0 98h) and 0<count recs; recs;
+       [.fc.validate[0b; "reconcilers must be a reconciler spec or non-empty list of specs"]; ()]];
+  {[r]
+    .fc.validate[99h=type r; "each reconciler must be a dictionary"];
+    ks:key r;
+    .fc.validate[(11h=type ks) and (asc ks)~asc .hts._REC_SPEC_KEYS;
+      "reconciler spec must have keys `name`method`opts"];
+    .fc.validate[(-11h=type r`name) and not null r`name; "reconciler name must be a non-null symbol atom"];
+    .fc.validate[(-11h=type r`method) and (r`method) in key .hts._RECONCILERS;
+      "unknown reconciler method: ",-3!r`method];
+    .fc.validate[99h=type r`opts; "reconciler opts must be a dictionary"];
+   } each rs;
+  nms:{x`name} each rs;
+  .fc.validate[(count nms)=count distinct nms; "duplicate reconciler name"];
+  rs
+ };
+
+.hts._align_yhat:{[yhat;sids;ic;tc]
+  .fc.validate[(98h=type yhat) and 0<count yhat; "yhat must be a non-empty unkeyed table"];
+  .fc.validate[ic in cols yhat; "missing id_col in yhat: ",string ic];
+  .fc.validate[tc in cols yhat; "missing time_col in yhat: ",string tc];
+  ids:yhat ic;
+  ds:yhat tc;
+  .fc.validate[(11h=type ids) and not any null ids; "yhat id_col must be a non-null symbol vector"];
+  .fc.validate[((type ds) in .fc._TIME_TYPES) and not any null ds;
+    "yhat time_col must be a non-null temporal or integer vector"];
+  uids:distinct ids;
+  .fc.validate[(count uids)=count sids; "yhat series ids must match S`ids"];
+  .fc.validate[all sids in uids; "yhat is missing series present in S`ids"];
+  .fc.validate[all uids in sids; "yhat contains series not present in S`ids"];
+  / Two-pass stable sort aligns by (S`ids order, ds ascending) across all temporal types.
+  ord:iasc ds;
+  ord:ord iasc (sids?ids) ord;
+  aligned:yhat ord;
+  ns:count sids;
+  nr:count aligned;
+  .fc.validate[0=nr mod ns; "all series in yhat must have the same horizon length"];
+  h:nr div ns;
+  .fc.validate[aligned[ic]~raze {[u;h] h#u}[;h] each sids;
+    "all series in yhat must have the same horizon length"];
+  .fc.validate[all {[v] (count v)=count distinct v} each h cut aligned tc;
+    "duplicate (id, ds) rows in yhat"];
+  `tbl`h!(aligned; h)
+ };
+
+.hts._pivot_fitted:{[fit;sids;ic;tc;yc]
+  .fc.validate[(98h=type fit) and 0<count fit; "fitted must be a non-empty unkeyed table"];
+  .fc.validate[ic in cols fit; "missing id_col in fitted: ",string ic];
+  .fc.validate[tc in cols fit; "missing time_col in fitted: ",string tc];
+  .fc.validate[yc in cols fit; "missing target_col in fitted: ",string yc];
+  ids:fit ic;
+  ds:fit tc;
+  yv:fit yc;
+  .fc.validate[(11h=type ids) and not any null ids; "fitted id_col must be a non-null symbol vector"];
+  .fc.validate[((type ds) in .fc._TIME_TYPES) and not any null ds;
+    "fitted time_col must be a non-null temporal or integer vector"];
+  .fc.validate[(type yv) in 5 6 7 8 9h; "fitted target_col must be numeric"];
+  uids:distinct ids;
+  .fc.validate[(count uids)=count sids; "fitted series ids must match S`ids"];
+  .fc.validate[all sids in uids; "fitted is missing series present in S`ids"];
+  .fc.validate[all uids in sids; "fitted contains series not present in S`ids"];
+  .fc.validate[(count fit)=count group flip (ids; ds); "duplicate (id, ds) rows in fitted"];
+  uds:asc distinct ds;
+  nt:count uds;
+  ns:count sids;
+  gr:group sids?ids;
+  cidx:uds?ds;
+  yf:`float$yv;
+  {[cidx;yf;nt;gr;i]
+    ix:gr i;
+    @[nt#0n; cidx ix; :; yf ix]
+   }[cidx;yf;nt;gr] each til ns
+ };
+
+.hts.reconcile:{[yhat;s;tags;reconcilers;opts]
+  .hts._validate_s_reconcile s;
+  .hts._norm_tags[s; tags];
+  recs:.hts._norm_reconcilers reconcilers;
+  o:.fc._opts[opts;`fitted`level`intervals_method`temporal`id_col`time_col`target_col`models];
+  ic:$[`id_col in key o; o`id_col; `id];
+  tc:$[`time_col in key o; o`time_col; `ds];
+  yc:$[`target_col in key o; o`target_col; `y];
+  .fc.validate[(-11h=type ic) and not null ic; "id_col must be a non-null symbol atom"];
+  .fc.validate[(-11h=type tc) and not null tc; "time_col must be a non-null symbol atom"];
+  .fc.validate[(-11h=type yc) and not null yc; "target_col must be a non-null symbol atom"];
+
+  if[`intervals_method in key o;
+    im:o`intervals_method;
+    .fc.validate[(-11h=type im) and im in .hts._INTERVAL_METHODS;
+      "unknown intervals_method: ",-3!im]];
+  if[`temporal in key o;
+    .fc.validate[-1h=type o`temporal; "temporal must be a boolean atom"];
+    if[o`temporal; '"nyi: temporal reconciliation"]];
+  if[`level in key o;
+    lv:o`level;
+    if[not ((::)~lv) or ()~lv;
+      if[0<count lv; '"nyi: probabilistic reconciliation intervals"]]];
+
+  al:.hts._align_yhat[yhat; s`ids; ic; tc];
+  aligned:al`tbl;
+  h:al`h;
+  resv:ic,tc,yc;
+
+  mnames:$[`models in key o;
+    [ms:.fc._norm_syms[o`models; "models"];
+     .fc.validate[(0<count ms) and (count ms)=count distinct ms; "models must be non-empty distinct symbols"];
+     .fc.validate[not any null ms; "models contains null"];
+     .fc.validate[all ms in cols aligned; "missing model column in yhat"];
+     .fc.validate[not any ms in resv; "models must not include id, time, or target column"];
+     ms];
+    [cand:(cols aligned) except resv;
+     ms:cand where not .hts._is_interval_col each cand;
+     .fc.validate[0<count ms; "no model columns found in yhat"];
+     ms]];
+
+  {[aligned;c]
+    v:aligned c;
+    .fc.validate[(type v) in 5 6 7 8 9h; "model column must be numeric: ",string c];
+    .fc.validate[not any null v; "model column contains nulls: ",string c];
+   }[aligned] each mnames;
+
+  if[any {[r] (.hts._RECONCILERS r`method)`strict} each recs;
+    .fc.validate[.hts.is_strictly_hierarchical[s; tags];
+      "strictly hierarchical structure required for selected reconciler"]];
+
+  needs_fit:any {[r] ((.hts._RECONCILERS r`method)`insample)[r`opts]} each recs;
+  has_fit:(`fitted in key o) and not (::)~o`fitted;
+  if[needs_fit;
+    .fc.validate[has_fit; "fitted table is required for selected reconcilers"]];
+  yi:$[has_fit; .hts._pivot_fitted[o`fitted; s`ids; ic; tc; yc]; ::];
+
+  new_cols:raze {[mnames;r] {[rn;m] `$(string m),"_",rn}[string r`name] each mnames}[mnames] each recs;
+  .fc.validate[(count new_cols)=count distinct new_cols; "duplicate reconciled column names"];
+  .fc.validate[not any new_cols in cols aligned; "reconciled column collides with existing column in yhat"];
+
+  yh_mats:mnames!{[aligned;h;m] h cut `float$aligned m}[aligned;h] each mnames;
+  new_vals:raze {[s;tags;yi;mnames;yh_mats;r]
+    fn:(.hts._RECONCILERS r`method)`fn;
+    ro:r`opts;
+    {[fn;s;tags;yi;ro;yh_mats;m]
+      raze fn[s; yh_mats m; yi; tags; ro]
+     }[fn;s;tags;yi;ro;yh_mats] each mnames
+   }[s;tags;yi;mnames;yh_mats] each recs;
+
+  flip (cols[aligned],new_cols)!(value flip aligned),new_vals
+ };
