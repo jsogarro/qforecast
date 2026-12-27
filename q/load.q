@@ -2,7 +2,7 @@
 / Loads modules from this file's own directory silently.
 
 {[p]
-  ms:("require.q";"panel.q";"model.q";"cv.q";"conformal.q";"transform.q";"features.q";"scale.q"); ld:{system each "l ",/:x};
+  ms:("require.q";"panel.q";"metrics.q";"model.q";"cv.q";"conformal.q";"transform.q";"features.q";"scale.q"); ld:{system each "l ",/:x};
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"q"];
   da:$[d~enlist "/";"";d];
   a:$[("/"=first d) or d like "./*";da;"./",da];
