@@ -81,6 +81,16 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   .tst._record[nm; actual~expected; "actual=",(-3!actual)," expected=",-3!expected]
  };
 
+.tst.assert_approx:{[nm;actual;expected;tol]
+  ok:$[(0>type actual) and 0>type expected;
+    $[null expected; null actual; (not null actual) and tol>=abs (`float$actual)-`float$expected];
+    (count actual)=count expected;
+    [na:null actual; ne:null expected; idx:where not ne;
+     (na~ne) and all tol>=abs (`float$actual idx)-`float$expected idx];
+    0b];
+  .tst._record[nm; ok; "actual=",(-3!actual)," expected=",(-3!expected)," tol=",string tol]
+ };
+
 .tst.assert_throws:{[nm;f]
   msg:.tst._throws_msg f;
   .tst._record[nm; .tst._is_invalid_arg_msg msg;
@@ -112,7 +122,7 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 -1 "\n=== qforecast Test Suite ===\n";
 
 / Registered test files (every load is trapped so syntax/load errors exit 1)
-.tst._load_file each enlist "test/unit/test_require.q";
+.tst._load_file each ("test/unit/test_require.q"; "test/tieout/test_panel.q"; "test/unit/test_panel.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
