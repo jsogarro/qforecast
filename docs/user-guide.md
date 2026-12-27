@@ -272,6 +272,25 @@ bl:.mlf._apply_lag_tfm[lu; 1; ctx];
 (.mlf._update_lag_tfm[lu; bl`state; 60f; (enlist `X)!enlist (enlist `p)!enlist `Z])`value  / 0n
 ```
 
+### Preprocessing Tables and Fixed Target Transforms
+
+`.mlf.forecaster[models;opts]` packages `freq`, `lags`, `lag_transforms`, `date_features`, `target_transforms`, and optional `static_features` into a specification dictionary, and `.mlf.preprocess[fc;t;opts]` builds the supervised training table in one pass:
+
+- **Fixed target transforms**: `.mlf.differences[lags]`, `.mlf.local_standard[]`, `.mlf.local_minmax[]`, `.mlf.local_robust[scale]`, and `.mlf.global_transform[fit;transform;inverse]` are thin constructors over core `.fc` steps (`.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`). Multiple transforms are applied left to right before lag computation and inverted right to left via `.fc.tfm_inverse` (and updated without refitting global parameters via `.fc.tfm_update`).
+- **Static vs. dynamic exogenous columns**: when `static_features` is omitted on both `fc` and `opts`, every extra column other than `LookupLag` partition columns is checked for constancy over time per series; pass `` static_features:0#` `` when all exogenous columns are dynamic, or name the static columns explicitly.
+- **Row filtering and state**: `dropna:1b` (default) drops rows with null lag/lag-transform features; rows whose transformed target is null (for example the leading rows of `Differences`) are always dropped. Pass `return_state:1b` to retrieve the fitted `target_tf`, `features` column order, per-series `static_features`, `lag_states`, `dropped_ids`, and `keep_last_n`-trimmed `history`.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f; st:5#100f);
+fc:.mlf.forecaster[();
+  `freq`lags`lag_transforms`date_features`target_transforms!(
+    1D00:00:00; enlist 1; (enlist 1)!enlist enlist .mlf.rolling_mean[2; ()!()];
+    `dayofweek`daysinmonth; enlist .mlf.differences 1)];
+pp:.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)];
+st:.mlf.preprocess[fc; t; `static_features`dropna`keep_last_n`return_state!(enlist `st; 0b; 3; 1b)];
+.fc.tfm_inverse[st`target_tf; ([] id:2#`a; ds:2020.01.06 2020.01.07; y:5 5f); ()!()]
+```
+
 ## Forecast Metrics and Evaluation
 
 ### Direct Loss Functions (`.fcm.*`)

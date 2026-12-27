@@ -10,7 +10,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
-| `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name` |
+| `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
 | `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor` |
 
 ## Installation
@@ -223,14 +223,16 @@ recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportio
 .hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
 ```
 
-## Lag Transforms (`.mlf`)
+## Lag Transforms, Preprocessing, and Target Transforms (`.mlf`)
 
-`qforecast.mlf` (`mlf/q/load.q` or ``use`qforecast.mlf``) implements plain lags (`.mlf.lag`) and all 19 `mlforecast` lag transforms in batch (`.mlf._apply_lag_tfm`) and single-step incremental update (`.mlf._update_lag_tfm`) form with exact `mlforecast` feature names (`.mlf.feature_name`):
+`qforecast.mlf` (`mlf/q/load.q` or ``use`qforecast.mlf``) implements plain lags (`.mlf.lag`), all 19 `mlforecast` lag transforms in batch (`.mlf._apply_lag_tfm`) and single-step incremental update (`.mlf._update_lag_tfm`) form with exact `mlforecast` feature names (`.mlf.feature_name`), invertible fixed target-transform specs wrapping core `.fc` steps, and the supervised training-table builder (`.mlf.forecaster`, `.mlf.preprocess`):
 
 - Rolling: `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`
 - Seasonal rolling: `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`
 - Expanding & EWM: `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`
 - Compositions & lookup: `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`
+- Fixed target transforms (wrapping `.fc` steps): `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`
+- Preprocessing table: `.mlf.forecaster`, `.mlf.preprocess` (date features, static feature validation, `dropna`, `keep_last_n`, optional `return_state:1b`)
 
 ```q
 \l mlf/q/load.q
@@ -240,6 +242,10 @@ r:.mlf._apply_lag_tfm[sp; 1; ctx];
 r`values                                           / 0n 0n 0n 20 20f
 (.mlf._update_lag_tfm[sp; r`state; 60f; ()!()])`value  / 20f
 (.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; ctx])`values  / 0n 0n 10 20 30f
+
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f; st:5#100f);
+fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; enlist 1; `dayofweek`daysinmonth; enlist .mlf.differences 1)];
+.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)]
 ```
 
 ## Prophet Trend, Changepoints, and Features (`.prophet`)

@@ -137,12 +137,18 @@ cat <<'EOF' > "$T/use_mlf_smoke.q"
   sp:.t.mlf.rolling_mean[2; ()!()];
   r:.t.mlf._apply_lag_tfm[sp; 1; ctx];
   u:.t.mlf._update_lag_tfm[sp; r`state; 50f; ()!()];
+  mt:([] id:4#`a; ds:2020.01.01+til 4; y:10 12 15 19f);
+  mfc:.t.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; enlist 1; enlist `dayofweek; enlist .t.mlf.differences 1)];
+  mpp:.t.mlf.preprocess[mfc; mt; (enlist `dropna)!enlist 1b];
   ok:all (
     m~m2;
     (asc key m)~asc key .mlf;
     `rolling_mean_lag1_window_size2~r`name;
     (0n 0n 15 25f)~r`values;
     35f~u`value;
+    `id`ds`y`lag1`dayofweek~cols mpp;
+    3 4f~mpp`y;
+    2 3f~mpp`lag1;
     .t.cwd~system "cd"
   );
   -1 $[ok;"USE MLF OK";"USE MLF FAIL"];
