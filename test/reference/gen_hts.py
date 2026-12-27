@@ -446,23 +446,21 @@ def _reconciler_specs_strict(middle_level: str) -> list[dict[str, Any]]:
 
 def _run_single_case(
     name: str,
-    Y_df: pd.DataFrame,
-    S_df: pd.DataFrame,
-    S_sp: Any,
-    tags: dict[str, np.ndarray],
+    hier: tuple[pd.DataFrame | None, pd.DataFrame, Any, dict[str, np.ndarray]],
     Y_hat_df: pd.DataFrame,
     rec_specs: list[dict[str, Any]],
     *,
     check_sparse: bool = True,
-    with_fitted: bool = True,
 ) -> dict[str, Any]:
+    Y_df, S_df, S_sp, tags = hier
+    with_fitted = Y_df is not None
     dense_recs = [spec["dense"] for spec in rec_specs]
     hrec_d = HierarchicalReconciliation(reconcilers=dense_recs)
     reconciled_d = hrec_d.reconcile(
         Y_hat_df=Y_hat_df,
         S_df=S_df,
         tags=tags,
-        Y_df=Y_df if with_fitted else None,
+        Y_df=Y_df,
     )
 
     if check_sparse:
@@ -472,7 +470,7 @@ def _run_single_case(
             Y_hat_df=Y_hat_df,
             S_df=S_sp,
             tags=tags,
-            Y_df=Y_df if with_fitted else None,
+            Y_df=Y_df,
         )
         if len(reconciled_d.columns) != len(reconciled_s.columns):
             raise AssertionError(f"dense/sparse col count mismatch in {name}")
@@ -531,7 +529,7 @@ def _run_single_case(
         "S": _extract_s_struct(S_df),
         "tag_levels": tag_levels,
         "tags": tags_out,
-        "Y": _serialize_df(Y_df, str_cols={"unique_id"}, date_cols={"ds"}) if with_fitted else None,
+        "Y": _serialize_df(Y_df, str_cols={"unique_id"}, date_cols={"ds"}) if Y_df is not None else None,
         "Y_hat": _serialize_df(Y_hat_df, str_cols={"unique_id"}, date_cols={"ds"}),
         "reconciled": _serialize_df(reconciled_q, str_cols={"unique_id"}, date_cols={"ds"}),
     }
@@ -550,14 +548,10 @@ def gen_hts_single() -> dict[str, Any]:
     cases.append(
         _run_single_case(
             name="strict_3level",
-            Y_df=Y_s,
-            S_df=S_s,
-            S_sp=S_s_sp,
-            tags=tags_s,
+            hier=(Y_s, S_s, S_s_sp, tags_s),
             Y_hat_df=Y_hat_s,
             rec_specs=_reconciler_specs_strict(middle_level="Country/Region"),
             check_sparse=True,
-            with_fitted=True,
         )
     )
 
@@ -570,14 +564,10 @@ def gen_hts_single() -> dict[str, Any]:
     cases.append(
         _run_single_case(
             name="wide",
-            Y_df=Y_w,
-            S_df=S_w,
-            S_sp=S_w_sp,
-            tags=tags_w,
+            hier=(Y_w, S_w, S_w_sp, tags_w),
             Y_hat_df=Y_hat_w,
             rec_specs=_reconciler_specs_strict(middle_level="Total/Region"),
             check_sparse=True,
-            with_fitted=True,
         )
     )
 
@@ -609,10 +599,7 @@ def gen_hts_single() -> dict[str, Any]:
     cases.append(
         _run_single_case(
             name="grouped_bottom_up",
-            Y_df=Y_g,
-            S_df=S_g,
-            S_sp=S_g_sp,
-            tags=tags_g,
+            hier=(None, S_g, S_g_sp, tags_g),
             Y_hat_df=Y_hat_g,
             rec_specs=[
                 {
@@ -624,7 +611,6 @@ def gen_hts_single() -> dict[str, Any]:
                 }
             ],
             check_sparse=True,
-            with_fitted=False,
         )
     )
 
@@ -643,10 +629,7 @@ def gen_hts_single() -> dict[str, Any]:
     cases.append(
         _run_single_case(
             name="strict_zero_sibling_sum",
-            Y_df=Y_s,
-            S_df=S_s,
-            S_sp=S_s_sp,
-            tags=tags_s,
+            hier=(None, S_s, S_s_sp, tags_s),
             Y_hat_df=Y_hat_z,
             rec_specs=[
                 {
@@ -674,7 +657,6 @@ def gen_hts_single() -> dict[str, Any]:
                 },
             ],
             check_sparse=False,  # Sparse TopDown replaces 0 with eps and produces inf/nan on cancelling sums
-            with_fitted=False,
         )
     )
 
@@ -687,10 +669,7 @@ def gen_hts_single() -> dict[str, Any]:
     cases.append(
         _run_single_case(
             name="unbalanced_fitted",
-            Y_df=Y_u,
-            S_df=S_u,
-            S_sp=S_u_sp,
-            tags=tags_u,
+            hier=(Y_u, S_u, S_u_sp, tags_u),
             Y_hat_df=Y_hat_s[["unique_id", "ds", "Naive"]].copy(),
             rec_specs=[
                 {
@@ -741,7 +720,6 @@ def gen_hts_single() -> dict[str, Any]:
                 },
             ],
             check_sparse=False,  # TopDownSparse uses np.mean instead of np.nanmean
-            with_fitted=True,
         )
     )
 
