@@ -1363,3 +1363,93 @@ rec:.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y];
 (first rec`naive_bottom_up; first rec`naive_middle_out_Country_Region_forecast_proportions)
 / -> 120 130f
 ```
+
+## Prophet Trend, Scaling, and Changepoints (`.prophet`)
+
+All functions below live in the `.prophet` namespace loaded by `prophet/q/load.q` (after `q/load.q`) or ``use`qforecast.prophet``. When building logistic input tables with a `floor` column, use `` flip `ds`y`cap`floor!(...) `` or functional update `` ![t; (); 0b; (enlist `floor)!enlist ...] `` because `floor` is a q keyword.
+
+### `.prophet.model[opts]`
+
+Constructs a validated Prophet model specification dictionary matching `prophet.Prophet(...)` (`prophet` 1.6.0).
+
+- **Arguments**: `opts` dictionary accepting optional keys:
+  - `growth`: `` `linear `` (default), `` `logistic ``, or `` `flat ``
+  - `changepoints`: `(::)` (default) or date/timestamp atom/vector without nulls; overrides `n_changepoints` to `count changepoints`
+  - `n_changepoints`: non-negative integer (default `25`)
+  - `changepoint_range`: float in `[0, 1]` (default `0.8`) or 2-element `(start; end)` date/timestamp pair with `start < end`
+  - `yearly_seasonality`, `weekly_seasonality`, `daily_seasonality`: `` `auto `` (default), boolean, or non-negative integer Fourier order
+  - `holidays`: `(::)` (default) or unkeyed table with `holiday` and `ds` (plus optional `lower_window`/`upper_window` both present with `lower_window <= 0` and `upper_window >= 0`, and optional positive `prior_scale`)
+  - `seasonality_mode`: `` `additive `` (default) or `` `multiplicative ``
+  - `holidays_mode`: `` `additive `` or `` `multiplicative `` (defaults to `seasonality_mode`)
+  - `seasonality_prior_scale`, `holidays_prior_scale`, `changepoint_prior_scale`: positive finite floats (defaults `10f`, `10f`, `0.05`)
+  - `mcmc_samples`: `0` (default; any non-zero value signals `invalid_arg`)
+  - `interval_width`: finite float strictly in `(0, 1)` (default `0.8`)
+  - `uncertainty_samples`: non-negative integer or `0b` (default `1000`)
+  - `scaling`: `` `absmax `` (default) or `` `minmax ``
+- **Returns**: model specification dictionary carrying all option fields plus initialized state slots (`start`, `t_scale`, `y_min`, `y_scale`, `logistic_floor`, `changepoints_t`, `seasonalities`, `extra_regressors`, `history`, `params`).
+- **Errors**: `invalid_arg` on unknown keys (including `stan_backend`), non-zero `mcmc_samples`, out-of-range parameters, invalid `changepoint_range`, or malformed `holidays` tables (including reserved names or names containing `"_delim_"`).
+
+```q
+m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `minmax; 10)];
+m`growth`scaling`n_changepoints
+/ -> (`linear; `minmax; 10)
+```
+
+### `.prophet.piecewise_linear[t;deltas;k;m;changepoints_t]`
+
+Evaluates Prophet's piecewise-linear trend `(k + A delta) * t + (m + A gamma)` with `gamma = -changepoints_t * deltas`, matching `Prophet.piecewise_linear`.
+
+- **Arguments**: `t` (non-empty numeric vector of scaled times), `deltas` (numeric vector of slope changes, may be empty `0#0f`), `k` (finite numeric initial slope), `m` (finite numeric initial offset), `changepoints_t` (numeric vector of scaled changepoint times matching `count deltas`).
+- **Returns**: float vector of length `count t`.
+- **Errors**: `invalid_arg` on empty/non-numeric `t`, non-finite `k`/`m`/`deltas`/`changepoints_t`, or length mismatch between `deltas` and `changepoints_t`.
+
+```q
+.prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]
+/ -> 1 2 3.5
+```
+
+### `.prophet.piecewise_logistic[t;cap;deltas;k;m;changepoints_t]`
+
+Evaluates Prophet's piecewise-logistic saturating growth curve `cap / (1 + exp(-k_t * (t - m_t)))` with recursive continuity offsets `gamma_j = (s_j - m - sum_{i<j} gamma_i) * (1 - k_cum[j] / k_cum[j + 1])`, matching `Prophet.piecewise_logistic`.
+
+- **Arguments**: `t` (non-empty numeric vector), `cap` (finite numeric scalar or vector matching `count t`), `deltas` (numeric vector of rate changes), `k` (finite initial rate), `m` (finite initial offset), `changepoints_t` (numeric vector matching `count deltas`).
+- **Returns**: float vector of length `count t`.
+- **Errors**: `invalid_arg` on empty/non-numeric `t`, mismatched/non-finite `cap`, non-finite `k`/`m`/`deltas`/`changepoints_t`, or length mismatch between `deltas` and `changepoints_t`.
+
+```q
+.prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0#0f; 2f; 0.5; 0#0f]
+/ -> 2.689414 5 7.310586
+```
+
+### `.prophet.flat_trend[t;m]`
+
+Evaluates Prophet's constant trend `m` across every entry of `t`, matching `Prophet.flat_trend`.
+
+- **Arguments**: `t` (non-empty numeric vector), `m` (finite numeric scalar).
+- **Returns**: float vector `(count t)#float$m`.
+- **Errors**: `invalid_arg` on empty/non-numeric `t` or non-finite `m`.
+
+```q
+.prophet.flat_trend[0 0.5 1f; 4f]
+/ -> 4 4 4f
+```
+
+### `.prophet.predict_trend[fm;future]`
+
+Evaluates the unscaled trend curve `trend_scaled * y_scale + floor` for a model carrying fitted trend parameters (`params` keys `k`, `m`, `delta`) on a future table, matching `Prophet.predict_trend`.
+
+- **Arguments**:
+  - `fm`: model dictionary with initialized scales (`start`, `t_scale`, `y_scale`, `changepoints_t`) and `params` containing `k`, `m`, and `delta` (scalars or posterior sample lists, averaged across samples).
+  - `future`: non-empty unkeyed table. If already prepared by `.prophet._setup` (containing `t`, `floor`, and `cap_scaled` for logistic growth), those columns are used directly; otherwise `.prophet._setup[fm; future; 0b]` is applied automatically to `ds` (plus `cap` and, when `logistic_floor` is `1b`, `floor`).
+- **Returns**: float vector of length `count future` on the original `y` scale.
+- **Errors**: `invalid_arg` on malformed `fm`, missing `params`, empty/invalid `future`, missing `cap`/`floor` for logistic growth, or `cap <= floor`.
+
+```q
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+sr:.prophet._setup[.prophet.model[(enlist `n_changepoints)!enlist 3]; t; 1b];
+fm:.prophet._changepoints[sr`model];
+ig:.prophet._init_growth[fm; sr`df];
+fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
+.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
+/ -> 30 32f
+```

@@ -10,6 +10,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
+| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend` |
 
 ## Installation
 
@@ -33,6 +34,7 @@ export QPATH="$HOME/q/mod"
 fc:use`qforecast
 sf:use`qforecast.sf
 hts:use`qforecast.hts
+p:use`qforecast.prophet
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -44,6 +46,7 @@ Vendor the repository (for example as a git submodule) alongside `qstats`:
 \l lib/qforecast/q/load.q
 \l lib/qforecast/sf/q/load.q
 \l lib/qforecast/hts/q/load.q
+\l lib/qforecast/prophet/q/load.q
 ```
 
 Set `QSTATS_QUIET=1` in the environment to suppress the `qstats` load banner when loading via `src/load.q`.
@@ -215,6 +218,24 @@ yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
 recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportions];
   .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]);
 .hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
+```
+
+## Prophet Trend and Changepoints (`.prophet`)
+
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling and changepoint selection, and trend evaluation functions (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`):
+
+```q
+\l prophet/q/load.q
+m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `absmax; 3)];
+.prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]            / 1 2 3.5
+.prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0#0f; 2f; 0.5; 0#0f]         / saturating logistic curve
+.prophet.flat_trend[0 0.5 1f; 4f]                                             / 4 4 4f
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+sr:.prophet._setup[m; t; 1b];
+fm:.prophet._changepoints[sr`model];
+ig:.prophet._init_growth[fm; sr`df];
+fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
+.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]                     / 30 32f
 ```
 
 ## Dependency Checks and Capability Registry

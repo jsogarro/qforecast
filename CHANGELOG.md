@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- `qforecast.prophet` package (`prophet/init.q`, `prophet/q/load.q`, `prophet/q/trend.q`) implementing Prophet model specification, scaling, changepoints, growth initialization, and trend curves: `.prophet.model`, `.prophet._setup`, `.prophet._changepoints`, `.prophet._init_growth`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, and `.prophet.predict_trend`.
+- `qforecast.prophet` Wave P1 reference fixtures (`test/reference/gen_prophet.py`, `test/reference/prophet_trend.json`, updated `test/reference/requirements.lock`), tie-out tests (`test/tieout/test_prophet_trend.q`), unit tests (`test/unit/test_prophet_trend.q`), and packaging checks for `prophet/q/load.q` and ``use`qforecast.prophet``.
 - `qforecast.hts` single-level reconciliation methods and driver (`hts/q/single_level.q`, `hts/q/reconcile.q`): `.hts.bottom_up`, `.hts.top_down` (`forecast_proportions`, `average_proportions`, `proportion_averages`), `.hts.middle_out`, and `.hts.reconcile`.
 - `qforecast.hts` single-level reference fixtures (`test/reference/hts_single.json`, updated `test/reference/gen_hts.py`), tie-out tests (`test/tieout/test_hts_single.q`), unit tests (`test/unit/test_hts_single.q`), and updated packaging checks for `hts/q/load.q` and ``use`qforecast.hts``.
 - `qforecast.hts` package (`hts/init.q`, `hts/q/load.q`, `hts/q/aggregate.q`) implementing hierarchical and grouped aggregation and compact summing structures: `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts._sum_up`, and `.hts._sum_down_t`.

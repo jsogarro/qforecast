@@ -26,6 +26,11 @@
   if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
  } {$[count x;x;"hts/q/load.q"]} getenv `QFORECAST_HTS_LIB;
 
+{[p]
+  r:@[{system "l ",x;`ok};p;{x}];
+  if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
+ } {$[count x;x;"prophet/q/load.q"]} getenv `QFORECAST_PROPHET_LIB;
+
 .ex.ok:1b;
 .ex.cnt:0;
 .ex.check:{[nm;got;want]
@@ -345,6 +350,31 @@ if[.fc.has `.dist.qnorm;
 .ex.check["hts.reconcile middle_out coherent";
   all 1e-9>abs (.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions)-
     .hts._sum_up[.ex.hts_r`S; 3_.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions]; 1b];
+
+/ qforecast.prophet scaling, changepoints, and trend functions: .prophet.model,
+/ .prophet.piecewise_linear, .prophet.piecewise_logistic, .prophet.flat_trend, .prophet.predict_trend
+.ex.pm:.prophet.model[`growth`scaling`n_changepoints!(`linear; `minmax; 10)];
+.ex.check["prophet.model opts"; .ex.pm`growth`scaling`n_changepoints; (`linear; `minmax; 10)];
+.ex.check["prophet.piecewise_linear";
+  .prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]; 1 2 3.5];
+.ex.check["prophet.piecewise_logistic";
+  all 1e-12>abs .prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0#0f; 2f; 0.5; 0#0f]-(10f%1f+exp neg 2f*(0 0.5 1f)-0.5); 1b];
+.ex.check["prophet.flat_trend"; .prophet.flat_trend[0 0.5 1f; 4f]; 4 4 4f];
+.ex.pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+.ex.psr:.prophet._setup[.prophet.model[(enlist `n_changepoints)!enlist 3]; .ex.pt; 1b];
+.ex.pfm:.prophet._changepoints[.ex.psr`model];
+.ex.pig:.prophet._init_growth[.ex.pfm; .ex.psr`df];
+.ex.pfm[`params]:`k`m`delta!(.ex.pig`k; .ex.pig`m; (count .ex.pfm`changepoints_t)#0f);
+.ex.check["prophet.predict_trend linear";
+  all 1e-10>abs .prophet.predict_trend[.ex.pfm; ([] ds:2020.01.11 2020.01.12)]-30 32f; 1b];
+.ex.ptl:flip `ds`y`cap`floor!(2020.01.01+til 10; 12f+1.5*til 10; 40f+0.5*til 10; 5f+0.2*til 10);
+.ex.psrl:.prophet._setup[.prophet.model[`growth`scaling!(`logistic;`absmax)]; .ex.ptl; 1b];
+.ex.pfml:.prophet._changepoints[.ex.psrl`model];
+.ex.pigl:.prophet._init_growth[.ex.pfml; .ex.psrl`df];
+.ex.pfml[`params]:`k`m`delta!(.ex.pigl`k; .ex.pigl`m; (count .ex.pfml`changepoints_t)#0f);
+.ex.pl_out:.prophet.predict_trend[.ex.pfml; flip `ds`cap`floor!(2020.01.01 2020.01.10; 40 44.5; 5 6.8)];
+.ex.check["prophet.predict_trend logistic bounds";
+  all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 1b];
 
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];
