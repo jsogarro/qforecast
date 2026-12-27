@@ -8,7 +8,7 @@ This reference documents all six namespaces in qforecast:
 - `.mlf`: lags, lag transforms, preprocessing, and fixed target transforms (`mlf/q/load.q` or ``mlf:use`qforecast.mlf``, exporting `.mlf` directly as `mlf.*`)
 - `.prophet`: Prophet model specification, scaling, changepoints, and trend curves (`prophet/q/load.q` or ``p:use`qforecast.prophet``, exporting `.prophet` directly as `p.*`)
 
-Every trailing `opts` parameter accepts `()!()` and signals `invalid_arg` on unknown keys.
+Every trailing `opts` parameter signals `invalid_arg` on unknown keys and accepts `()!()` unless specific keys are documented as required (such as `season_length`, `window_size`, `constant`, `method`, or `middle_level`).
 
 ## Validation and Dependencies
 
@@ -248,7 +248,7 @@ Builds a validated model specification dictionary consumed by `.fc.fit` and `.fc
     - `alias`: output column name symbol atom (defaults to `name`; must not be `` `id ``, `` `ds ``, `` `y ``, or `` `cutoff ``)
     - `opts`: model-specific options dictionary (default `()!()`)
     - `panel_fit`: callable `[P;opts]` returning a panel state dictionary (must be paired with `panel_predict`)
-    - `panel_predict`: callable `[state;h;fctx;level]` returning `` `mean`lo`hi `` with `h x N` float matrices
+    - `panel_predict`: callable `[state;h;fctx;level]` returning a dictionary with `` `mean `` (`h x N` float matrix) and `` `lo`hi `` (each a list of `count level` `h x N` float matrices, or empty `()` when `level` is empty)
     - `forward`: callable `[fitted;ctx;h;fctx;level]` forecasting from new history without refitting
     - `fitted`: callable `[fitted;level]` returning in-sample `` `fitted `` (and optional `` `lo`hi ``)
     - `sample`: callable `[fitted;h;n_paths;fctx;sopts]` returning an `n_paths x h` float matrix of simulated trajectories (`sopts` has keys `` `draws`seed`error_distribution`error_params`pre_u ``)
@@ -269,7 +269,7 @@ Constructs a Naive model specification (last observed value carried forward, ana
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`; when supplied, sets ``intervals:`conformal``).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided).
-- **Errors**: `invalid_arg` on unknown option keys, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`.
+- **Errors**: `invalid_arg` on unknown option keys, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (naive, n <= 1)` unless a `fallback` model is provided.
 
 ```q
 (.fc.naive[()!()])`alias
@@ -317,8 +317,8 @@ Generates `h`-step-ahead forecasts from a fitted set `fs`.
   - `fs`: fitted set dictionary returned by `.fc.fit`
   - `h`: positive integer forecast horizon
   - `opts`: dictionary accepting `level` (numeric scalar or list of confidence levels in `(0, 100)`), `X` (future exogenous table covering every `(id, ds)` in the forecast frame), `threads` (`1b` or integer `> 1` enables `peach` across `q -s` workers; `0b` or `1` runs sequentially), `chunk` (positive integer chunk size for `peach` batches)
-- **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty (conformal intervals emit `lo` in descending level order and `hi` in ascending level order; analytic intervals emit both ascending).
-- **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level`, `h` mismatching the conformal spec's `h`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
+- **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty (conformal intervals emit `lo` in descending level order and `hi` in ascending level order; analytic intervals emit both ascending; non-integer levels format with shortest round-trip precision).
+- **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level` (including levels that collide after formatting or round to `100`), duplicate output column names (for example an alias colliding with `id_col`, `time_col`, or another model's interval column), `h` mismatching the conformal spec's `h`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
 
 ```q
 t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
@@ -337,7 +337,7 @@ Fits and predicts in one call without retaining the fitted set.
   - `h`: positive integer forecast horizon
   - `opts`: dictionary accepting all `.fc.fit` and `.fc.predict` options plus `fitted` (boolean, default `0b`)
 - **Returns**: forecast table when `fitted` is `0b` or omitted; dictionary `` `forecast`fitted `` holding both the forecast table and the in-sample fitted values table (with fitted intervals when `level` is non-empty) when `fitted:1b`.
-- **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `intervals` is provided without `level` or with `h` differing from the conformal spec's `h`, or when `fitted:1b` is requested for a model that does not supply fitted values.
+- **Errors**: same as `.fc.fit` and `.fc.predict`, plus `invalid_arg` when `intervals` is provided without `level` or with `h` differing from the conformal spec's `h`; `nyi: fitted (<alias>)` when `fitted:1b` is requested for a model that does not supply fitted values, or `nyi: fitted intervals (...)` when fitted intervals are requested on an unsupported short/singleton series without `fallback`.
 
 ```q
 t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
@@ -401,7 +401,7 @@ Runs temporal cross-validation for one or more models over long-format table `t`
   - `models`: single model spec or non-empty list of model specs (aliases must be unique)
   - `t`: long-format input table matching the `.fc.panel` contract (including any exogenous columns required by `needs`)
   - `opts`: dictionary accepting all `.fc.panel` options (`id_col`, `time_col`, `target_col`, `freq`, `id_range`, `ids`), all `.fc.cv_splits` options (`h`, `n_windows`, `step_size`, `test_size`, `input_size`, `initial`), plus:
-    - `refit`: boolean or non-negative integer (default `1b`). `1b` refits on every window (using `panel_fit`/`panel_predict` when available and all series share equal window counts, or per-series `fit`/`predict`). `0b` or `0` fits once at window `0` and calls `forward` on every window. Positive integer `k` fits at zero-based windows `0, k, 2k, ...` and calls `forward` on every window carrying the most recent fitted state.
+    - `refit`: boolean or non-negative integer (default `1b`). `1b` refits on every window (using `panel_fit`/`panel_predict` when available and all series share equal window counts, or per-series `fit`/`predict`). `0b` or `0` fits once at window `0` and calls `forward` on every window. Positive integer `k` fits at zero-based windows `0, k, 2k, ...` and calls `forward` on every window carrying the most recent fitted state. Pooled `.fc.pipeline` models (containing `.fc.global`) require aligned cutoffs across series and refitting every window (`refit:1b` or `refit:1`).
     - `level`: numeric scalar or list of confidence levels in `(0, 100)`
     - `fitted`: boolean (default `0b`); when `1b`, collects in-sample fitted values for every window
     - `fallback`: model spec used per series when primary fit signals (must implement `forward` when `refit` is not `1b`)
@@ -411,7 +411,7 @@ Runs temporal cross-validation for one or more models over long-format table `t`
 - **Returns**:
   - When `fitted` is `0b` or omitted: unkeyed table sorted by `(id_col, cutoff, time_col)` ascending with columns ``(id_col; time_col; `cutoff; target_col)`` followed by `<alias>` (and `<alias>_lo_<level>`, `<alias>_hi_<level>` when `level` is non-empty) per model.
   - When `fitted:1b`: dictionary `` `cv`fitted `` holding the CV forecast table (`cv`) and the in-sample fitted table (`fitted`, ordered by `(window, id_col, time_col)` with columns ``(id_col; time_col; `cutoff; target_col)`` plus one column per model alias).
-- **Errors**: `invalid_arg` on invalid models/options, missing exogenous columns, invalid splits or short series, `refit` not `1b` with a model or `fallback` lacking `forward`, `intervals` without `level`, `level` on a model without interval support, or `fitted:1b` on a model that does not supply fitted values.
+- **Errors**: `invalid_arg` on invalid models/options, missing exogenous columns, invalid splits or short series, unaligned cutoffs or non-every-window `refit` for pooled `.fc.pipeline` models, `refit` not `1b` with a model or `fallback` lacking `forward`, `intervals` without `level`, `level` on a model without interval support, or duplicate output columns; `nyi: fitted (<alias>)` when `fitted:1b` is requested on a model that does not supply fitted values.
 
 ```q
 t:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
@@ -447,7 +447,7 @@ Generates `n_paths` simulated future trajectories per series for every model tha
   - `h`: positive integer simulation horizon
   - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `id_range`, `ids`, `X` (future exogenous table when required by `needs`), plus:
     - `n_paths`: positive integer number of sample paths per series (default `1`)
-    - `seed`: optional integer seed for reproducible draws (derives one seed per series on the main thread; `seed:0` is normalized so both kdb+ 4.1 and PeachQ accept it; `threads:1b` produces identical results to `threads:0b` for the same `seed`)
+    - `seed`: optional integer seed for reproducible draws within the same q engine and version (kdb+ and PeachQ use different underlying PRNGs; use `draws` for cross-engine deterministic replay). Derives one seed per series on the main thread; `seed:0` is normalized so both kdb+ 4.1 and PeachQ accept it, and `threads:1b` matches `threads:0b` identically within an engine
     - `draws`: optional pre-supplied innovations for deterministic replay:
       - multi-model: dictionary keyed by model alias mapping to per-series draws
       - single-model: dictionary keyed by model alias, dictionary keyed by series `id` -> `n_paths x h` numeric matrix, list of `N` matrices in sorted `ids` order, or a single `n_paths x h` matrix when `N = 1`
@@ -605,9 +605,9 @@ Applies the inverse of every step in fitted transform dictionary `tf` in reverse
 - **Arguments**:
   - `tf`: fitted transform dictionary from `.fc.tfm_fit_transform` or `.fc.tfm_update`
   - `t`: unkeyed table containing `id_col` and one or more numeric columns to invert
-  - `opts`: dictionary accepting optional `cols` (symbol or symbol list to invert; defaults to all columns except `id_col`, `time_col`, `cutoff`) and `fitted` (boolean, default `0b`; when `1b`, uses in-sample lag addition for `diff` steps)
+  - `opts`: dictionary accepting optional `cols` (symbol or symbol list to invert; defaults to all columns except `id_col`, `time_col`, `cutoff`, `sample_id`) and `fitted` (boolean, default `0b`; when `1b`, uses in-sample lag addition for `diff` steps aligned by `time_col`). When `t` contains `sample_id` (such as `.fc.simulate` output), each trajectory `(id, sample_id)` is inverted independently.
 - **Returns**: table with the selected columns inverted to the original scale.
-- **Errors**: `invalid_arg` on invalid `tf`, unknown `id`, missing/non-numeric columns, or unknown options.
+- **Errors**: `invalid_arg` on invalid `tf`, unknown `id`, unknown `fitted` timestamps, missing/non-numeric columns, or unknown options.
 
 ```q
 t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f);
@@ -637,12 +637,12 @@ tu:.fc.tfm_update[tf; ([] id:`a`a; ds:2020.01.06 2020.01.07; y:30 37f)];
 
 ### `.fc.pipeline[steps;model]`
 
-Wraps any `.fc` model spec with invertible target transform steps applied before fitting and inverted on forecasts, intervals, and in-sample fitted values. Implements both per-series (`fit`/`predict`) and whole-panel (`panel_fit`/`panel_predict`) execution so global steps pool across all series once in `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation`.
+Wraps any `.fc` model spec with invertible target transform steps applied before fitting and inverted on forecasts, intervals, and in-sample fitted values. When `steps` includes `.fc.global`, exposes `panel_fit`/`panel_predict` so global transforms pool across all series once in `.fc.fit`, `.fc.forecast`, conformal calibration, and `.fc.cross_validation` (requiring aligned cutoffs and `refit:1b` or `refit:1`). Local-only pipelines expose `panel_fit`/`panel_predict` only when the wrapped `model` does, preserving per-series `peach` parallelism otherwise.
 
 - **Arguments**:
   - `steps`: single step spec/symbol or non-empty list of transform steps
   - `model`: validated model spec dictionary (for example `.fc.naive[()!()]`)
-- **Returns**: model spec with ``name:`pipeline``, `alias` inherited from `model`, `panel_fit`/`panel_predict`, and `fitted`, `forward`, `needs`, `intervals` forwarded from `model` when present.
+- **Returns**: model spec with ``name:`pipeline``, `alias` inherited from `model`, optional `panel_fit`/`panel_predict`, and `fitted`, `forward`, `needs`, `intervals` forwarded from `model` when present.
 - **Errors**: `invalid_arg` on empty/invalid `steps` or invalid `model`; transform errors propagate at fit time (and trigger `fallback` when configured).
 
 ```q
@@ -751,7 +751,7 @@ Re-export of `.fc.naive[opts]`. Carries the last observation forward with analyt
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided).
-- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`.
+- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (rwd, n <= 1)` unless a `fallback` model is provided.
 
 ```q
 t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
@@ -779,7 +779,7 @@ Random Walk with Drift: extrapolates the linear slope `(y[n - 1] - y[0]) / (n - 
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `rwd ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided). Per-series `fit` returns `` `model`params`last_y`slope`n`fitted`resid`sigma ``.
-- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`.
+- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (rwd, n <= 1)` unless a `fallback` model is provided.
 
 ```q
 t:([] id:5#`s0; ds:2020.01.01+til 5; y:10 12 14 16 18f);
@@ -793,7 +793,7 @@ Historic average (mean method): forecasts the sample mean of all historical obse
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `historic_average ``) and optional `prediction_intervals` (conformal spec from `.fc.conformal` or `(::)`).
 - **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `fitted`, and ``intervals:`analytic`` (or `` `conformal `` when `prediction_intervals` is provided). Per-series `fit` returns `` `model`params`mean_val`n`fitted`resid`sigma`sigmah ``.
-- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`.
+- **Errors**: `invalid_arg` on unknown options, invalid `alias`, or invalid `prediction_intervals`. Analytic intervals require `.dist.qnorm` from `qstats`. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a singleton series (`n <= 1`) signals `nyi: fitted intervals (rwd, n <= 1)` unless a `fallback` model is provided.
 
 ```q
 t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
@@ -1348,9 +1348,9 @@ Constructs a Middle-Out reconciler specification matching `hierarchicalforecast.
 Applies one or more reconciler specifications to every base model column in `yhat`, matching `hierarchicalforecast.core.HierarchicalReconciliation.reconcile`.
 
 - **Arguments**:
-  - `yhat`: non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null model column (plus optional `_lo_`/`_hi_`/`_median` interval columns, which are preserved untouched). Every series in `S`ids` must be present with the same forecast horizon `h > 0` and no duplicate `(id, ds)` rows.
-  - `S`: valid summing structure `` `ids`bottom`idx `` whose bottom `count S`bottom` rows form the identity matrix.
-  - `tags`: non-empty level-to-ids dictionary whose ids belong to `S`ids`.
+  - `yhat`: non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null finite model column (plus optional `_lo_`/`_hi_`/`_median` interval columns, which are preserved untouched). Every series in ``S`ids`` must be present with the identical forecast timestamp grid (`h > 0`) and no duplicate `(id, ds)` rows.
+  - `S`: valid summing structure `` `ids`bottom`idx `` whose bottom ``count S`bottom`` rows form the identity matrix.
+  - `tags`: non-empty level-to-ids dictionary partitioning ``S`ids`` (every series id in ``S`ids`` appears in `tags`, with no unknown ids).
   - `reconcilers`: single reconciler spec dictionary or non-empty list of reconciler specs with distinct `name` values.
   - `opts`: dictionary accepting optional keys:
     - `fitted`: unkeyed in-sample table with `id_col`, `time_col`, and `target_col` (required by reconcilers that use historical data)
@@ -1766,7 +1766,7 @@ Builds the supervised-learning training table for forecaster `fc` on long-format
 - **Returns**:
   - When `return_state:0b` (default): unkeyed preprocessed table with original columns (transformed `target_col`), new lag/lag-transform columns, and new date feature columns (existing columns in `t` with the same name are preserved untouched).
   - When `return_state:1b`: dictionary with keys `` `data`features`static_features`target_tf`lag_states`history`ids`last_ds`keep_last_n`dropped_ids`id_col`time_col`target_col ``.
-- **Errors**: `invalid_arg` on invalid `fc`/`t`/`opts`, null values in input `target_col`, duplicate `(id, ds)`, changing or missing static features, missing `LookupLag` partition columns, non-positive `keep_last_n`, series shorter than `sum lags` for `Differences`, or calendar date features on integer timestamps.
+- **Errors**: `invalid_arg` on invalid `fc`/`t`/`opts`, null values in input `target_col`, duplicate `(id, ds)`, changing or missing static features, missing `LookupLag` partition columns, duplicate feature names produced by distinct lag-transform specs, non-positive `keep_last_n`, series shorter than `sum lags` for `Differences`, or calendar date features on integer timestamps.
 
 ```q
 t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f; st:5#100f);
@@ -1855,9 +1855,9 @@ Evaluates the unscaled trend curve `trend_scaled * y_scale + floor` for a model 
 
 - **Arguments**:
   - `fm`: model dictionary with initialized scales (`start`, `t_scale`, `y_scale`, `changepoints_t`) and `params` containing `k`, `m`, and `delta` (scalars or posterior sample lists, averaged across samples).
-  - `future`: non-empty unkeyed table. If already prepared by `.prophet._setup` (containing `t`, `floor`, and `cap_scaled` for logistic growth), those columns are used directly; otherwise `.prophet._setup[fm; future; 0b]` is applied automatically to `ds` (plus `cap` and, when `logistic_floor` is `1b`, `floor`).
+  - `future`: non-empty unkeyed table. If already prepared by `.prophet._setup` (containing `t`, `floor`, and `cap_scaled` for logistic growth), those columns are used directly; otherwise `.prophet._setup[fm; future; 0b]` is applied automatically to `ds` (plus `cap` and, when `logistic_floor` is `1b`, `floor`). Output aligns to `future`'s original row order even when `ds` is unsorted.
 - **Returns**: float vector of length `count future` on the original `y` scale.
-- **Errors**: `invalid_arg` on malformed `fm`, missing `params`, empty/invalid `future`, missing `cap`/`floor` for logistic growth, or `cap <= floor`.
+- **Errors**: `invalid_arg` on malformed `fm`, missing `params`, empty/invalid `future`, missing `cap`/`floor` for logistic growth, non-positive `cap_scaled`, or `cap <= floor`. (Note: `.prophet._setup[m; t; 1b]` drops null-`y` rows before scaling and requires at least 2 non-null rows; `.prophet._changepoints` sorts explicit `changepoints` chronologically.)
 
 ```q
 t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);

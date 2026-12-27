@@ -32,6 +32,7 @@ export QPATH="$HOME/q/mod"
 ```
 
 ```q
+qs:use`qstats             / required for analytic prediction intervals (.dist.qnorm)
 fc:use`qforecast          / exports `fc`fcm!(.fc;.fcm) -> call fc.fc.forecast, fc.fcm.mae
 sf:use`qforecast.sf       / exports .sf directly -> call sf.rwd
 hts:use`qforecast.hts     / exports .hts directly -> call hts.reconcile
@@ -120,7 +121,7 @@ res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitt
 | `sktime` `ExpandingWindowSplitter(fh=1..h, initial_window=w0, step_length=s)` | `` `h`initial`step_size!(h; w0; s) `` (`input_size` null/omitted) |
 | `sktime` `SlidingWindowSplitter(fh=1..h, window_length=w, step_length=s)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
 | `sktime` `SingleWindowSplitter(fh=1..h, window_length=w)` | `` `h`n_windows`input_size!(h; 1; w) `` |
-| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` |
+| `sktime` `CutoffSplitter` (regularly spaced cutoffs) | `` `h`initial`step_size`input_size!(h; first_cutoff+1; s; w) `` (runs through the end of the series; filter `where cutoff_idx in wanted` for a finite cutoff list) |
 | `pmdarima` `RollingForecastCV(h=h, step=s, initial=w0)` | `` `h`initial`step_size!(h; w0; s) `` |
 | `pmdarima` `SlidingWindowForecastCV(h=h, step=s, window_size=w)` | `` `h`initial`step_size`input_size!(h; w; s; w) `` |
 | `Darts` `historical_forecasts(start, forecast_horizon=h, stride=s, retrain=r)` / `backtest` | `` `h`initial`step_size`refit!(h; start; s; r) `` (and `input_size` for fixed-length training windows; filter `ds=max ds` per cutoff for `last_points_only`) |
@@ -159,8 +160,9 @@ cols fe`future                                            / `id`ds`trend`sin1_7`
 ```q
 t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
 .fc.simulate[.fc.naive[()!()]; t; 2; `n_paths`draws!(2; (1 2f; -1 -2f))]
-.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t; 4; `n_paths`seed`threads`chunk!(100; 42; 1b; 50)]
-.fc.panel[t; (enlist `id_range)!enlist `s0`s0]
+t2:t,update id:`s1 from t;
+.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t2; 4; `n_paths`seed`threads`chunk!(100; 42; 1b; 1)]
+.fc.panel[t2; (enlist `id_range)!enlist `s0`s0]
 ```
 
 Run the benchmark scripts for `N = 1,000; 10,000; 100,000` series of 144 daily observations (`h = 12`):
@@ -198,6 +200,7 @@ Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `p
 - Point forecasts with conformal-only intervals (via model-level `prediction_intervals` or driver ``opts`intervals``) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
 
 ```q
+\l lib/qstats/src/load.q
 \l q/load.q
 \l sf/q/load.q
 t:([] id:12#`s0; ds:2020.01.01+til 12; y:10f+(1.5*til 12)+sin til 12);

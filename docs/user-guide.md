@@ -2,7 +2,7 @@
 
 ## Loading Modules
 
-Load qforecast via `\l q/load.q` (followed by any satellite loader such as `\l sf/q/load.q`) on kdb+ 4.1 and PeachQ, or via `use` on PeachQ / KDB-X. Note that ``fc:use`qforecast`` exports a two-namespace dictionary `` `fc`fcm!(.fc;.fcm) `` (so call `fc.fc.forecast` and `fc.fcm.mae`), whereas every satellite package exports its namespace directly (`sf.rwd`, `hts.reconcile`, `mlf.preprocess`, `p.model`).
+Load qforecast via `\l q/load.q` (followed by any satellite loader such as `\l sf/q/load.q`) on kdb+ 4.1 and PeachQ, or via `use` on PeachQ / KDB-X. When using analytic prediction intervals (`.dist.qnorm`), load `qstats` first (`\l lib/qstats/src/load.q` in plain mode, or ``qs:use`qstats`` in module mode). Note that ``fc:use`qforecast`` exports a two-namespace dictionary `` `fc`fcm!(.fc;.fcm) `` (so call `fc.fc.forecast` and `fc.fcm.mae`), whereas every satellite package exports its namespace directly (`sf.rwd`, `hts.reconcile`, `mlf.preprocess`, `p.model`).
 
 ## Long Table Contract
 
@@ -50,7 +50,7 @@ qforecast uses `id`, `<alias>_lo_<level>`, and `<alias>_hi_<level>` so column na
 Every forecasting model in qforecast is a specification dictionary created with `.fc.spec[name;fit;predict;opts]`. Required keys are `` `name`alias`fit`predict`opts ``; optional keys support whole-panel execution (`panel_fit`, `panel_predict`), state-preserving updates (`forward`), in-sample predictions (`fitted`), simulation (`sample`), required exogenous columns (`needs`), and interval mode (`intervals`: `` `analytic ``, `` `conformal ``, or `` `none ``).
 
 - Per-series `fit[ctx;opts]` receives `` `y`ds`X`id `` (unpadded series values, timestamps, exogenous dictionary, and series id). `predict[fitted;h;fctx;level]` receives future `` `ds`X `` and sorted confidence levels.
-- Whole-panel `panel_fit[P;opts]` receives the time-major panel `P` and returns a single panel state dictionary (`ids`, training lengths, model parameters, and optional `T x N` `fitted` matrix). `panel_predict[state;h;fctx;level]` returns `h x N` float matrices under `` `mean`lo`hi `` independent of training lengths.
+- Whole-panel `panel_fit[P;opts]` receives the time-major panel `P` and returns a single panel state dictionary (`ids`, training lengths, model parameters, and optional `T x N` `fitted` matrix). `panel_predict[state;h;fctx;level]` returns a dictionary with `` `mean `` (an `h x N` float matrix) plus `` `lo `` and `` `hi `` (each a list of `count level` `h x N` float matrices, or empty `()` when `level` is empty), independent of training lengths.
 - Packages and constructors use `.fc.has`, `.fc.need`, and `.fc.register` for capability checks: missing optional dependencies bind signalling stubs at registration time or signal at the call path that needs them.
 
 ## Many-Series Driver and Built-in Baselines
@@ -70,7 +70,7 @@ res`forecast   / future forecasts and 80%/95% prediction intervals
 res`fitted     / in-sample fitted values and fitted intervals
 ```
 
-Pass ``fallback: .fc.naive[()!()]`` to replace only failing series with a fallback model while preserving the primary model's alias, and ``threads: 1b`` to evaluate per-series work with `peach`. For `.fc.seasonal_naive`, series with `n <= season_length` have zero residual degrees of freedom (`sigma = 0f`): forecast intervals with `fitted:0b` collapse to the point forecast, whereas `fitted:1b` with `level` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless `fallback` is set.
+Pass ``fallback: .fc.naive[()!()]`` to replace only failing series with a fallback model while preserving the primary model's alias, and ``threads: 1b`` to evaluate per-series work with `peach`. For `.fc.seasonal_naive`, series with `n <= season_length` have zero residual degrees of freedom (`sigma = 0f`): forecast intervals with `fitted:0b` collapse to the point forecast, whereas `fitted:1b` with `level` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless `fallback` is set (likewise `nyi: fitted intervals (...)` for singleton `n <= 1` series on `.fc.naive` and `.sf.rwd`).
 
 ## Temporal Cross-Validation and Backtesting
 
@@ -83,7 +83,7 @@ In either mode, omitting `input_size` (or setting `0N`) yields expanding windows
 
 `.fc.cross_validation[models;t;opts]` evaluates models across all generated windows:
 
-- `refit:1b` (default) refits every window independently (enabling `panel_fit`/`panel_predict` and `peach` parallelism across windows).
+- `refit:1b` (default) refits every window independently (enabling `panel_fit`/`panel_predict` and `peach` parallelism across windows). Pooled `.fc.pipeline` models containing `.fc.global` require aligned cutoffs across series and refitting every window (`refit:1b` or `refit:1`).
 - `refit:0b` (or `0`) fits once at window `0` and calls `forward` on every window; positive integer `refit:k` fits at zero-based windows `0, k, 2k, ...` and calls `forward` on every window carrying the most recent fitted state. Both require every model (and any `fallback`) to implement `forward`.
 - `fitted:1b` returns `` `cv`fitted ``, where `.fc.cv_fitted_values` extracts the in-sample predictions ordered by `(window, id, ds)`.
 - Exogenous columns declared in `needs` are sliced automatically per window from `t` into `ctx`X` (training) and `fctx`X` (test).
@@ -101,7 +101,7 @@ res`cv                      / cross-validation forecasts with cutoff and actual 
 `.fc.conformal[opts]` configures distribution-free prediction intervals for any model spec, including models with ``intervals:`none`` and models that otherwise compute analytic intervals (which conformal intervals replace when configured).
 
 - **Per-model vs driver configuration**: pass `prediction_intervals` to `.fc.naive`, `.fc.seasonal_naive`, or any `.sf.*` constructor to configure conformal intervals per model (letting analytic models such as `.sf.rwd` and conformal-only models such as `.sf.window_average` run together in one `.fc.forecast`, `.fc.fit`/`.fc.predict`, or `.fc.cross_validation` call), or pass `intervals` in driver `opts` to apply one conformal spec across every model in the call. When both are supplied, driver ``opts`intervals`` takes precedence over model-level `prediction_intervals`.
-- **Calibration at fit time**: pass `intervals` to `.fc.fit` (or `.fc.forecast`) or set `prediction_intervals` on a model constructor. For each series of length `n`, the driver evaluates `eff_nw = min(n_windows, (n - 1) div h)` rolling `h`-step windows ending at the last observation and stores the `eff_nw x h` matrix of absolute forecast errors under `cs` inside the fitted state. `.fc.predict` reads only the stored `cs` and never needs the training history; passing `intervals` directly to `.fc.predict` signals `invalid_arg`. Point-only `.fc.forecast` without `level` skips conformity calibration even when a model carries `prediction_intervals`.
+- **Calibration at fit time**: pass `intervals` to `.fc.fit` (or `.fc.forecast`) or set `prediction_intervals` on a model constructor. For each series of length `n`, the driver evaluates `eff_nw = min(n_windows, (n - 1) div h)` rolling `h`-step windows ending at the last observation (pooled across all series for `.fc.pipeline` models containing `.fc.global`, which require aligned cutoffs) and stores the `eff_nw x h` matrix of absolute forecast errors under `cs` inside the fitted state. `.fc.predict` reads only the stored `cs` and never needs the training history; passing `intervals` directly to `.fc.predict` signals `invalid_arg`. Point-only `.fc.forecast` without `level` skips conformity calibration even when a model carries `prediction_intervals`.
 - **Sample-size rules**: at least `2h + 1` observations are required (`eff_nw >= 2`), otherwise `.fc.fit` / `.fc.forecast` signals `invalid_arg`. Series shorter than `n_windows * h + 1` emit a warning and calibrate with `eff_nw` windows.
 - **Two interval methods**:
   - `` `conformal_distribution `` (default): forms the `2 * eff_nw` symmetric paths `(mean - cs; mean + cs)` per horizon and takes empirical linear quantiles at `(100 - level) / 200` and `1 - (100 - level) / 200`.
@@ -126,8 +126,10 @@ Core target transforms live in `q/transform.q` and provide invertible local and 
   - `.fc.standard[opts]`, `.fc.minmax[opts]`, `.fc.robust[opts]` (shorthands `` `standard ``, `` `minmax ``, `` `robust ``): per-series standardization (population `dev`), min-max `[0, 1]` scaling, and median-centered robust scaling (``scale:`iqr`` or ``scale:`mad``). Leading nulls (for example after `.fc.diff`) are skipped automatically, and zero-scale/constant series use an effective scale of `1f` so round-trip inversion is exact.
 - **Global step**:
   - `.fc.global[fit;transform;inverse]` fits once over the pooled target column across all series, reuses that single fitted state on `.fc.tfm_update` without refitting, and inverts every forecast column in `.fc.tfm_inverse`.
+- **Inversion alignment**:
+  - `.fc.tfm_inverse` aligns `fitted:1b` differencing offsets to the historical training timestamps (`ds`), and when `t` contains a `sample_id` column (for example from `.fc.simulate`), inverts each simulated trajectory independently (excluding `sample_id` from default inverted columns).
 - **Model pipeline**:
-  - `.fc.pipeline[steps;model]` wraps any `.fc` model spec with left-to-right forward transforms and right-to-left inversion for forecasts, intervals, and in-sample fitted values. Because `.fc.pipeline` implements `panel_fit`/`panel_predict`, global steps pool across all series once in `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation`.
+  - `.fc.pipeline[steps;model]` wraps any `.fc` model spec with left-to-right forward transforms and right-to-left inversion for forecasts, intervals, and in-sample fitted values. When `steps` includes `.fc.global`, `.fc.pipeline` executes via `panel_fit`/`panel_predict` so global transforms pool across all series once in `.fc.fit`, `.fc.forecast`, conformal calibration, and `.fc.cross_validation` (requiring aligned cutoffs and `refit:1b` or `refit:1`). Local-only pipelines preserve per-series `peach` parallelism when the wrapped model has no panel hooks.
 
 ```q
 t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 19 24 30f);
@@ -169,6 +171,7 @@ Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:
   - Pass a `.fc.conformal` specification either on the model constructor (`prediction_intervals`) — enabling mixed analytic and conformal models in a single driver call — or globally via driver ``opts`intervals`` (which overrides `prediction_intervals`).
 
 ```q
+\l lib/qstats/src/load.q
 \l q/load.q
 \l sf/q/load.q
 t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
@@ -203,7 +206,7 @@ Once base forecasts are produced for every series in ``S`ids`` (for example from
 - **`.hts.top_down[opts]`**: disaggregates top-level forecasts down a strictly hierarchical tree using `method` in `` `forecast_proportions `` (level-by-level ratios of base forecasts, falling back to equal splits when a sibling sum has magnitude below `1e-8`; no `fitted` needed), `` `average_proportions `` (mean of period-by-period `y_bottom / y_top`; needs `fitted`), or `` `proportion_averages `` (`avg(y_bottom) / avg(y_top)`; needs `fitted`).
 - **`.hts.middle_out[opts]`**: anchors base forecasts at `middle_level`, sums upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down (`top_down_method`). Requires a strictly hierarchical structure and `middle_level in key tags`.
 
-`.hts.reconcile` aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
+`.hts.reconcile` requires every series in `yhat` to share the identical forecast timestamp grid and `tags` to partition ``S`ids``. It aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
 
 ```q
 yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
@@ -220,8 +223,8 @@ recs:(.hts.bottom_up[];
 
 `.fc.simulate[models;t;h;opts]` generates `n_paths` simulated future trajectories per series for models that implement `sample` (`.fc.naive`, `.fc.seasonal_naive`, and any custom model with a `sample` hook). Output rows follow `(id, sample_id, ds)` order with `sample_id` in `0..n_paths-1`:
 
-- Pass `seed` for reproducible Box-Muller normal (``error_distribution:`normal``, default) or empirical residual bootstrap (``error_distribution:`bootstrap``) draws. The driver derives per-series seeds on the main thread so `threads:1b` matches `threads:0b` identically.
-- Pass `draws` to replay externally generated innovations (matrix for one series, id-keyed dictionary or list for one model, or alias-keyed dictionary for multiple models). Any shape mismatch signals `invalid_arg`.
+- Pass `seed` for reproducible Box-Muller normal (``error_distribution:`normal``, default) or empirical residual bootstrap (``error_distribution:`bootstrap``) draws. Seeded reproducibility is scoped to a given q engine and version (kdb+ and PeachQ use different underlying PRNGs); within an engine, the driver derives per-series seeds on the main thread so `threads:1b` matches `threads:0b` identically.
+- Pass `draws` for cross-engine deterministic replay of externally generated innovations (matrix for one series, id-keyed dictionary or list for one model, or alias-keyed dictionary for multiple models). Any shape mismatch signals `invalid_arg`.
 
 ```q
 t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
@@ -261,7 +264,7 @@ Load `qforecast.mlf` via `\l mlf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``m
 - **Seasonal rolling windows**: `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile` over values spaced `season_length` steps apart.
 - **Expanding and EWM**: `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, and `.mlf.ewm`.
 - **Compositions**: `.mlf.offset[spec;n]` shifts the effective lag to `lag + n`, and `.mlf.combine[spec1;spec2;op]` combines two transforms elementwise with `` `add ``/`+`, `` `sub ``/`-`, `` `mul ``/`*`, `` `truediv ``/`%`, or a custom binary function.
-- **Partitioned lookup**: `.mlf.lookup_lag[partition_by]` looks up the target observed `lag` occurrences earlier within each bucket defined by one or more dynamic `partition_by` columns. Pass partition columns in `ctx` (under `X` or as top-level keys) during batch evaluation and in `fctx` during updates; unseen buckets yield `0n`, and missing partition columns signal `invalid_arg`.
+- **Partitioned lookup**: `.mlf.lookup_lag[partition_by]` looks up the target observed `lag` occurrences earlier within each bucket defined by one or more dynamic `partition_by` columns using exact typed keys (null keys yield `0n`). Pass partition columns in `ctx` (under `X` or as top-level keys) during batch evaluation and in `fctx` during updates; unseen buckets yield `0n`, and missing partition columns signal `invalid_arg`.
 
 ```q
 \l q/load.q
@@ -330,9 +333,9 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) mirrors `prophet` 1.6.0's data preparation, changepoint placement, and growth curves:
 
 - **Model configuration**: `.prophet.model[opts]` validates all growth, scaling, changepoint, seasonality, and holiday options up front (`mcmc_samples` must be `0`; `holidays_mode` inherits `seasonality_mode` when omitted).
-- **Scaling modes**: `absmax` scales by `max abs y` with `floor = 0f` (or `max abs y - floor` for logistic growth with a `floor` column); `minmax` scales by `max y - min y` with `floor = min y` (or `max cap - min floor` for logistic growth with `floor`). Zero scale defaults to `1f`. Because `floor` is a q keyword, build logistic tables with `` flip `ds`y`cap`floor!(...) ``.
-- **Changepoints**: `changepoint_range` accepts either a fraction in `[0, 1]` or a 2-element `(start; end)` date/timestamp pair. `n_changepoints` is capped at `hist_size - 1`, positions use banker's rounding on evenly spaced indices matching NumPy, and zero-changepoint models place a dummy `0f` in `changepoints_t`.
-- **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables and rescales to the original target scale.
+- **Scaling modes**: `.prophet._setup` drops rows with null `y` before scaling (requiring at least 2 non-null rows). `absmax` scales by `max abs y` with `floor = 0f` (or `max abs y - floor` for logistic growth with a `floor` column); `minmax` scales by `max y - min y` with `floor = min y` (or `max cap - min floor` for logistic growth with `floor`). Zero scale defaults to `1f`. Because `floor` is a q keyword, build logistic tables with `` flip `ds`y`cap`floor!(...) ``.
+- **Changepoints**: `changepoint_range` accepts either a fraction in `[0, 1]` or a 2-element `(start; end)` date/timestamp pair. Explicit `changepoints` are sorted chronologically; automatic `n_changepoints` is capped at `hist_size - 1`, positions use banker's rounding on evenly spaced indices matching NumPy, and zero-changepoint models place a dummy `0f` in `changepoints_t`.
+- **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables (preserving `future`'s original row order) and rescales to the original target scale.
 
 ```q
 \l q/load.q

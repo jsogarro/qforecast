@@ -36,6 +36,10 @@
   if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
  } {$[count x;x;"prophet/q/load.q"]} getenv `QFORECAST_PROPHET_LIB;
 
+if[not .fc.has `.dist.qnorm;
+  -2 "ERROR: full examples require qstats (.dist.qnorm)";
+  exit 1];
+
 .ex.ok:1b;
 .ex.cnt:0;
 .ex.check:{[nm;got;want]
@@ -108,8 +112,21 @@
   {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
   ()!()];
 .ex.check["spec"; .ex.m_cust`alias; `last_val];
+.ex.m_pan:.fc.spec[`zero_pan;
+  {[c;o] enlist[`n]!enlist count c`y};
+  {[f;h;fc;l] `mean`lo`hi!(h#0f; (count l)#enlist h#-1f; (count l)#enlist h#1f)};
+  `panel_fit`panel_predict`intervals!(
+    {[p;o] enlist[`ids]!enlist p`ids};
+    {[s;h;fc;l] mm:h#enlist (count s`ids)#0f; `mean`lo`hi!(mm; (count l)#enlist mm-1f; (count l)#enlist mm+1f)};
+    `analytic)];
+.ex.check["panel_predict level list contract";
+  (.fc.forecast[enlist .ex.m_pan; ([] id:`a`a`b`b; ds:1 2 1 2; y:1 2 3 4f); 2; (enlist `level)!enlist 80])`zero_pan_lo_80;
+  -1 -1 -1 -1f];
 .ex.check["naive"; (.fc.naive[()!()])`alias; `naive];
 .ex.check["seasonal_naive"; (.fc.seasonal_naive[(enlist `season_length)!enlist 4])`alias; `seasonal_naive];
+.ex.check["required season_length";
+  @[.fc.seasonal_naive; ()!(); {x}];
+  "invalid_arg: season_length is required"];
 
 / .fc.fit, .fc.predict, .fc.forecast, .fc.fitted_values
 .ex.t3:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
@@ -119,15 +136,13 @@
 .ex.check["forecast"; (.fc.forecast[enlist .fc.naive[()!()]; .ex.t3; 2; ()!()])`naive; 3 3 14 14f];
 .ex.check["fitted_values"; (.fc.fitted_values .ex.fs)`naive; 0n 1 2 0n 10 12f];
 
-/ Forecast with analytic intervals and fitted:1b when qstats is loaded
-if[.fc.has `.dist.qnorm;
-  .ex.ms:(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 2]);
-  .ex.res:.fc.forecast[.ex.ms; .ex.t3; 2; `level`fitted!(80 95; 1b)];
-  .ex.check["forecast intervals cols";
-    cols .ex.res`forecast;
-    `id`ds`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
-  .ex.check["forecast fitted accessor"; .fc.fitted_values .ex.res; .ex.res`fitted];
- ];
+/ Forecast with analytic intervals and fitted:1b
+.ex.ms:(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 2]);
+.ex.res:.fc.forecast[.ex.ms; .ex.t3; 2; `level`fitted!(80 95; 1b)];
+.ex.check["forecast intervals cols";
+  cols .ex.res`forecast;
+  `id`ds`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
+.ex.check["forecast fitted accessor"; .fc.fitted_values .ex.res; .ex.res`fitted];
 
 / .fc.cv_splits, .fc.cross_validation, .fc.cv_fitted_values
 .ex.t4:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
@@ -146,14 +161,12 @@ if[.fc.has `.dist.qnorm;
 .ex.cv_f:.fc.cross_validation[enlist .fc.naive[()!()]; .ex.t5; `h`n_windows`step_size`fitted!(2; 2; 2; 1b)];
 .ex.check["cv_fitted_values count"; count .fc.cv_fitted_values .ex.cv_f; 14];
 .ex.check["cv_fitted_values accessor"; .fc.cv_fitted_values .ex.cv_f; .ex.cv_f`fitted];
-if[.fc.has `.dist.qnorm;
-  .ex.cv_lv:.fc.cross_validation[
-    (.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 4]);
-    .ex.t4; `h`n_windows`step_size`level!(2; 2; 2; 80 95)];
-  .ex.check["cross_validation intervals cols";
-    cols .ex.cv_lv;
-    `id`ds`cutoff`y`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
- ];
+.ex.cv_lv:.fc.cross_validation[
+  (.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 4]);
+  .ex.t4; `h`n_windows`step_size`level!(2; 2; 2; 80 95)];
+.ex.check["cross_validation intervals cols";
+  cols .ex.cv_lv;
+  `id`ds`cutoff`y`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
 
 / .fc.conformal with .fc.fit, .fc.predict, .fc.forecast, and .fc.cross_validation
 .ex.ci:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_distribution)];
@@ -206,6 +219,11 @@ if[.fc.has `.dist.qnorm;
 .ex.mpipe:.fc.pipeline[enlist .fc.diff 1; .fc.naive[(enlist `alias)!enlist `diff_naive]];
 .ex.check["pipeline diff+naive";
   (.fc.forecast[enlist .ex.mpipe; .ex.tpipe; 3; ()!()])`diff_naive; 36 42 48f];
+.ex.tgci:([] id:`a`a`a`b`b`b; ds:1 2 3 1 2 3; y:1 1 1 11 11 11f);
+.ex.mgci:.fc.pipeline[.fc.global[{[y] avg y}; {[s;y] y-s}; {[s;y] y+s}]; .sf.zero[()!()]];
+.ex.rgci:.fc.forecast[.ex.mgci; .ex.tgci; 1; `level`intervals!(80; .fc.conformal[()!()])];
+.ex.check["pooled pipeline conformal bounds";
+  (.ex.rgci`zero_lo_80; .ex.rgci`zero_hi_80); (1 1f; 11 11f)];
 
 / Exogenous features: .fc.fourier, .fc.trend, .fc.time_features, .fc.future_exog_to_historic, .fc.features
 .ex.tfe:([] id:(5#`a),3#`b; ds:(2020.01.01+til 5),2020.01.03+til 3; y:1 2 3 4 5 10 20 30f; x1:100 101 102 103 104 200 201 202f);
@@ -230,10 +248,11 @@ if[.fc.has `.dist.qnorm;
 .ex.sim_d:.fc.simulate[.fc.naive[()!()]; .ex.tsim; 2; `n_paths`draws!(2; (1 2f; -1 -2f))];
 .ex.check["simulate replay cols"; cols .ex.sim_d; `id`ds`sample_id`naive];
 .ex.check["simulate replay values"; .ex.sim_d`naive; 17 19 15 13f];
+.ex.tsim2:.ex.tsim,update id:`s1 from .ex.tsim;
 .ex.sim_s1:.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]);
-  .ex.tsim; 4; `n_paths`seed!(10; 42)];
+  .ex.tsim2; 4; `n_paths`seed!(10; 42)];
 .ex.sim_s2:.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]);
-  .ex.tsim; 4; `n_paths`seed`threads`chunk!(10; 42; 1b; 1)];
+  .ex.tsim2; 4; `n_paths`seed`threads`chunk!(10; 42; 1b; 1)];
 .ex.check["simulate seeded reproducible with chunk"; .ex.sim_s1; .ex.sim_s2];
 .ex.prng:.fc.panel[.ex.t3; (enlist `id_range)!enlist `b`b];
 .ex.check["panel id_range selection"; .ex.prng`ids; enlist `b];
@@ -266,29 +285,27 @@ if[.fc.has `.dist.qnorm;
   7.5 7.5f];
 .ex.check["sf.zero"; (.fc.forecast[enlist .sf.zero[()!()]; .ex.tsf7; 2; ()!()])`zero; 0 0f];
 .ex.check["sf.nan"; all null (.fc.forecast[enlist .sf.nan[()!()]; .ex.tsf7; 2; ()!()])`nan; 1b];
-if[.fc.has `.dist.qnorm;
-  .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
-    .ex.t6; 2; `level`fitted!(80 95; 1b)];
-  .ex.check["sf analytic intervals cols";
-    cols .ex.sf_res`forecast;
-    `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`historic_average`historic_average_lo_80`historic_average_lo_95`historic_average_hi_80`historic_average_hi_95];
-  .ex.sf_ci:.fc.conformal[`n_windows`h`method!(2; 2; `conformal_distribution)];
-  .ex.sf_wa_ci:.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 4];
-    .ex.t6; 2; `level`intervals!(80 95; .ex.sf_ci)];
-  .ex.check["sf window_average conformal cols";
-    cols .ex.sf_wa_ci;
-    `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
-  .ex.sf_mix_pi:.fc.forecast[
-    (.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; .ex.sf_ci)]);
-    .ex.t6; 2; (enlist `level)!enlist 80 95];
-  .ex.check["sf mixed analytic + model prediction_intervals cols";
-    cols .ex.sf_mix_pi;
-    `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
-  .ex.check["sf mixed analytic rwd_lo_80 matches standalone";
-    .ex.approx[.ex.sf_mix_pi`rwd_lo_80; (.ex.sf_res`forecast)`rwd_lo_80; 1e-12]; 1b];
-  .ex.check["sf mixed conformal window_average_lo_80 matches standalone";
-    .ex.approx[.ex.sf_mix_pi`window_average_lo_80; .ex.sf_wa_ci`window_average_lo_80; 1e-12]; 1b];
- ];
+.ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
+  .ex.t6; 2; `level`fitted!(80 95; 1b)];
+.ex.check["sf analytic intervals cols";
+  cols .ex.sf_res`forecast;
+  `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`historic_average`historic_average_lo_80`historic_average_lo_95`historic_average_hi_80`historic_average_hi_95];
+.ex.sf_ci:.fc.conformal[`n_windows`h`method!(2; 2; `conformal_distribution)];
+.ex.sf_wa_ci:.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 4];
+  .ex.t6; 2; `level`intervals!(80 95; .ex.sf_ci)];
+.ex.check["sf window_average conformal cols";
+  cols .ex.sf_wa_ci;
+  `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
+.ex.sf_mix_pi:.fc.forecast[
+  (.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; .ex.sf_ci)]);
+  .ex.t6; 2; (enlist `level)!enlist 80 95];
+.ex.check["sf mixed analytic + model prediction_intervals cols";
+  cols .ex.sf_mix_pi;
+  `id`ds`rwd`rwd_lo_80`rwd_lo_95`rwd_hi_80`rwd_hi_95`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
+.ex.check["sf mixed analytic rwd_lo_80 matches standalone";
+  .ex.approx[.ex.sf_mix_pi`rwd_lo_80; (.ex.sf_res`forecast)`rwd_lo_80; 1e-12]; 1b];
+.ex.check["sf mixed conformal window_average_lo_80 matches standalone";
+  .ex.approx[.ex.sf_mix_pi`window_average_lo_80; .ex.sf_wa_ci`window_average_lo_80; 1e-12]; 1b];
 
 / Forecast metrics (.fcm.*) and .fc.evaluate
 .ex.check["fcm.mae"; .fcm.mae[10 12 14f; 9 13 15f]; 1f];
