@@ -9,6 +9,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
+| `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical` |
 
 ## Installation
 
@@ -31,6 +32,7 @@ export QPATH="$HOME/q/mod"
 ```q
 fc:use`qforecast
 sf:use`qforecast.sf
+hts:use`qforecast.hts
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -41,6 +43,7 @@ Vendor the repository (for example as a git submodule) alongside `qstats`:
 \l lib/qstats/src/load.q
 \l lib/qforecast/q/load.q
 \l lib/qforecast/sf/q/load.q
+\l lib/qforecast/hts/q/load.q
 ```
 
 Set `QSTATS_QUIET=1` in the environment to suppress the `qstats` load banner when loading via `src/load.q`.
@@ -141,6 +144,22 @@ t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 14 18 20f);
 ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)!enlist 5f]);
 .fc.forecast[ms; t; 2; `level`fitted!(80 95; 1b)]
 .fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; t; 2; ()!()]
+```
+
+## Hierarchical Aggregation and Summing Structure (`.hts`)
+
+`qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, and tests strict hierarchy structure:
+
+```q
+\l hts/q/load.q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
+r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+r`Y                                                / aggregated long table (Country, Country/Region, Country/Region/City)
+r`S                                                / compact summing structure (`ids`bottom`idx)
+r`tags                                             / level name -> sorted series ids
+.hts.smatrix r`S                                   / dense 7 x 4 float 0/1 summing matrix
+.hts.from_dense[.hts.smatrix r`S; (r`S)`ids]       / round-trip back to S
+.hts.is_strictly_hierarchical[r`S; r`tags]         / 1b
 ```
 
 ## Dependency Checks and Capability Registry

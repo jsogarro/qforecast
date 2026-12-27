@@ -21,6 +21,11 @@
   if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
  } {$[count x;x;"sf/q/load.q"]} getenv `QFORECAST_SF_LIB;
 
+{[p]
+  r:@[{system "l ",x;`ok};p;{x}];
+  if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
+ } {$[count x;x;"hts/q/load.q"]} getenv `QFORECAST_HTS_LIB;
+
 .ex.ok:1b;
 .ex.cnt:0;
 .ex.check:{[nm;got;want]
@@ -236,6 +241,31 @@ if[.fc.has `.dist.qnorm;
     cols .ex.sf_wa_ci;
     `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
  ];
+
+/ qforecast.hts aggregation and summing structure: .hts.aggregate, .hts.smatrix,
+/ .hts.from_dense, .hts.is_strictly_hierarchical
+.ex.thts:([]
+  Country:`US`US`US`US;
+  Region:`East`East`West`West;
+  City:`BOS`NYC`LAX`SFO;
+  ds:4#2021.01.01;
+  y:10 20 30 40f);
+.ex.hts_r:.hts.aggregate[.ex.thts; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+.ex.check["hts.aggregate keys"; key .ex.hts_r; `Y`S`tags];
+.ex.check["hts.aggregate Y total"; exec y from .ex.hts_r`Y where id=`US; enlist 100f];
+.ex.check["hts.aggregate tags levels"; key .ex.hts_r`tags; `$("Country";"Country/Region";"Country/Region/City")];
+.ex.hts_m:.hts.smatrix .ex.hts_r`S;
+.ex.check["hts.smatrix shape"; (count .ex.hts_m; count first .ex.hts_m); 7 4];
+.ex.check["hts.from_dense round-trip"; .hts.from_dense[.ex.hts_m; (.ex.hts_r`S)`ids]; .ex.hts_r`S];
+.ex.check["hts.is_strictly_hierarchical strict"; .hts.is_strictly_hierarchical[.ex.hts_r`S; .ex.hts_r`tags]; 1b];
+.ex.thts_g:([]
+  Total:4#`All;
+  GroupA:`A1`A1`A2`A2;
+  GroupB:`B1`B2`B1`B2;
+  ds:4#2021.01.01;
+  y:1 2 3 4f);
+.ex.hts_gr:.hts.aggregate[.ex.thts_g; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB); ()!()];
+.ex.check["hts.is_strictly_hierarchical grouped"; .hts.is_strictly_hierarchical[.ex.hts_gr`S; .ex.hts_gr`tags]; 0b];
 
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];

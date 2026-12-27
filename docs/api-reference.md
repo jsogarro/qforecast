@@ -832,3 +832,81 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 (.fc.forecast[enlist .sf.nan[()!()]; t; 2; ()!()])`nan
 / -> 0n 0nf
 ```
+
+## Hierarchical Aggregation and Summing Structure (`.hts`)
+
+All functions below live in the `.hts` namespace loaded by `hts/q/load.q` (after `q/load.q`) or ``use`qforecast.hts``.
+
+### `.hts.aggregate[t;spec;opts]`
+
+Aggregates bottom-level series in `t` across all levels defined in `spec`, producing the long table `Y`, the compact child-index summing structure `S`, and the level-to-ids dictionary `tags`, matching `hierarchicalforecast.utils.aggregate`.
+
+- **Arguments**:
+  - `t`: non-empty unkeyed table containing `time_col`, `target_cols`, every hierarchy column named in `spec`, and any columns named in `exog_vars`. No column may contain nulls (or empty strings for string key columns).
+  - `spec`: non-empty list of hierarchy levels, where each level is a symbol atom or non-empty symbol list of distinct column names. The last level must contain every column appearing in `spec`. Levels are stably sorted by column count ascending.
+  - `opts`: dictionary accepting optional keys:
+    - `id_col`: symbol atom for the output series id column (default `` `id ``)
+    - `time_col`: symbol atom for the timestamp/integer time column (default `` `ds ``)
+    - `target_cols`: symbol atom or non-empty symbol list of numeric target columns summed per `(level, time_col)` (default `` enlist `y ``)
+    - `exog_vars`: dictionary mapping numeric column symbol to aggregation symbol or symbol list from `` `sum`mean`min`max`median`first`last`count`std`var`prod ``; output columns are named `<col>_<agg>`
+- **Returns**: dictionary `` `Y`S`tags ``:
+  - `Y`: unkeyed long table with columns `(id_col; time_col), target_cols, exog_out_cols`, ordered by stably sorted level and ascending `(id_col, time_col)` within each level. Series ids join level values with `"/"`. Duplicate `(bottom_key, ds)` rows are summed; absent bottom series on a date do not fabricate zero rows.
+  - `S`: summing structure dictionary `` `ids`bottom`idx `` where `ids` is the full series symbol vector in level order, `bottom` is the sorted bottom-level series symbol vector, and `idx` is the list of 0-based `long` bottom-index vectors for each series.
+  - `tags`: dictionary mapping level name symbol (`"/"`-joined column names) to sorted series id vectors in stably sorted level order.
+- **Errors**: `invalid_arg` on invalid/empty/keyed `t`, missing or invalid columns, null values, empty/malformed/duplicate `spec`, last level missing hierarchy columns, unsupported `exog_vars` aggregations, or unknown `opts` keys.
+
+```q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
+r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+(key r; exec y from r`Y where id=`US)
+/ -> (`Y`S`tags; enlist 100f)
+```
+
+### `.hts.smatrix[S]`
+
+Materialises the dense `n_series x n_bottom` float `0f`/`1f` summing matrix from a compact summing structure `S`.
+
+- **Arguments**: `S` (valid summing structure dictionary `` `ids`bottom`idx ``).
+- **Returns**: list of `count S`ids` float vectors, each of length `count S`bottom`.
+- **Errors**: `invalid_arg` on malformed `S`, null/duplicate ids, or out-of-range/empty/duplicate indices in `S`idx`.
+
+```q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
+r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+m:.hts.smatrix r`S;
+(count m; count first m)
+/ -> 7 4
+```
+
+### `.hts.from_dense[M;ids]`
+
+Constructs a compact summing structure `` `ids`bottom`idx `` from a dense `0`/`1` summing matrix `M` and series identifier vector `ids`.
+
+- **Arguments**:
+  - `M`: non-empty rectangular `n_series x n_bottom` (`n_series >= n_bottom > 0`) matrix of `0`/`1` numeric or boolean entries whose last `n_bottom` rows form the `n_bottom x n_bottom` identity matrix and where every row has at least one `1`.
+  - `ids`: distinct non-null symbol vector of length `n_series`.
+- **Returns**: summing structure dictionary `` `ids`bottom`idx `` with `bottom` equal to the last `n_bottom` elements of `ids`.
+- **Errors**: `invalid_arg` on empty/ragged/non-0/1/null `M`, all-zero rows, non-identity bottom block, or mismatched/duplicate/null `ids`.
+
+```q
+m:(1 1f; 1 0f; 0 1f);
+.hts.from_dense[m; `tot`a`b]
+/ -> `ids`bottom`idx!(`tot`a`b; `a`b; (0 1; enlist 0; enlist 1))
+```
+
+### `.hts.is_strictly_hierarchical[S;tags]`
+
+Tests whether `(S; tags)` forms a strictly hierarchical tree (every non-root node has a single parent, with no crossing attributes), matching `hierarchicalforecast.utils.is_strictly_hierarchical`.
+
+- **Arguments**:
+  - `S`: valid summing structure dictionary `` `ids`bottom`idx ``
+  - `tags`: non-empty dictionary mapping level name symbols to distinct non-null symbol vectors of series ids present in `S`ids`
+- **Returns**: `1b` if strictly hierarchical, `0b` otherwise (for example grouped hierarchies with crossing attributes).
+- **Errors**: `invalid_arg` on invalid `S`, empty/malformed `tags`, or unknown series ids in `tags`.
+
+```q
+t:([] Total:4#`All; GroupA:`A1`A1`A2`A2; GroupB:`B1`B2`B1`B2; ds:4#2021.01.01; y:1 2 3 4f);
+r:.hts.aggregate[t; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB); ()!()];
+.hts.is_strictly_hierarchical[r`S; r`tags]
+/ -> 0b
+```

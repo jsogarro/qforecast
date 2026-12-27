@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- `qforecast.hts` package (`hts/init.q`, `hts/q/load.q`, `hts/q/aggregate.q`) implementing hierarchical and grouped aggregation and compact summing structures: `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts._sum_up`, and `.hts._sum_down_t`.
+- `qforecast.hts` aggregation reference fixtures (`test/reference/gen_hts.py`, `test/reference/hts_aggregate.json`, updated `test/reference/requirements.lock`), tie-out tests (`test/tieout/test_hts_aggregate.q`), unit tests (`test/unit/test_hts_aggregate.q`), and packaging checks for `hts/q/load.q` and ``use`qforecast.hts``.
 - `qforecast.sf` package (`sf/init.q`, `sf/q/load.q`, `sf/q/baseline.q`) implementing baseline models and analytic normal intervals: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf._sigma`, and `.sf._normal_intervals` (all with `panel_fit`/`panel_predict`).
 - `qforecast.sf` baseline reference fixtures (`test/reference/gen_sf.py`, `test/reference/sf_baseline.json`), tie-out tests and fitted-unsupported guard (`test/tieout/test_sf_baseline.q`), unit tests (`test/unit/test_sf_baseline.q`), and packaging checks for `sf/q/load.q` and ``use`qforecast.sf``.
 - Conformal prediction intervals module (`q/conformal.q`): `.fc.conformal`, `.fc._quantile`, `.fc._conformity_scores`, `.fc._conformal_distribution`, and `.fc._conformal_error`, wired into `.fc.fit`, `.fc.predict`, `.fc.forecast`, and `.fc.cross_validation` via `opts`intervals`.
