@@ -53,11 +53,11 @@ main(){ printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n' "$2" "$T/smoke.q" > "$1";
 mkdir -p "$T/repo" "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast" "$T/other" "$T/qh_clean"
 cp "$QHOME/q.k" "$T/qh_clean/"
 cp "$W/test/packaging/smoke.q" "$T/smoke.q"
-for f in q sf hts init.q qpkg.json VERSION LICENSE scripts test; do
+for f in q sf hts prophet init.q qpkg.json VERSION LICENSE scripts test; do
   [ -e "$W/$f" ] && cp -R "$W/$f" "$T/repo/"
 done
 for d in "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast"; do
-  for f in q sf hts init.q qpkg.json VERSION; do
+  for f in q sf hts prophet init.q qpkg.json VERSION; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -156,6 +156,47 @@ exit $[ok;0;1];
 EOF
 check_exact "hts loader: refuses load when core absent" "$T/repo" "HTS NOCORE OK" q_clean q "$T/hts_nocore.q" -q
 
+echo "== qforecast.prophet loader"
+cat <<'EOF' > "$T/prophet_smoke.q"
+.t.pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+.t.pm:.prophet.model[(enlist `n_changepoints)!enlist 3];
+.t.psr:.prophet._setup[.t.pm; .t.pt; 1b];
+.t.pfm:.prophet._changepoints[.t.psr`model];
+.t.pig:.prophet._init_growth[.t.pfm; .t.psr`df];
+.t.pfm[`params]:`k`m`delta!(.t.pig`k; .t.pig`m; (count .t.pfm`changepoints_t)#0f);
+ok:all (
+  `linear~.t.pm`growth;
+  28f~.t.pfm`y_scale;
+  3=count .t.pfm`changepoints;
+  all 1e-12>abs .prophet.piecewise_linear[0 0.5 1f; 0#0f; 2f; 3f; 0#0f]-3 4 5f;
+  all 1e-12>abs .prophet.piecewise_logistic[enlist 0.5; enlist 10f; 0#0f; 2f; 0.5; 0#0f]-enlist 5f;
+  2 2f~.prophet.flat_trend[0 1f; 2f];
+  all 1e-10>abs .prophet.predict_trend[.t.pfm; ([] ds:.t.pt`ds)]-.t.pt`y;
+  .t.cwd~system "cd"
+ );
+-1 $[ok;"PROPHET SMOKE OK";"PROPHET SMOKE FAIL"];
+exit $[ok;0;1];
+EOF
+printf '.t.cwd:system "cd";\n\\l q/load.q\n\\l prophet/q/load.q\n\\l %s\n' "$T/prophet_smoke.q" > "$T/prophet_in.q"
+check_exact "prophet loader: in-repo load prophet/q/load.q (quiet)" "$T/repo" "PROPHET SMOKE OK" q_clean q "$T/prophet_in.q" -q
+
+printf '.t.cwd:system "cd";\n\\l lib/qforecast/q/load.q\n\\l lib/qforecast/prophet/q/load.q\n\\l %s\n' "$T/prophet_smoke.q" > "$T/proj/prophet_main.q"
+check_exact "prophet loader: vendored relative path" "$T/proj" "PROPHET SMOKE OK" q_clean q prophet_main.q -q
+
+printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n\\l %s\n' "$T/proj/lib/qforecast/q/load.q" "$T/proj/lib/qforecast/prophet/q/load.q" "$T/prophet_smoke.q" > "$T/prophet_abs.q"
+check_exact "prophet loader: absolute path from /" / "PROPHET SMOKE OK" q_clean q "$T/prophet_abs.q" -q
+
+cp "$T/proj/prophet_main.q" "$T/sp ace/prophet_main.q"
+check_exact "prophet loader: space in path" "$T/sp ace" "PROPHET SMOKE OK" q_clean q prophet_main.q -q
+
+cat <<'EOF' > "$T/prophet_nocore.q"
+r:@[{system "l prophet/q/load.q";"OK"};::;{x}];
+ok:r like "qforecast.prophet needs qforecast core*";
+-1 $[ok;"PROPHET NOCORE OK";"PROPHET NOCORE FAIL ",-3!r];
+exit $[ok;0;1];
+EOF
+check_exact "prophet loader: refuses load when core absent" "$T/repo" "PROPHET NOCORE OK" q_clean q "$T/prophet_nocore.q" -q
+
 echo "== .fc.require with qstats absent and present"
 cat <<'EOF' > "$T/req_absent.q"
 \l q/load.q
@@ -205,7 +246,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error in a loaded test file must cause non-zero exit
   mkdir -p "$T/bad_runner"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
   printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"

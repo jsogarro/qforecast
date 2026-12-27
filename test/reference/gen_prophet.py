@@ -128,56 +128,33 @@ def _sample_indices(n_total: int, max_rows: int = 80) -> list[int]:
     return [int(i) for i in idx.tolist()]
 
 
-def _run_fitted_trend_config(
-    *,
-    name: str,
-    df: pd.DataFrame,
-    ds_kind: str,
-    freq: str,
-    horizon: int,
-    prophet_kwargs: dict[str, Any],
-    future_cap_floor: pd.DataFrame | None = None,
-) -> dict[str, Any]:
-    work_df = df.copy()
-    m = Prophet(**prophet_kwargs)
-    m.fit(df=work_df)
-
-    hist = m.history
-    growth = m.growth
+def _init_growth_values(growth: str, hist: pd.DataFrame) -> tuple[float, float]:
     if growth == "linear":
-        k_init, m_init = Prophet.linear_growth_init(df=hist)
-    elif growth == "logistic":
-        k_init, m_init = Prophet.logistic_growth_init(df=hist)
-    else:
-        k_init, m_init = Prophet.flat_growth_init(df=hist)
-
-    future = m.make_future_dataframe(periods=horizon, freq=freq, include_history=True)
+        return Prophet.linear_growth_init(df=hist)
     if growth == "logistic":
-        if future_cap_floor is None:
-            raise AssertionError("future_cap_floor required for logistic growth")
-        future = future.merge(future_cap_floor, on="ds", how="left")
-        if not m.logistic_floor and "floor" in future.columns:
-            future = future.drop(columns=["floor"])
+        return Prophet.logistic_growth_init(df=hist)
+    return Prophet.flat_growth_init(df=hist)
 
-    future_scaled = m.setup_dataframe(df=future.copy(), initialize_scales=False)
-    pred_trend = m.predict_trend(df=future_scaled)
 
-    k_val = _fmt_float(np.nanmean(m.params["k"]))
-    m_val = _fmt_float(np.nanmean(m.params["m"]))
-    deltas = np.nanmean(m.params["delta"], axis=0)
+def _eval_static_trend(
+    m: Prophet,
+    future_scaled: pd.DataFrame,
+    k_val: float,
+    m_val: float,
+    deltas: np.ndarray,
+) -> np.ndarray:
     cp_t = np.asarray(m.changepoints_t, dtype=np.float64)
     fut_t = future_scaled["t"].to_numpy(dtype=np.float64)
-
-    if growth == "linear":
-        static_trend = Prophet.piecewise_linear(
+    if m.growth == "linear":
+        return Prophet.piecewise_linear(
             t=fut_t,
             deltas=deltas,
             k=k_val,
             m=m_val,
             changepoint_ts=cp_t,
         )
-    elif growth == "logistic":
-        static_trend = Prophet.piecewise_logistic(
+    if m.growth == "logistic":
+        return Prophet.piecewise_logistic(
             t=fut_t,
             cap=future_scaled["cap_scaled"].to_numpy(dtype=np.float64),
             deltas=deltas,
@@ -185,40 +162,92 @@ def _run_fitted_trend_config(
             m=m_val,
             changepoint_ts=cp_t,
         )
-    else:
-        static_trend = Prophet.flat_trend(t=fut_t, m=m_val)
+    return Prophet.flat_trend(t=fut_t, m=m_val)
 
-    # Sanity check: predict_trend == static_trend * y_scale + floor
-    rebuilt = static_trend * float(m.y_scale) + future_scaled["floor"].to_numpy(dtype=np.float64)
-    if float(np.max(np.abs(rebuilt - pred_trend))) > 1e-12:
-        raise AssertionError(f"static_trend mismatch in {name}")
 
-    # Sample rows for future trend evaluation to keep fixture JSON compact while covering full span + future tail
-    hist_n = len(hist)
-    tail_idx = list(range(max(0, len(future_scaled) - horizon - 5), len(future_scaled)))
-    head_idx = _sample_indices(hist_n, max_rows=45)
-    eval_idx = sorted(set(head_idx + tail_idx))
-
+def _serialize_model_opts(
+    m: Prophet,
+    prophet_kwargs: dict[str, Any],
+    ds_kind: str,
+    *,
+    drop_floor: bool | None = None,
+) -> dict[str, Any]:
+    cr = prophet_kwargs.get("changepoint_range", 0.8)
+    cr_out: Any = (
+        [_fmt_time(cr[0], ds_kind), _fmt_time(cr[1], ds_kind)]
+        if isinstance(cr, tuple)
+        else _fmt_float(cr)
+    )
+    cp_raw = prophet_kwargs.get("changepoints")
+    cp_out = [_fmt_time(x, ds_kind) for x in cp_raw] if cp_raw is not None else None
     cfg_opts: dict[str, Any] = {
         "growth": m.growth,
         "scaling": m.scaling,
         "n_changepoints_in": int(prophet_kwargs.get("n_changepoints", 25)),
+        "changepoint_range": cr_out,
+        "changepoints": cp_out,
     }
-    if "changepoint_range" in prophet_kwargs:
-        cr = prophet_kwargs["changepoint_range"]
-        if isinstance(cr, tuple):
-            cfg_opts["changepoint_range"] = [_fmt_time(cr[0], ds_kind), _fmt_time(cr[1], ds_kind)]
-        else:
-            cfg_opts["changepoint_range"] = _fmt_float(cr)
-    else:
-        cfg_opts["changepoint_range"] = 0.8
-    if "changepoints" in prophet_kwargs and prophet_kwargs["changepoints"] is not None:
-        cfg_opts["changepoints"] = [_fmt_time(x, ds_kind) for x in prophet_kwargs["changepoints"]]
-    else:
-        cfg_opts["changepoints"] = None
-    cfg_opts["drop_floor"] = bool(growth == "logistic" and "floor" not in df.columns)
+    if drop_floor is not None:
+        cfg_opts["drop_floor"] = drop_floor
+    return cfg_opts
 
+
+def _build_future_scaled(
+    m: Prophet,
+    spec: dict[str, Any],
+) -> pd.DataFrame:
+    future = m.make_future_dataframe(
+        periods=spec["horizon"],
+        freq=spec["freq"],
+        include_history=True,
+    )
+    if m.growth == "logistic":
+        future_cap_floor = spec.get("future_cap_floor")
+        if future_cap_floor is None:
+            raise AssertionError("future_cap_floor required for logistic growth")
+        future = future.merge(future_cap_floor, on="ds", how="left")
+        if not m.logistic_floor and "floor" in future.columns:
+            future = future.drop(columns=["floor"])
+    return m.setup_dataframe(df=future.copy(), initialize_scales=False)
+
+
+def _run_fitted_trend_config(
+    *,
+    name: str,
+    df: pd.DataFrame,
+    spec: dict[str, Any],
+    prophet_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    ds_kind = spec["ds_kind"]
+    horizon = spec["horizon"]
+    m = Prophet(**prophet_kwargs)
+    m.fit(df=df.copy())
+
+    hist = m.history
+    k_init, m_init = _init_growth_values(m.growth, hist)
+    future_scaled = _build_future_scaled(m, spec)
+    pred_trend = m.predict_trend(df=future_scaled)
+
+    k_val = _fmt_float(np.nanmean(m.params["k"]))
+    m_val = _fmt_float(np.nanmean(m.params["m"]))
+    deltas = np.nanmean(m.params["delta"], axis=0)
+    cp_t = np.asarray(m.changepoints_t, dtype=np.float64)
+    static_trend = _eval_static_trend(m, future_scaled, k_val, m_val, deltas)
+
+    rebuilt = static_trend * float(m.y_scale) + future_scaled["floor"].to_numpy(dtype=np.float64)
+    if float(np.max(np.abs(rebuilt - pred_trend))) > 1e-12:
+        raise AssertionError(f"static_trend mismatch in {name}")
+
+    hist_n = len(hist)
+    tail_idx = list(range(max(0, len(future_scaled) - horizon - 5), len(future_scaled)))
+    eval_idx = sorted(set(_sample_indices(hist_n, max_rows=45) + tail_idx))
     hist_sample_idx = _sample_indices(hist_n, max_rows=40)
+    cfg_opts = _serialize_model_opts(
+        m,
+        prophet_kwargs,
+        ds_kind,
+        drop_floor=bool(m.growth == "logistic" and "floor" not in df.columns),
+    )
 
     out: dict[str, Any] = {
         "config_name": name,
@@ -247,7 +276,7 @@ def _run_fitted_trend_config(
         "static_trend": [_fmt_float(static_trend[i]) for i in eval_idx],
         "predict_trend": [_fmt_float(pred_trend[i]) for i in eval_idx],
     }
-    if growth == "logistic":
+    if m.growth == "logistic":
         out["history_cap_scaled"] = [_fmt_float(hist["cap_scaled"].iloc[i]) for i in hist_sample_idx]
         out["future_cap"] = [_fmt_float(future_scaled["cap"].iloc[i]) for i in eval_idx]
         out["future_cap_scaled"] = [_fmt_float(future_scaled["cap_scaled"].iloc[i]) for i in eval_idx]
@@ -265,30 +294,8 @@ def _run_setup_edge_case(
     hist = m.setup_dataframe(df=df.copy(), initialize_scales=True)
     m.history = hist
     m.set_changepoints()
-    if m.growth == "linear":
-        k_init, m_init = Prophet.linear_growth_init(df=hist)
-    elif m.growth == "logistic":
-        k_init, m_init = Prophet.logistic_growth_init(df=hist)
-    else:
-        k_init, m_init = Prophet.flat_growth_init(df=hist)
-
-    cfg_opts: dict[str, Any] = {
-        "growth": m.growth,
-        "scaling": m.scaling,
-        "n_changepoints_in": int(prophet_kwargs.get("n_changepoints", 25)),
-    }
-    if "changepoint_range" in prophet_kwargs:
-        cr = prophet_kwargs["changepoint_range"]
-        if isinstance(cr, tuple):
-            cfg_opts["changepoint_range"] = [_fmt_time(cr[0], ds_kind), _fmt_time(cr[1], ds_kind)]
-        else:
-            cfg_opts["changepoint_range"] = _fmt_float(cr)
-    else:
-        cfg_opts["changepoint_range"] = 0.8
-    if "changepoints" in prophet_kwargs and prophet_kwargs["changepoints"] is not None:
-        cfg_opts["changepoints"] = [_fmt_time(x, ds_kind) for x in prophet_kwargs["changepoints"]]
-    else:
-        cfg_opts["changepoints"] = None
+    k_init, m_init = _init_growth_values(m.growth, hist)
+    cfg_opts = _serialize_model_opts(m, prophet_kwargs, ds_kind)
 
     inp: dict[str, Any] = {
         "ds": [_fmt_time(x, ds_kind) for x in df["ds"].tolist()],
@@ -526,11 +533,8 @@ def gen_prophet_trend() -> dict[str, Any]:
                 _run_fitted_trend_config(
                     name=f"{spec['name']}/{cfg_name}",
                     df=df_use,
-                    ds_kind=ds_kind,
-                    freq=spec["freq"],
-                    horizon=spec["horizon"],
+                    spec=spec,
                     prophet_kwargs=kwargs,
-                    future_cap_floor=spec.get("future_cap_floor"),
                 )
             )
 
