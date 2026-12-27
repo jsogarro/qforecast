@@ -23,6 +23,7 @@ import pandas as pd
 import pmdarima
 import sktime
 import statsforecast
+import statsforecast.simulation as sf_sim
 import utilsforecast
 import utilsforecast.feature_engineering as uf_fe
 import utilsforecast.preprocessing as uf_pre
@@ -312,6 +313,8 @@ def _serialize_any_df(df: pd.DataFrame, kind: str) -> dict[str, Any]:
             data[c] = [str(x) for x in df[c].tolist()]
         elif c in ("ds", "cutoff"):
             data[c] = [_fmt_time(x, kind) for x in df[c].tolist()]
+        elif c == "sample_id":
+            data[c] = [int(x) for x in df[c].tolist()]
         else:
             data[c] = [_fmt_float(x) for x in df[c].tolist()]
     return {"cols": cols, "data": data}
@@ -1768,9 +1771,207 @@ def gen_transform() -> dict[str, Any]:
     return data
 
 
+def _build_sim_ragged_df() -> pd.DataFrame:
+    """Build 4 ragged daily series (lengths 36, 28, 20, 15) for simulation."""
+    base_grid = pd.date_range(start="2020-01-01", periods=36, freq="D").tolist()
+    specs = [
+        ("s0", 0, 36, 20.0, 1.4),
+        ("s1", 4, 28, 50.0, 2.1),
+        ("s2", 12, 20, 12.0, 0.8),
+        ("s3", 21, 15, 35.0, 1.6),
+    ]
+    rows: list[dict[str, Any]] = []
+    for s_idx, (uid, start_off, length, base, amp) in enumerate(specs):
+        for j in range(length):
+            t = start_off + j
+            val = (
+                base
+                + 0.12 * j
+                + amp * math.sin(2.0 * math.pi * j / 4.0 + 0.35 * s_idx)
+                + 0.45 * math.cos(2.0 * math.pi * j / 7.0 + 0.25 * s_idx)
+            )
+            rows.append({"unique_id": uid, "ds": base_grid[t], "y": float(val)})
+    df = pd.DataFrame(rows)
+    df["ds"] = pd.to_datetime(df["ds"])
+    return df
+
+
+def _simulate_case(
+    name: str,
+    df: pd.DataFrame,
+    season_length: int,
+    h: int,
+    n_paths: int,
+    seed: int,
+    error_distribution: str = "normal",
+    error_params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    uids = sorted(df["unique_id"].unique().tolist())
+    n_groups = len(uids)
+
+    # Record per-series seeds following statsforecast GroupedArray.simulate
+    np.random.seed(seed)
+    group_seeds = [int(x) for x in np.random.randint(0, 2**31, size=n_groups).tolist()]
+
+    model_names = ["Naive", "SeasonalNaive"]
+    captured: list[list[list[float]]] = []
+    orig_sample_errors = sf_sim.sample_errors
+
+    def _wrapped_sample_errors(*args: Any, **kwargs: Any) -> np.ndarray:
+        arr = orig_sample_errors(*args, **kwargs)
+        captured.append([[float(v) for v in row] for row in np.asarray(arr, dtype=float)])
+        return arr
+
+    sf_sim.sample_errors = _wrapped_sample_errors
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            sf = StatsForecast(
+                models=[Naive(), SeasonalNaive(season_length=season_length)],
+                freq="D",
+            )
+            sim_df = sf.simulate(
+                h=h,
+                df=df,
+                n_paths=n_paths,
+                seed=seed,
+                error_distribution=error_distribution,
+                error_params=error_params,
+            )
+    finally:
+        sf_sim.sample_errors = orig_sample_errors
+
+    expected_calls = len(model_names) * n_groups
+    if len(captured) != expected_calls:
+        raise AssertionError(
+            f"Expected {expected_calls} sample_errors calls for {name}, got {len(captured)}"
+        )
+
+    draws_by_model: dict[str, dict[str, list[list[float]]]] = {}
+    idx = 0
+    for m_name in model_names:
+        draws_by_model[m_name] = {}
+        for uid in uids:
+            draws_by_model[m_name][uid] = captured[idx]
+            idx += 1
+
+    return {
+        "name": name,
+        "season_length": season_length,
+        "h": h,
+        "n_paths": n_paths,
+        "seed": seed,
+        "group_seeds": group_seeds,
+        "error_distribution": error_distribution,
+        "q_freq": "1D00:00:00",
+        "kind": "date",
+        "input": _serialize_table(df, "date"),
+        "draws": draws_by_model,
+        "simulated": _serialize_any_df(sim_df, "date"),
+    }
+
+
+def gen_simulate() -> dict[str, Any]:
+    """Generate reference fixtures for Wave C8 (simulation, scale, benchmarks)."""
+    df_panel = _build_sim_ragged_df()
+    df_short = pd.DataFrame(
+        {
+            "unique_id": ["p5"] * 5 + ["e12"] * 12 + ["f16"] * 16,
+            "ds": (
+                pd.date_range(start="2020-01-01", periods=5, freq="D").tolist()
+                + pd.date_range(start="2020-01-01", periods=12, freq="D").tolist()
+                + pd.date_range(start="2020-01-01", periods=16, freq="D").tolist()
+            ),
+            "y": (
+                [float(i + 1) + 0.1 * (i % 3) for i in range(5)]
+                + [float(i + 1) + 0.1 * (i % 3) for i in range(12)]
+                + [10.0 + 0.2 * i + math.sin(2.0 * math.pi * i / 12.0) for i in range(16)]
+            ),
+        }
+    )
+    df_short["ds"] = pd.to_datetime(df_short["ds"])
+
+    cases = [
+        _simulate_case(
+            name="normal_multi_h12",
+            df=df_panel,
+            season_length=4,
+            h=12,
+            n_paths=5,
+            seed=42,
+            error_distribution="normal",
+        ),
+        _simulate_case(
+            name="normal_partial_and_exact_m12",
+            df=df_short,
+            season_length=12,
+            h=9,
+            n_paths=4,
+            seed=99,
+            error_distribution="normal",
+        ),
+        _simulate_case(
+            name="bootstrap_multi_h8",
+            df=df_panel,
+            season_length=4,
+            h=8,
+            n_paths=6,
+            seed=123,
+            error_distribution="bootstrap",
+        ),
+        _simulate_case(
+            name="single_path_h1",
+            df=df_panel,
+            season_length=4,
+            h=1,
+            n_paths=1,
+            seed=7,
+            error_distribution="normal",
+        ),
+    ]
+
+    # Moment check series for default-path 2,000-path statistical test
+    df_stat = df_panel[df_panel["unique_id"] == "s0"].reset_index(drop=True)
+    y_stat = df_stat["y"].to_numpy(dtype=float)
+    m_stat = 4
+    h_stat = 8
+    nv_mod = Naive().fit(y=y_stat)
+    sn_mod = SeasonalNaive(season_length=m_stat).fit(y=y_stat)
+    nv_sigma = float(nv_mod.model_["sigma"])
+    sn_sigma = float(sn_mod.model_["sigma"])
+    nv_mean = [float(y_stat[-1])] * h_stat
+    nv_var = [float((k + 1) * (nv_sigma**2)) for k in range(h_stat)]
+    sn_last = y_stat[-m_stat:].tolist()
+    sn_mean = [float(sn_last[k % m_stat]) for k in range(h_stat)]
+    sn_var = [float((1 + k // m_stat) * (sn_sigma**2)) for k in range(h_stat)]
+
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "cases": cases,
+        "statistical_moments": {
+            "season_length": m_stat,
+            "h": h_stat,
+            "n_paths": 2000,
+            "kind": "date",
+            "input": _serialize_table(df_stat, "date"),
+            "Naive": {"sigma": nv_sigma, "mean": nv_mean, "var": nv_var},
+            "SeasonalNaive": {"sigma": sn_sigma, "mean": sn_mean, "var": sn_var},
+        },
+    }
+    out_path = OUT_DIR / "simulate.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
     gen_driver()
     gen_cv()
     gen_conformal()
     gen_transform()
+    gen_simulate()
