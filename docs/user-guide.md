@@ -98,9 +98,10 @@ res`cv                      / cross-validation forecasts with cutoff and actual 
 
 ## Conformal Prediction Intervals
 
-`.fc.conformal[opts]` configures distribution-free prediction intervals for any model spec, including models with ``intervals:`none`` and models that otherwise compute analytic intervals (which conformal intervals replace when `intervals` is supplied).
+`.fc.conformal[opts]` configures distribution-free prediction intervals for any model spec, including models with ``intervals:`none`` and models that otherwise compute analytic intervals (which conformal intervals replace when configured).
 
-- **Calibration at fit time**: pass `intervals` to `.fc.fit` (or `.fc.forecast`). For each series of length `n`, the driver evaluates `eff_nw = min(n_windows, (n - 1) div h)` rolling `h`-step windows ending at the last observation and stores the `eff_nw x h` matrix of absolute forecast errors under `cs` inside the fitted state. `.fc.predict` reads only the stored `cs` and never needs the training history; passing `intervals` directly to `.fc.predict` signals `invalid_arg`.
+- **Per-model vs driver configuration**: pass `prediction_intervals` to `.fc.naive`, `.fc.seasonal_naive`, or any `.sf.*` constructor to configure conformal intervals per model (letting analytic models such as `.sf.rwd` and conformal-only models such as `.sf.window_average` run together in one `.fc.forecast`, `.fc.fit`/`.fc.predict`, or `.fc.cross_validation` call), or pass `intervals` in driver `opts` to apply one conformal spec across every model in the call. When both are supplied, driver ``opts`intervals`` takes precedence over model-level `prediction_intervals`.
+- **Calibration at fit time**: pass `intervals` to `.fc.fit` (or `.fc.forecast`) or set `prediction_intervals` on a model constructor. For each series of length `n`, the driver evaluates `eff_nw = min(n_windows, (n - 1) div h)` rolling `h`-step windows ending at the last observation and stores the `eff_nw x h` matrix of absolute forecast errors under `cs` inside the fitted state. `.fc.predict` reads only the stored `cs` and never needs the training history; passing `intervals` directly to `.fc.predict` signals `invalid_arg`. Point-only `.fc.forecast` without `level` skips conformity calibration even when a model carries `prediction_intervals`.
 - **Sample-size rules**: at least `2h + 1` observations are required (`eff_nw >= 2`), otherwise `.fc.fit` / `.fc.forecast` signals `invalid_arg`. Series shorter than `n_windows * h + 1` emit a warning and calibrate with `eff_nw` windows.
 - **Two interval methods**:
   - `` `conformal_distribution `` (default): forms the `2 * eff_nw` symmetric paths `(mean - cs; mean + cs)` per horizon and takes empirical linear quantiles at `(100 - level) / 200` and `1 - (100 - level) / 200`.
@@ -165,16 +166,15 @@ Load `qforecast.sf` via `\l sf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``sf:
 - **Conformal-only intervals, no fitted values**: `.sf.window_average` and `.sf.seasonal_window_average`.
   - Both return `0n` forecasts when a series is shorter than the required window (`window_size` or `season_length * window_size`).
   - Neither provides in-sample fitted values; calling `.fc.fitted_values` or `.fc.forecast[..., fitted:1b]` signals `nyi: fitted (<alias>)`.
-  - Pass a `.fc.conformal` specification via `opts`intervals` to compute prediction intervals for these models.
+  - Pass a `.fc.conformal` specification either on the model constructor (`prediction_intervals`) — enabling mixed analytic and conformal models in a single driver call — or globally via driver ``opts`intervals`` (which overrides `prediction_intervals`).
 
 ```q
 \l q/load.q
 \l sf/q/load.q
 t:([] id:24#`s0; ds:2020.01.01+til 24; y:10f+(0.5*til 24)+2f*sin 0.5*til 24);
-ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]);
-res:.fc.forecast[ms; t; 3; `level`fitted!(80 95; 1b)];
 ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
-.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 6]; t; 3; `level`intervals!(80 95; ci)]
+ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(6; ci)]);
+.fc.forecast[ms; t; 3; (enlist `level)!enlist 80 95]
 ```
 
 ## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)

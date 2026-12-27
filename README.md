@@ -127,7 +127,7 @@ res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitt
 
 ## Conformal Prediction Intervals
 
-`.fc.conformal[opts]` configures distribution-free prediction intervals (`conformal_distribution` or `conformal_error`) calibrated from rolling absolute forecast errors at fit time and wired into `.fc.fit`, `.fc.forecast`, and `.fc.cross_validation` through `opts`intervals`:
+`.fc.conformal[opts]` configures distribution-free prediction intervals (`conformal_distribution` or `conformal_error`) calibrated from rolling absolute forecast errors at fit time. Pass a conformal spec either globally via driver ``opts`intervals`` (applies to every model and overrides any model-level setting) or per model via `prediction_intervals` on `.fc.naive`, `.fc.seasonal_naive`, and `.sf.*` constructors (which lets you mix analytic and conformal models in a single `.fc.forecast`, `.fc.fit`/`.fc.predict`, or `.fc.cross_validation` call):
 
 ```q
 t:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+sin til 20);
@@ -135,6 +135,8 @@ ci:.fc.conformal[`n_windows`h`method!(3; 2; `conformal_distribution)];
 fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.predict[fs; 2; (enlist `level)!enlist 80 95]                                     / uses stored cs
 .fc.forecast[enlist .fc.naive[()!()]; t; 2; `level`intervals!(80 95; ci)]            / one-shot conformal
+.fc.forecast[(.fc.naive[()!()]; .fc.naive[`alias`prediction_intervals!(`nv_ci; ci)]);
+  t; 2; (enlist `level)!enlist 80 95]                                                / analytic + conformal together
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci)]
 ```
 
@@ -193,15 +195,15 @@ Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `p
 `qforecast.sf` (`sf/q/load.q` or ``use`qforecast.sf``) provides statsforecast-compatible baseline models implementing the full model contract (per-series and `panel_fit`/`panel_predict`):
 
 - Analytic normal intervals and in-sample fitted values: `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd` (random walk with drift), `.sf.historic_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`.
-- Point forecasts with conformal-only intervals (through `.fc.conformal`) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
+- Point forecasts with conformal-only intervals (via model-level `prediction_intervals` or driver ``opts`intervals``) and no in-sample fitted values: `.sf.window_average`, `.sf.seasonal_window_average`.
 
 ```q
 \l q/load.q
 \l sf/q/load.q
-t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 14 18 20f);
-ms:(.sf.rwd[()!()]; .sf.historic_average[()!()]; .sf.constant[(enlist `constant)!enlist 5f]);
-.fc.forecast[ms; t; 2; `level`fitted!(80 95; 1b)]
-.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; t; 2; ()!()]
+t:([] id:12#`s0; ds:2020.01.01+til 12; y:10f+(1.5*til 12)+sin til 12);
+ci:.fc.conformal[`n_windows`h!(2; 2)];
+ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(4; ci)]);
+.fc.forecast[ms; t; 2; (enlist `level)!enlist 80 95]
 ```
 
 ## Hierarchical Aggregation and Reconciliation (`.hts`)
