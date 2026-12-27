@@ -91,3 +91,22 @@ res:.fc.cross_validation[ms; t; `h`n_windows`step_size`refit`fitted!(2; 3; 2; 2;
 res`cv                      / cross-validation forecasts with cutoff and actual y
 .fc.cv_fitted_values res    / in-sample fitted values across all windows
 ```
+
+## Conformal Prediction Intervals
+
+`.fc.conformal[opts]` configures distribution-free prediction intervals for any model spec, including models with ``intervals:`none`` and models that otherwise compute analytic intervals (which conformal intervals replace when `intervals` is supplied).
+
+- **Calibration at fit time**: pass `intervals` to `.fc.fit` (or `.fc.forecast`). For each series of length `n`, the driver evaluates `eff_nw = min(n_windows, (n - 1) div h)` rolling `h`-step windows ending at the last observation and stores the `eff_nw x h` matrix of absolute forecast errors under `cs` inside the fitted state. `.fc.predict` reads only the stored `cs` and never needs the training history; passing `intervals` directly to `.fc.predict` signals `invalid_arg`.
+- **Sample-size rules**: at least `2h + 1` observations are required (`eff_nw >= 2`), otherwise `.fc.fit` / `.fc.forecast` signals `invalid_arg`. Series shorter than `n_windows * h + 1` emit a warning and calibrate with `eff_nw` windows.
+- **Two interval methods**:
+  - `` `conformal_distribution `` (default): forms the `2 * eff_nw` symmetric paths `(mean - cs; mean + cs)` per horizon and takes empirical linear quantiles at `(100 - level) / 200` and `1 - (100 - level) / 200`.
+  - `` `conformal_error ``: takes the `level / 100` empirical linear quantile of `cs` per horizon and adds/subtracts it around `mean`.
+- **Cross-validation**: pass `intervals` together with `level` to `.fc.cross_validation`. In end-anchored mode each series requires at least `2h + 1 + test_size` observations; each CV window calibrates on its own training slice.
+
+```q
+t:([] id:40#`s0; ds:2020.01.01+til 40; y:20f+(0.25*til 40)+2f*sin 0.5*til 40);
+ci:.fc.conformal[`n_windows`h`method!(3; 3; `conformal_distribution)];
+fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
+.fc.predict[fs; 3; (enlist `level)!enlist 80 95]
+.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(3; 2; enlist 80f; ci)]
+```
