@@ -11,18 +11,25 @@ import json
 import math
 import warnings
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+import coreforecast
+import mlforecast
+import mlforecast.target_transforms as mlf_tt
 import numpy as np
 import pandas as pd
 import pmdarima
 import sktime
 import statsforecast
 import utilsforecast
+import utilsforecast.feature_engineering as uf_fe
 import utilsforecast.preprocessing as uf_pre
 import utilsforecast.processing as uf_proc
+from mlforecast.grouped_array import GroupedArray as MlfGroupedArray
 from pmdarima.model_selection import RollingForecastCV, SlidingWindowForecastCV
+from sklearn.preprocessing import StandardScaler
 from sktime.split import (
     CutoffSplitter,
     ExpandingWindowSplitter,
@@ -1245,8 +1252,525 @@ def gen_conformal() -> dict[str, Any]:
     return data
 
 
+def _local_scaler_fixture(
+    name: str,
+    tfm: Any,
+    df_train: pd.DataFrame,
+    df_upd: pd.DataFrame,
+) -> dict[str, Any]:
+    uids = sorted(df_train["unique_id"].unique().tolist())
+    tr_arrs = [
+        df_train.loc[df_train["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
+        for u in uids
+    ]
+    tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
+    ga_tr = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    ga_out = tfm.fit_transform(ga=ga_tr)
+    ga_inv = tfm.inverse_transform(ga=ga_out)
+
+    upd_arrs = [
+        df_upd.loc[df_upd["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
+        for u in uids
+    ]
+    upd_indptr = np.cumsum([0] + [len(a) for a in upd_arrs]).astype(np.int32)
+    ga_upd_out = tfm.update(ga=MlfGroupedArray(np.concatenate(upd_arrs), upd_indptr))
+
+    stats = tfm.scaler_.stats_
+    return {
+        "name": name,
+        "stats": {
+            u: [_fmt_float(stats[i, 0]), _fmt_float(stats[i, 1])]
+            for i, u in enumerate(uids)
+        },
+        "transformed": [_fmt_float(v) for v in ga_out.data.tolist()],
+        "inverse": [_fmt_float(v) for v in ga_inv.data.tolist()],
+        "updated": [_fmt_float(v) for v in ga_upd_out.data.tolist()],
+    }
+
+
+def _diff_fixture(
+    name: str,
+    lags: list[int],
+    df_train: pd.DataFrame,
+    df_upd: pd.DataFrame,
+    fc_vals: dict[str, list[float]],
+) -> dict[str, Any]:
+    uids = sorted(df_train["unique_id"].unique().tolist())
+    tr_arrs = [
+        df_train.loc[df_train["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
+        for u in uids
+    ]
+    tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
+    ga_tr = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    tfm = mlf_tt.Differences(differences=lags)
+    tfm.store_fitted = True
+    ga_out = tfm.fit_transform(ga=ga_tr)
+    ga_fit_inv = tfm.inverse_transform_fitted(ga=ga_out)
+
+    fc_arrs = [np.asarray(fc_vals[u], dtype=np.float64) for u in uids]
+    fc_indptr = np.cumsum([0] + [len(a) for a in fc_arrs]).astype(np.int32)
+    ga_fc_inv = tfm.inverse_transform(ga=MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr))
+
+    upd_arrs = [
+        df_upd.loc[df_upd["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
+        for u in uids
+    ]
+    upd_indptr = np.cumsum([0] + [len(a) for a in upd_arrs]).astype(np.int32)
+    ga_upd = tfm.update(ga=MlfGroupedArray(np.concatenate(upd_arrs), upd_indptr))
+    ga_fc_inv_after = tfm.inverse_transform(
+        ga=MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr)
+    )
+    return {
+        "name": name,
+        "lags": lags,
+        "transformed": [_fmt_float(v) for v in ga_out.data.tolist()],
+        "inverse_fitted": [_fmt_float(v) for v in ga_fit_inv.data.tolist()],
+        "forecast_in": fc_vals,
+        "forecast_inverse": [_fmt_float(v) for v in ga_fc_inv.data.tolist()],
+        "updated": [_fmt_float(v) for v in ga_upd.data.tolist()],
+        "forecast_inverse_after_update": [
+            _fmt_float(v) for v in ga_fc_inv_after.data.tolist()
+        ],
+    }
+
+
+def _gen_local_transforms_section() -> dict[str, Any]:
+    rows_tr: list[dict[str, Any]] = []
+    rows_upd: list[dict[str, Any]] = []
+    series_tr = {
+        "s0": [10.0, 13.0, 15.0, 20.0, 22.0, 27.0, 31.0, 38.0, 41.0, 46.0, 52.0, 60.0],
+        "s1": [5.0, 8.0, 12.0, 15.0, 21.0, 24.0, 30.0, 33.0, 40.0],
+        "s2": [7.5, 7.5, 7.5, 7.5, 7.5, 7.5],
+        "s3": [1.0, 2.0, 2.0, 2.0, 100.0],
+    }
+    series_upd = {
+        "s0": [64.0, 70.0],
+        "s1": [44.0, 49.0],
+        "s2": [7.5, 9.5],
+        "s3": [50.0, 2.0],
+    }
+    for uid, vals in series_tr.items():
+        dates = pd.date_range(start="2020-01-01", periods=len(vals) + 2, freq="D")
+        for i, v in enumerate(vals):
+            rows_tr.append({"unique_id": uid, "ds": dates[i], "y": v})
+        for j, v in enumerate(series_upd[uid]):
+            rows_upd.append({"unique_id": uid, "ds": dates[len(vals) + j], "y": v})
+    df_tr = pd.DataFrame(rows_tr)
+    df_upd = pd.DataFrame(rows_upd)
+
+    scalers = [
+        _local_scaler_fixture("standard", mlf_tt.LocalStandardScaler(), df_tr, df_upd),
+        _local_scaler_fixture("minmax", mlf_tt.LocalMinMaxScaler(), df_tr, df_upd),
+        _local_scaler_fixture("robust_iqr", mlf_tt.LocalRobustScaler(scale="iqr"), df_tr, df_upd),
+        _local_scaler_fixture("robust_mad", mlf_tt.LocalRobustScaler(scale="mad"), df_tr, df_upd),
+    ]
+
+    df_diff_tr = df_tr[df_tr["unique_id"].isin(["s0", "s1"])].reset_index(drop=True)
+    df_diff_upd = df_upd[df_upd["unique_id"].isin(["s0", "s1"])].reset_index(drop=True)
+    fc_vals = {
+        "s0": [1.0, 2.0, 0.5, -1.0, 3.0, 0.0],
+        "s1": [2.0, 1.0, 0.0, -0.5, 1.5, 0.5],
+    }
+    diffs = [
+        _diff_fixture("diff_1", [1], df_diff_tr, df_diff_upd, fc_vals),
+        _diff_fixture("diff_1_4", [1, 4], df_diff_tr, df_diff_upd, fc_vals),
+    ]
+
+    # Compound: Differences([1, 4]) followed by LocalStandardScaler()
+    uids_d = ["s0", "s1"]
+    tr_arrs = [
+        df_diff_tr.loc[df_diff_tr["unique_id"] == u, "y"].to_numpy(dtype=np.float64)
+        for u in uids_d
+    ]
+    tr_indptr = np.cumsum([0] + [len(a) for a in tr_arrs]).astype(np.int32)
+    ga_c = MlfGroupedArray(np.concatenate(tr_arrs), tr_indptr)
+    t_diff = mlf_tt.Differences(differences=[1, 4])
+    t_std = mlf_tt.LocalStandardScaler()
+    ga_c1 = t_diff.fit_transform(ga=ga_c)
+    ga_c2 = t_std.fit_transform(ga=ga_c1)
+    fc_arrs = [np.asarray(fc_vals[u], dtype=np.float64) for u in uids_d]
+    fc_indptr = np.cumsum([0] + [len(a) for a in fc_arrs]).astype(np.int32)
+    ga_fc = MlfGroupedArray(np.concatenate(fc_arrs), fc_indptr)
+    ga_fc_inv = t_diff.inverse_transform(ga=t_std.inverse_transform(ga=ga_fc))
+
+    return {
+        "kind": "date",
+        "train": _serialize_table(df_tr, "date"),
+        "update": _serialize_table(df_upd, "date"),
+        "diff_train": _serialize_table(df_diff_tr, "date"),
+        "diff_update": _serialize_table(df_diff_upd, "date"),
+        "scalers": scalers,
+        "diffs": diffs,
+        "compound_diff_standard": {
+            "lags": [1, 4],
+            "transformed": [_fmt_float(v) for v in ga_c2.data.tolist()],
+            "forecast_in": fc_vals,
+            "forecast_inverse": [_fmt_float(v) for v in ga_fc_inv.data.tolist()],
+        },
+    }
+
+
+def _gen_global_transform_section() -> dict[str, Any]:
+    series_tr = {
+        "g0": [1.0, 2.0, 3.0, 4.0, 5.0],
+        "g1": [10.0, 20.0, 30.0, 40.0],
+        "g2": [1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0],
+    }
+    series_upd = {
+        "g0": [6.0, 7.0],
+        "g1": [50.0, 60.0],
+        "g2": [7000.0, 8000.0],
+    }
+    rows_tr: list[dict[str, Any]] = []
+    rows_upd: list[dict[str, Any]] = []
+    for uid, vals in series_tr.items():
+        dates = pd.date_range(start="2020-01-01", periods=len(vals) + 2, freq="D")
+        for i, v in enumerate(vals):
+            rows_tr.append({"unique_id": uid, "ds": dates[i], "y": v})
+        for j, v in enumerate(series_upd[uid]):
+            rows_upd.append({"unique_id": uid, "ds": dates[len(vals) + j], "y": v})
+    df_tr = pd.DataFrame(rows_tr)
+    df_upd = pd.DataFrame(rows_upd)
+
+    gst = mlf_tt.GlobalSklearnTransformer(transformer=StandardScaler())
+    gst.set_column_names(id_col="unique_id", time_col="ds", target_col="y")
+    df_tr_out = gst.fit_transform(df=df_tr)
+    df_upd_out = gst.update(df=df_upd)
+
+    df_fc = pd.DataFrame(
+        {
+            "unique_id": ["g0", "g0", "g1", "g1", "g2", "g2"],
+            "ds": pd.to_datetime(
+                [
+                    "2020-01-06",
+                    "2020-01-07",
+                    "2020-01-05",
+                    "2020-01-06",
+                    "2020-01-07",
+                    "2020-01-08",
+                ]
+            ),
+            "m1": [-0.5, -0.4, 0.0, 0.1, 1.5, 2.0],
+            "m2": [-0.6, -0.3, -0.1, 0.2, 1.2, 1.8],
+        }
+    )
+    df_fc_inv = gst.inverse_transform(df=df_fc)
+
+    return {
+        "kind": "date",
+        "train": _serialize_table(df_tr, "date"),
+        "update": _serialize_table(df_upd, "date"),
+        "pooled_mean": _fmt_float(gst.transformer_.mean_[0]),
+        "pooled_scale": _fmt_float(gst.transformer_.scale_[0]),
+        "transformed": _serialize_table(df_tr_out, "date"),
+        "updated": _serialize_table(df_upd_out, "date"),
+        "forecast_in": _serialize_any_df(df_fc, "date"),
+        "forecast_inverse": _serialize_any_df(df_fc_inv, "date"),
+    }
+
+
+def _gen_features_section() -> dict[str, Any]:
+    # 1. Ragged daily panel (lengths 5 and 3)
+    df_rag = pd.DataFrame(
+        {
+            "unique_id": ["a"] * 5 + ["b"] * 3,
+            "ds": list(pd.date_range(start="2020-01-01", periods=5, freq="D"))
+            + list(pd.date_range(start="2020-01-03", periods=3, freq="D")),
+            "y": [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0, 30.0],
+            "x1": [100.0, 101.0, 102.0, 103.0, 104.0, 200.0, 201.0, 202.0],
+            "x2": [1.5, 2.5, 3.5, 4.5, 5.5, 10.5, 11.5, 12.5],
+        }
+    )
+    df_unsorted = df_rag.iloc[[5, 2, 0, 7, 1, 6, 4, 3]].reset_index(drop=True)
+
+    f_tr, f_fut = uf_fe.fourier(
+        df=df_rag, freq="D", season_length=7, k=2, h=2, id_col="unique_id", time_col="ds"
+    )
+    f_tr0, _ = uf_fe.fourier(
+        df=df_rag, freq="D", season_length=7, k=2, h=0, id_col="unique_id", time_col="ds"
+    )
+    f_un_tr, f_un_fut = uf_fe.fourier(
+        df=df_unsorted, freq="D", season_length=7, k=2, h=2, id_col="unique_id", time_col="ds"
+    )
+
+    # 144-row + 50-row panel for float32 intermediate precision check
+    df_144 = pd.DataFrame(
+        {
+            "unique_id": ["s0"] * 144 + ["s1"] * 50,
+            "ds": list(pd.date_range(start="2020-01-01", periods=144, freq="D"))
+            + list(pd.date_range(start="2020-02-01", periods=50, freq="D")),
+            "y": [float(i) for i in range(194)],
+        }
+    )
+    f144_tr, f144_fut = uf_fe.fourier(
+        df=df_144, freq="D", season_length=12, k=3, h=12, id_col="unique_id", time_col="ds"
+    )
+
+    # Integer-indexed panel for fourier + future_exog_to_historic
+    df_int = pd.DataFrame(
+        {
+            "unique_id": ["i0"] * 5 + ["i1"] * 3,
+            "ds": [10, 12, 14, 16, 18, 12, 14, 16],
+            "y": [1.0, 2.0, 3.0, 4.0, 5.0, 8.0, 9.0, 10.0],
+            "x1": [11.0, 12.0, 13.0, 14.0, 15.0, 21.0, 22.0, 23.0],
+        }
+    )
+    fi_tr, fi_fut = uf_fe.fourier(
+        df=df_int, freq=2, season_length=4, k=2, h=3, id_col="unique_id", time_col="ds"
+    )
+    fe_int_tr, fe_int_fut = uf_fe.future_exog_to_historic(
+        df=df_int, freq=2, features=["x1"], h=2, id_col="unique_id", time_col="ds"
+    )
+
+    # Trend
+    t_tr, t_fut = uf_fe.trend(
+        df=df_rag, freq="D", h=2, id_col="unique_id", time_col="ds"
+    )
+    t_tr0, _ = uf_fe.trend(
+        df=df_rag, freq="D", h=0, id_col="unique_id", time_col="ds"
+    )
+    t_un_tr, t_un_fut = uf_fe.trend(
+        df=df_unsorted, freq="D", h=2, id_col="unique_id", time_col="ds"
+    )
+
+    # Time features: tricky timestamps (leap year, ISO week boundaries, hourly)
+    df_ts = pd.DataFrame(
+        {
+            "unique_id": ["a"] * 6,
+            "ds": pd.to_datetime(
+                [
+                    "2019-12-30 00:00:00",
+                    "2020-01-01 06:30:15",
+                    "2020-02-29 12:00:00",
+                    "2020-03-31 18:45:30",
+                    "2020-12-31 23:59:59",
+                    "2021-01-01 01:02:03",
+                ]
+            ),
+            "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        }
+    )
+    ts_feat_names = [
+        "year",
+        "month",
+        "day",
+        "dayofweek",
+        "weekday",
+        "dayofyear",
+        "quarter",
+        "week",
+        "hour",
+        "minute",
+        "second",
+    ]
+    tf_ts_tr, tf_ts_fut = uf_fe.time_features(
+        df=df_ts,
+        freq="h",
+        features=ts_feat_names,
+        h=3,
+        id_col="unique_id",
+        time_col="ds",
+    )
+
+    date_feat_names = ["year", "month", "day", "dayofweek", "dayofyear", "quarter", "week"]
+    tf_d_tr, tf_d_fut = uf_fe.time_features(
+        df=df_rag,
+        freq="D",
+        features=date_feat_names,
+        h=2,
+        id_col="unique_id",
+        time_col="ds",
+    )
+
+    # future_exog_to_historic: daily (with gap in b) and monthly month-end
+    df_gap = pd.DataFrame(
+        {
+            "unique_id": ["a"] * 5 + ["b"] * 3,
+            "ds": [
+                *pd.date_range(start="2020-01-01", periods=5, freq="D"),
+                pd.Timestamp("2020-01-01"),
+                pd.Timestamp("2020-01-02"),
+                pd.Timestamp("2020-01-04"),
+            ],
+            "y": [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0, 40.0],
+            "x1": [100.0, 101.0, 102.0, 103.0, 104.0, 200.0, 201.0, 203.0],
+            "x2": [1.5, 2.5, 3.5, 4.5, 5.5, 10.5, 11.5, 13.5],
+        }
+    )
+    fe_d_tr, fe_d_fut = uf_fe.future_exog_to_historic(
+        df=df_gap, freq="D", features=["x1", "x2"], h=2, id_col="unique_id", time_col="ds"
+    )
+    df_me = pd.DataFrame(
+        {
+            "unique_id": ["m0"] * 4,
+            "ds": pd.date_range(start="2020-01-31", periods=4, freq="ME"),
+            "y": [10.0, 20.0, 30.0, 40.0],
+            "x1": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    fe_me_tr, fe_me_fut = uf_fe.future_exog_to_historic(
+        df=df_me, freq="ME", features=["x1"], h=2, id_col="unique_id", time_col="ds"
+    )
+
+    # pipeline (utilsforecast.feature_engineering.pipeline -> .fc.features)
+    pipe_steps = [
+        partial(uf_fe.future_exog_to_historic, features=["x1"]),
+        partial(uf_fe.fourier, season_length=7, k=2),
+        uf_fe.trend,
+        partial(uf_fe.time_features, features=["dayofweek", "month"]),
+    ]
+    p_tr, p_fut = uf_fe.pipeline(
+        df=df_rag, features=pipe_steps, freq="D", h=2, id_col="unique_id", time_col="ds"
+    )
+    p_tr0, _ = uf_fe.pipeline(
+        df=df_rag,
+        features=[
+            partial(uf_fe.fourier, season_length=7, k=1),
+            uf_fe.trend,
+            partial(uf_fe.time_features, features=["dayofweek"]),
+        ],
+        freq="D",
+        h=0,
+        id_col="unique_id",
+        time_col="ds",
+    )
+
+    return {
+        "ragged_daily": {
+            "kind": "date",
+            "q_freq": "1D00:00:00",
+            "input": _serialize_table(df_rag, "date", extra_cols=["x1", "x2"]),
+            "unsorted_input": _serialize_table(df_unsorted, "date", extra_cols=["x1", "x2"]),
+            "fourier_h2": {
+                "season_length": 7,
+                "k": 2,
+                "h": 2,
+                "df": _serialize_any_df(f_tr, "date"),
+                "future": _serialize_any_df(f_fut, "date"),
+            },
+            "fourier_h0": {
+                "season_length": 7,
+                "k": 2,
+                "h": 0,
+                "df": _serialize_any_df(f_tr0, "date"),
+            },
+            "fourier_unsorted_h2": {
+                "season_length": 7,
+                "k": 2,
+                "h": 2,
+                "df": _serialize_any_df(f_un_tr, "date"),
+                "future": _serialize_any_df(f_un_fut, "date"),
+            },
+            "trend_h2": {
+                "h": 2,
+                "df": _serialize_any_df(t_tr, "date"),
+                "future": _serialize_any_df(t_fut, "date"),
+            },
+            "trend_h0": {
+                "h": 0,
+                "df": _serialize_any_df(t_tr0, "date"),
+            },
+            "trend_unsorted_h2": {
+                "h": 2,
+                "df": _serialize_any_df(t_un_tr, "date"),
+                "future": _serialize_any_df(t_un_fut, "date"),
+            },
+            "time_features_date_h2": {
+                "features": date_feat_names,
+                "h": 2,
+                "df": _serialize_any_df(tf_d_tr, "date"),
+                "future": _serialize_any_df(tf_d_fut, "date"),
+            },
+            "pipeline_h2": {
+                "h": 2,
+                "df": _serialize_any_df(p_tr, "date"),
+                "future": _serialize_any_df(p_fut, "date"),
+            },
+            "pipeline_h0": {
+                "h": 0,
+                "df": _serialize_any_df(p_tr0, "date"),
+            },
+        },
+        "fourier_144": {
+            "kind": "date",
+            "q_freq": "1D00:00:00",
+            "season_length": 12,
+            "k": 3,
+            "h": 12,
+            "input": _serialize_table(df_144, "date"),
+            "df": _serialize_any_df(f144_tr, "date"),
+            "future": _serialize_any_df(f144_fut, "date"),
+        },
+        "integer": {
+            "kind": "int",
+            "q_freq": 2,
+            "input": _serialize_table(df_int, "int", extra_cols=["x1"]),
+            "fourier_h3": {
+                "season_length": 4,
+                "k": 2,
+                "h": 3,
+                "df": _serialize_any_df(fi_tr, "int"),
+                "future": _serialize_any_df(fi_fut, "int"),
+            },
+            "future_exog_h2": {
+                "features": ["x1"],
+                "h": 2,
+                "df": _serialize_any_df(fe_int_tr, "int"),
+                "future": _serialize_any_df(fe_int_fut, "int"),
+            },
+        },
+        "time_features_ts": {
+            "kind": "timestamp",
+            "q_freq": "0D01:00:00",
+            "features": ts_feat_names,
+            "h": 3,
+            "input": _serialize_table(df_ts, "timestamp"),
+            "df": _serialize_any_df(tf_ts_tr, "timestamp"),
+            "future": _serialize_any_df(tf_ts_fut, "timestamp"),
+        },
+        "future_exog_gap": {
+            "kind": "date",
+            "q_freq": "1D00:00:00",
+            "features": ["x1", "x2"],
+            "h": 2,
+            "input": _serialize_table(df_gap, "date", extra_cols=["x1", "x2"]),
+            "df": _serialize_any_df(fe_d_tr, "date"),
+            "future": _serialize_any_df(fe_d_fut, "date"),
+        },
+        "future_exog_month_end": {
+            "kind": "date",
+            "q_freq": "month",
+            "features": ["x1"],
+            "h": 2,
+            "input": _serialize_table(df_me, "date", extra_cols=["x1"]),
+            "df": _serialize_any_df(fe_me_tr, "date"),
+            "future": _serialize_any_df(fe_me_fut, "date"),
+        },
+    }
+
+
+def gen_transform() -> dict[str, Any]:
+    """Generate reference fixtures for Wave C7a (transforms, pipeline, features)."""
+    data = {
+        "utilsforecast_version": utilsforecast.__version__,
+        "mlforecast_version": mlforecast.__version__,
+        "coreforecast_version": coreforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "local_transforms": _gen_local_transforms_section(),
+        "global_transform": _gen_global_transform_section(),
+        "features": _gen_features_section(),
+    }
+    out_path = OUT_DIR / "transform.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
     gen_driver()
     gen_cv()
     gen_conformal()
+    gen_transform()

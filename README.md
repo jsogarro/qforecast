@@ -6,7 +6,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 
 | Namespace | Entry | Surface |
 |-----------|-------|---------|
-| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal` |
+| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 
@@ -114,6 +114,18 @@ fs:.fc.fit[enlist .fc.naive[()!()]; t; (enlist `intervals)!enlist ci];
 .fc.predict[fs; 2; (enlist `level)!enlist 80 95]                                     / uses stored cs
 .fc.forecast[enlist .fc.naive[()!()]; t; 2; `level`intervals!(80 95; ci)]            / one-shot conformal
 .fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci)]
+```
+
+## Target Transforms, Pipeline, and Exogenous Features
+
+Invertible local transforms (`.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`) and pooled global transforms (`.fc.global`) can be applied standalone (`.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`) or wrapped around any model spec with `.fc.pipeline[steps;model]`. Exogenous features (`.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`) produce aligned `` `df`future `` tables:
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 15 19 24 30f; x1:1 2 3 4 5 6f);
+m:.fc.pipeline[enlist .fc.diff 1; .fc.naive[(enlist `alias)!enlist `diff_naive]];
+(.fc.forecast[enlist m; t; 3; ()!()])`diff_naive         / 36 42 48f
+fe:.fc.features[t; (.fc.trend[; 1D00:00:00;]; .fc.fourier[; 1D00:00:00; 7; 1;]; .fc.time_features[; 1D00:00:00; `dayofweek`month;]); 2];
+cols fe`future                                            / `id`ds`trend`sin1_7`cos1_7`dayofweek`month
 ```
 
 ## Baselines and Analytic Intervals (`.sf`)
