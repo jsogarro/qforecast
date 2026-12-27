@@ -941,3 +941,288 @@ r:.hts.aggregate[t; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`
 .hts.is_strictly_hierarchical[r`S; r`tags]
 / -> 0b
 ```
+
+## Lags and Lag Transforms (`.mlf`)
+
+All functions below live in the `.mlf` namespace loaded by `mlf/q/load.q` (after `q/load.q`) or ``use`qforecast.mlf``.
+Transform constructors return specification dictionaries consumed by `.mlf._apply_lag_tfm[spec;lag;ctx]` (batch over a series history, returning `` `values`state`name ``) and `.mlf._update_lag_tfm[spec;state;ynew;fctx]` (single-step incremental evaluation and state advance, returning `` `value`state ``). Rolling and seasonal rolling transforms accept optional `` `min_samples `` in `opts` (default `window`, capped at `window`; standard deviation always requires at least 2 observations with sample degrees of freedom `ddof=1`).
+
+### `.mlf.lag[opts]`
+
+Constructs a plain lag specification (`` `lag ``).
+
+- **Arguments**: `opts` (`::` via `.mlf.lag[]` or empty dictionary `()!()`).
+- **Returns**: specification dictionary `` (enlist `kind)!enlist `lag ``.
+- **Errors**: `invalid_arg` on unknown keys or non-dictionary `opts`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.lag[]; 2; (enlist `y)!enlist 10 20 30 40f])`values
+/ -> 0n 0n 10 20f
+```
+
+### `.mlf.rolling_mean[window;opts]`
+
+Constructs a rolling mean lag transform over `window` lagged observations (backed by native `mavg`).
+
+- **Arguments**: `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist 10 20 30 40 50f])`values
+/ -> 0n 0n 0n 20 30f
+```
+
+### `.mlf.rolling_std[window;opts]`
+
+Constructs a rolling sample standard deviation (`ddof=1`) lag transform over `window` lagged observations (backed by native `mdev` with Bessel correction).
+
+- **Arguments**: `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`window_size`min_samples ``. Produces `0n` whenever fewer than `max(2, min(min_samples, window))` samples are available.
+- **Errors**: `invalid_arg` on non-positive `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist 10 10 10 10 10f])`values
+/ -> 0n 0n 0n 0 0f
+```
+
+### `.mlf.rolling_min[window;opts]`
+
+Constructs a rolling minimum lag transform over `window` lagged observations (backed by native `mmin`).
+
+- **Arguments**: `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.rolling_min[3; ()!()]; 1; (enlist `y)!enlist 30 10 20 40 5f])`values
+/ -> 0n 0n 0n 10 10f
+```
+
+### `.mlf.rolling_max[window;opts]`
+
+Constructs a rolling maximum lag transform over `window` lagged observations (backed by native `mmax`).
+
+- **Arguments**: `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.rolling_max[3; ()!()]; 1; (enlist `y)!enlist 30 10 20 40 5f])`values
+/ -> 0n 0n 0n 30 40f
+```
+
+### `.mlf.rolling_quantile[p;window;opts]`
+
+Constructs a rolling empirical quantile lag transform (type-7 linear interpolation matching `numpy.quantile`) using a sorted sliding window (`O(n*w)` per series).
+
+- **Arguments**: `p` (numeric scalar in `[0, 1]`), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`p`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on `p` outside `[0, 1]`, non-positive `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.rolling_quantile[0.5; 3; ()!()]; 1; (enlist `y)!enlist 30 10 20 40 5f])`values
+/ -> 0n 0n 0n 20 20f
+```
+
+### `.mlf.seasonal_rolling_mean[season_length;window;opts]`
+
+Constructs a seasonal rolling mean over `window` values spaced `season_length` steps apart.
+
+- **Arguments**: `season_length` (positive integer), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`season_length`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `season_length` or `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.seasonal_rolling_mean[2; 2; ()!()]; 1; (enlist `y)!enlist 10 20 30 40 50f])`values
+/ -> 0n 0n 0n 20 30f
+```
+
+### `.mlf.seasonal_rolling_std[season_length;window;opts]`
+
+Constructs a seasonal rolling sample standard deviation (`ddof=1`) over `window` seasonal values spaced `season_length` steps apart.
+
+- **Arguments**: `season_length` (positive integer), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`season_length`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `season_length` or `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.seasonal_rolling_std[2; 2; ()!()]; 1; (enlist `y)!enlist 5 5 5 5 5f])`values
+/ -> 0n 0n 0n 0 0f
+```
+
+### `.mlf.seasonal_rolling_min[season_length;window;opts]`
+
+Constructs a seasonal rolling minimum over `window` seasonal values spaced `season_length` steps apart.
+
+- **Arguments**: `season_length` (positive integer), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`season_length`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `season_length` or `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.seasonal_rolling_min[2; 2; ()!()]; 1; (enlist `y)!enlist 30 40 10 20 50f])`values
+/ -> 0n 0n 0n 10 20f
+```
+
+### `.mlf.seasonal_rolling_max[season_length;window;opts]`
+
+Constructs a seasonal rolling maximum over `window` seasonal values spaced `season_length` steps apart.
+
+- **Arguments**: `season_length` (positive integer), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`season_length`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on non-positive `season_length` or `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.seasonal_rolling_max[2; 2; ()!()]; 1; (enlist `y)!enlist 30 40 10 20 50f])`values
+/ -> 0n 0n 0n 30 40f
+```
+
+### `.mlf.seasonal_rolling_quantile[p;season_length;window;opts]`
+
+Constructs a seasonal rolling empirical quantile over `window` seasonal values spaced `season_length` steps apart.
+
+- **Arguments**: `p` (numeric scalar in `[0, 1]`), `season_length` (positive integer), `window` (positive integer), `opts` (dictionary accepting optional positive integer `min_samples`).
+- **Returns**: specification dictionary with `` `kind`p`season_length`window_size`min_samples ``.
+- **Errors**: `invalid_arg` on `p` outside `[0, 1]`, non-positive `season_length` or `window`, invalid `min_samples`, or unknown `opts` keys.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.seasonal_rolling_quantile[0.5; 2; 2; ()!()]; 1; (enlist `y)!enlist 10 20 30 40 50f])`values
+/ -> 0n 0n 0n 20 30f
+```
+
+### `.mlf.expanding_mean[opts]`
+
+Constructs an expanding mean lag transform (backed by native `avgs`).
+
+- **Arguments**: `opts` (`::` via `.mlf.expanding_mean[]` or `()!()`).
+- **Returns**: specification dictionary `` (enlist `kind)!enlist `expanding_mean ``.
+- **Errors**: `invalid_arg` on unknown keys or non-dictionary `opts`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 1; (enlist `y)!enlist 10 20 30 40f])`values
+/ -> 0n 10 15 20f
+```
+
+### `.mlf.expanding_std[opts]`
+
+Constructs an expanding sample standard deviation (`ddof=1`) lag transform using Welford's online algorithm in both batch and update forms.
+
+- **Arguments**: `opts` (`::` via `.mlf.expanding_std[]` or `()!()`).
+- **Returns**: specification dictionary `` (enlist `kind)!enlist `expanding_std ``. Returns `0n` until at least 2 lagged observations exist.
+- **Errors**: `invalid_arg` on unknown keys or non-dictionary `opts`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; (enlist `y)!enlist 5 5 5 5f])`values
+/ -> 0n 0n 0 0f
+```
+
+### `.mlf.expanding_min[opts]`
+
+Constructs an expanding minimum lag transform (backed by native `mins`).
+
+- **Arguments**: `opts` (`::` via `.mlf.expanding_min[]` or `()!()`).
+- **Returns**: specification dictionary `` (enlist `kind)!enlist `expanding_min ``.
+- **Errors**: `invalid_arg` on unknown keys or non-dictionary `opts`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.expanding_min[]; 1; (enlist `y)!enlist 20 10 30 5f])`values
+/ -> 0n 20 10 10f
+```
+
+### `.mlf.expanding_max[opts]`
+
+Constructs an expanding maximum lag transform (backed by native `maxs`).
+
+- **Arguments**: `opts` (`::` via `.mlf.expanding_max[]` or `()!()`).
+- **Returns**: specification dictionary `` (enlist `kind)!enlist `expanding_max ``.
+- **Errors**: `invalid_arg` on unknown keys or non-dictionary `opts`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.expanding_max[]; 1; (enlist `y)!enlist 20 10 30 5f])`values
+/ -> 0n 20 20 30f
+```
+
+### `.mlf.expanding_quantile[p]`
+
+Constructs an expanding empirical quantile lag transform (type-7 linear interpolation matching `numpy.quantile`).
+
+- **Arguments**: `p` (numeric scalar in `[0, 1]`).
+- **Returns**: specification dictionary `` `kind`p!(`expanding_quantile; `float$p) ``.
+- **Errors**: `invalid_arg` on non-numeric `p` or `p` outside `[0, 1]`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.expanding_quantile 0.5; 1; (enlist `y)!enlist 10 30 20 40f])`values
+/ -> 0n 10 20 20f
+```
+
+### `.mlf.ewm[alpha]`
+
+Constructs an exponentially weighted mean lag transform (backed by native `ema`).
+
+- **Arguments**: `alpha` (numeric scalar in `[0, 1]`).
+- **Returns**: specification dictionary `` `kind`alpha!(`ewm; `float$alpha) ``.
+- **Errors**: `invalid_arg` on non-numeric `alpha` or `alpha` outside `[0, 1]`.
+
+```q
+(.mlf._apply_lag_tfm[.mlf.ewm 0.5; 1; (enlist `y)!enlist 10 20 30 40f])`values
+/ -> 0n 10 15 22.5f
+```
+
+### `.mlf.offset[spec;n]`
+
+Shifts the effective lag of `spec` by `n` steps (`effective_lag = lag + n`).
+
+- **Arguments**: `spec` (valid lag-transform specification dictionary), `n` (integer).
+- **Returns**: specification dictionary `` `kind`tfm`n!(`offset; spec; `long$n) ``.
+- **Errors**: `invalid_arg` on invalid `spec` or non-integer `n`; `.mlf.feature_name` and `.mlf._apply_lag_tfm` also signal `invalid_arg` if `lag + n < 1`.
+
+```q
+r:.mlf._apply_lag_tfm[.mlf.offset[.mlf.rolling_mean[2; ()!()]; 2]; 1; (enlist `y)!enlist 10 20 30 40 50f];
+(r`name; r`values)
+/ -> (`rolling_mean_lag3_window_size2; 0n 0n 0n 0n 15f)
+```
+
+### `.mlf.combine[spec1;spec2;op]`
+
+Combines the outputs of two lag transforms elementwise using binary operator `op`.
+
+- **Arguments**:
+  - `spec1`, `spec2`: valid lag-transform specification dictionaries
+  - `op`: symbol from `` `add`sub`mul`truediv ``, native binary operator (`+`, `-`, `*`, `%`), or a custom binary callable `{[a;b] ...}`
+- **Returns**: specification dictionary `` `kind`tfm1`tfm2`op`op_name ``.
+- **Errors**: `invalid_arg` on invalid specs or unsupported/non-callable `op`.
+
+```q
+sp:.mlf.combine[.mlf.rolling_max[3; ()!()]; .mlf.rolling_min[3; ()!()]; `sub];
+(.mlf._apply_lag_tfm[sp; 1; (enlist `y)!enlist 10 30 20 50 40f])`values
+/ -> 0n 0n 0n 20 30f
+```
+
+### `.mlf.lookup_lag[partition_by]`
+
+Constructs a partitioned occurrence-lookup lag transform matching `mlforecast.lag_transforms.LookupLag`. Within each series, returns the target observed `lag` occurrences earlier in the same `partition_by` bucket (`0n` for unseen buckets or buckets with fewer than `lag` prior occurrences).
+
+- **Arguments**: `partition_by` — non-empty symbol atom, non-empty symbol list, or single-key dictionary `` (enlist `partition_by)!enlist cols `` (deduplicated preserving order).
+- **Returns**: specification dictionary `` `kind`partition_by!(`lookup_lag; cols) ``.
+- **Errors**: `invalid_arg` if `partition_by` is omitted, empty, null, or malformed. At batch/update time, missing partition columns in `ctx` or `fctx` signal `invalid_arg`.
+
+```q
+ctx:`y`X!(10 20 30 40f; (enlist `p)!enlist `A`B`A`B);
+b:.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; ctx];
+u:.mlf._update_lag_tfm[.mlf.lookup_lag `p; b`state; 50f; (enlist `X)!enlist (enlist `p)!enlist `A];
+(b`values; u`value)
+/ -> (0n 0n 10 20f; 30f)
+```
+
+### `.mlf.feature_name[spec;lag]`
+
+Returns the canonical `mlforecast` feature column symbol for `spec` evaluated at `lag`.
+
+- **Arguments**: `spec` (valid lag-transform spec dictionary), `lag` (positive integer).
+- **Returns**: symbol atom matching `mlforecast` naming (for example `` `rolling_mean_lag7_window_size28 `` or `` `partby_p1__p2_lookup_lag1 ``).
+- **Errors**: `invalid_arg` on invalid `spec`, non-positive `lag`, or `Offset` with `lag + n < 1`.
+
+```q
+.mlf.feature_name[.mlf.rolling_mean[7; ()!()]; 1]
+/ -> `rolling_mean_lag1_window_size7
+```

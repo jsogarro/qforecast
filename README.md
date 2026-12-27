@@ -10,6 +10,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical` |
+| `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name` |
 
 ## Installation
 
@@ -33,6 +34,7 @@ export QPATH="$HOME/q/mod"
 fc:use`qforecast
 sf:use`qforecast.sf
 hts:use`qforecast.hts
+mlf:use`qforecast.mlf
 ```
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
@@ -44,6 +46,7 @@ Vendor the repository (for example as a git submodule) alongside `qstats`:
 \l lib/qforecast/q/load.q
 \l lib/qforecast/sf/q/load.q
 \l lib/qforecast/hts/q/load.q
+\l lib/qforecast/mlf/q/load.q
 ```
 
 Set `QSTATS_QUIET=1` in the environment to suppress the `qstats` load banner when loading via `src/load.q`.
@@ -198,6 +201,25 @@ r`tags                                             / level name -> sorted series
 .hts.smatrix r`S                                   / dense 7 x 4 float 0/1 summing matrix
 .hts.from_dense[.hts.smatrix r`S; (r`S)`ids]       / round-trip back to S
 .hts.is_strictly_hierarchical[r`S; r`tags]         / 1b
+```
+
+## Lag Transforms (`.mlf`)
+
+`qforecast.mlf` (`mlf/q/load.q` or ``use`qforecast.mlf``) implements plain lags (`.mlf.lag`) and all 19 `mlforecast` lag transforms in batch (`.mlf._apply_lag_tfm`) and single-step incremental update (`.mlf._update_lag_tfm`) form with exact `mlforecast` feature names (`.mlf.feature_name`):
+
+- Rolling: `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`
+- Seasonal rolling: `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`
+- Expanding & EWM: `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`
+- Compositions & lookup: `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`
+
+```q
+\l mlf/q/load.q
+ctx:`y`X!(10 20 30 40 50f; (enlist `p)!enlist `A`B`A`B`A);
+sp:.mlf.combine[.mlf.rolling_max[3; ()!()]; .mlf.rolling_min[3; ()!()]; `sub];
+r:.mlf._apply_lag_tfm[sp; 1; ctx];
+r`values                                           / 0n 0n 0n 20 20f
+(.mlf._update_lag_tfm[sp; r`state; 60f; ()!()])`value  / 20f
+(.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; ctx])`values  / 0n 0n 10 20 30f
 ```
 
 ## Dependency Checks and Capability Registry

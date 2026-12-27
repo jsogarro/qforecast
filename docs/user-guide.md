@@ -225,3 +225,30 @@ Run `benchmarks/run.q` (kdb+ 4.1 or PeachQ) and `benchmarks/run.py` (Python `sta
 - `panel_fit` / `panel_predict` avoids allocating `N` per-series dictionaries and scales cleanly to `N = 100,000` series.
 - Per-series fitted dictionaries hit a higher memory footprint around `N = 100,000` (use `panel_fit` or chunk over `id_range` slices on disk when memory is constrained).
 - For `ema`-based recursions, per-series unpadded `ema` under chunked `peach` is faster than transposing into `.fc._ema_panel` (around 3–10x faster at `N = 1,000..10,000`), so `ema`-based models default to per-series unpadded `ema`.
+
+## Lags and Lag Transforms (`qforecast.mlf`)
+
+Load `qforecast.mlf` via `\l mlf/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``mlf:use`qforecast.mlf`` on PeachQ/KDB-X (which automatically loads `qforecast` core).
+
+`qforecast.mlf` provides plain lags (`.mlf.lag`) and all 19 `mlforecast` lag transforms in both batch form (`.mlf._apply_lag_tfm[spec;lag;ctx]`, returning `` `values`state`name ``) and incremental single-step update form (`.mlf._update_lag_tfm[spec;state;ynew;fctx]`, evaluating the next step's feature from the stored state and advancing state with `ynew` and `fctx`):
+
+- **Rolling windows**: `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile` (accepting optional `min_samples` in `opts`, default `window_size`; standard deviation uses sample `ddof=1`).
+- **Seasonal rolling windows**: `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile` over values spaced `season_length` steps apart.
+- **Expanding and EWM**: `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, and `.mlf.ewm`.
+- **Compositions**: `.mlf.offset[spec;n]` shifts the effective lag to `lag + n`, and `.mlf.combine[spec1;spec2;op]` combines two transforms elementwise with `` `add ``/`+`, `` `sub ``/`-`, `` `mul ``/`*`, `` `truediv ``/`%`, or a custom binary function.
+- **Partitioned lookup**: `.mlf.lookup_lag[partition_by]` looks up the target observed `lag` occurrences earlier within each bucket defined by one or more dynamic `partition_by` columns. Pass partition columns in `ctx` (under `X` or as top-level keys) during batch evaluation and in `fctx` during updates; unseen buckets yield `0n`, and missing partition columns signal `invalid_arg`.
+
+```q
+\l mlf/q/load.q
+ctx:`y`X!(10 20 30 40 50f; (enlist `p)!enlist `A`B`A`B`A);
+sp:.mlf.rolling_mean[3; ()!()];
+b:.mlf._apply_lag_tfm[sp; 1; ctx];
+b`values                                            / 0n 0n 0n 20 30f
+u:.mlf._update_lag_tfm[sp; b`state; 60f; ()!()];
+u`value                                             / 40f
+
+lu:.mlf.lookup_lag `p;
+bl:.mlf._apply_lag_tfm[lu; 1; ctx];
+(.mlf._update_lag_tfm[lu; bl`state; 60f; (enlist `X)!enlist (enlist `p)!enlist `A])`value  / 50f
+(.mlf._update_lag_tfm[lu; bl`state; 60f; (enlist `X)!enlist (enlist `p)!enlist `Z])`value  / 0n
+```
