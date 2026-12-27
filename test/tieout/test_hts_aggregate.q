@@ -6,6 +6,7 @@
 -1 "\ntieout: hts aggregate, S structure, smatrix/from_dense, strict hierarchy, linear ops";
 
 .thts._parse_float:{[vals]
+  if[9h=type vals; :vals];
   {$[(::)~x; 0n; `float$x]} each vals
  };
 
@@ -35,7 +36,7 @@
  };
 
 .thts._parse_exog_opts:{[raw_ex]
-  if[(::)~raw_ex; :()!()];
+  if[not 99h=type raw_ex; :()!()];
   ks:key raw_ex;
   vals:{[v] `$v} each value raw_ex;
   (enlist `exog_vars)!enlist ks!vals

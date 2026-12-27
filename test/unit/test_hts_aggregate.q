@@ -31,7 +31,7 @@
   {.hts.aggregate[.thtsu.t_empty_str; enlist enlist `g; ()!()]}];
 
 / Null ds, null y, null exog
-.thtsu.t_null_ds:update ds:2021.01.01 0Nd 2021.01.01 2021.01.01 from .thtsu.base;
+.thtsu.t_null_ds:update ds:2021.01.01 0N 2021.01.01 2021.01.01 from .thtsu.base;
 .tst.assert_throws["aggregate rejects null ds";
   {.hts.aggregate[.thtsu.t_null_ds; .thtsu.spec; ()!()]}];
 

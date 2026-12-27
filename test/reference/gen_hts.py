@@ -66,10 +66,11 @@ def _run_aggregate_case(
     name: str,
     df: pd.DataFrame,
     spec: list[list[str]],
-    key_cols: list[str],
+    *,
     exog_vars: dict[str, str | list[str]] | None = None,
     seed: int = 100,
 ) -> dict[str, Any]:
+    key_cols = list(dict.fromkeys(c for lvl in spec for c in lvl))
     Y_df, S_df, tags = aggregate(
         df=df,
         spec=spec,
@@ -146,7 +147,7 @@ def _run_aggregate_case(
     }
 
 
-def _make_strict_3level(n_periods: int = 60, with_exog: bool = False) -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_strict_3level(n_periods: int = 60, with_exog: bool = False) -> tuple[pd.DataFrame, list[list[str]]]:
     """1 total, 3 regions, 9 bottom (13 series total)."""
     rng = np.random.default_rng(20261227)
     dates = pd.date_range(start="2018-01-01", periods=n_periods, freq="MS")
@@ -176,10 +177,10 @@ def _make_strict_3level(n_periods: int = 60, with_exog: bool = False) -> tuple[p
                 rows.append(row)
     df = pd.DataFrame(rows)
     spec = [["Country"], ["Country", "Region"], ["Country", "Region", "City"]]
-    return df, spec, ["Country", "Region", "City"]
+    return df, spec
 
 
-def _make_grouped(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_grouped(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str]]]:
     """Two crossing attributes: 1 total + 4 GroupA + 6 GroupB + 12 bottom = 23 series."""
     rng = np.random.default_rng(20261228)
     dates = pd.date_range(start="2020-01-01", periods=n_periods, freq="MS")
@@ -203,10 +204,10 @@ def _make_grouped(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str]], l
             )
     df = pd.DataFrame(rows)
     spec = [["Total"], ["Total", "GroupA"], ["Total", "GroupB"], ["Total", "GroupA", "GroupB"]]
-    return df, spec, ["Total", "GroupA", "GroupB"]
+    return df, spec
 
 
-def _make_wide(n_periods: int = 6) -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_wide(n_periods: int = 6) -> tuple[pd.DataFrame, list[list[str]]]:
     """1 total + 10 regions + 200 bottom = 211 series."""
     rng = np.random.default_rng(20261229)
     dates = pd.date_range(start="2022-01-01", periods=n_periods, freq="MS")
@@ -230,10 +231,10 @@ def _make_wide(n_periods: int = 6) -> tuple[pd.DataFrame, list[list[str]], list[
                 )
     df = pd.DataFrame(rows)
     spec = [["Total"], ["Total", "Region"], ["Total", "Region", "Store"]]
-    return df, spec, ["Total", "Region", "Store"]
+    return df, spec
 
 
-def _make_intermittent(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_intermittent(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str]]]:
     """Bottom series with exact zeros: 1 total + 2 regions + 6 SKUs = 9 series."""
     rng = np.random.default_rng(20261230)
     dates = pd.date_range(start="2020-01-01", periods=n_periods, freq="MS")
@@ -255,10 +256,10 @@ def _make_intermittent(n_periods: int = 24) -> tuple[pd.DataFrame, list[list[str
                 )
     df = pd.DataFrame(rows)
     spec = [["Total"], ["Total", "Region"], ["Total", "Region", "Sku"]]
-    return df, spec, ["Total", "Region", "Sku"]
+    return df, spec
 
 
-def _make_absent_dates() -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_absent_dates() -> tuple[pd.DataFrame, list[list[str]]]:
     """Bottom series absent on some dates."""
     rows = [
         {"Country": "US", "Region": "East", "City": "BOS", "ds": pd.Timestamp("2021-01-01"), "y": 10.0},
@@ -272,10 +273,10 @@ def _make_absent_dates() -> tuple[pd.DataFrame, list[list[str]], list[str]]:
     ]
     df = pd.DataFrame(rows)
     spec = [["Country"], ["Country", "Region"], ["Country", "Region", "City"]]
-    return df, spec, ["Country", "Region", "City"]
+    return df, spec
 
 
-def _make_duplicate_rows() -> tuple[pd.DataFrame, list[list[str]], list[str]]:
+def _make_duplicate_rows() -> tuple[pd.DataFrame, list[list[str]]]:
     """Duplicate (bottom key, ds) rows are summed by reference aggregate."""
     rows = [
         {"Country": "US", "State": "CA", "ds": pd.Timestamp("2021-01-01"), "y": 10.0, "x": 2.0},
@@ -287,18 +288,18 @@ def _make_duplicate_rows() -> tuple[pd.DataFrame, list[list[str]], list[str]]:
     ]
     df = pd.DataFrame(rows)
     spec = [["Country"], ["Country", "State"]]
-    return df, spec, ["Country", "State"]
+    return df, spec
 
 
 def gen_hts_aggregate() -> dict[str, Any]:
     """Generate reference fixtures for Wave H1 (aggregation and summing structure)."""
-    df_strict, spec_strict, keys_strict = _make_strict_3level(n_periods=60, with_exog=False)
-    df_grouped, spec_grouped, keys_grouped = _make_grouped(n_periods=24)
-    df_wide, spec_wide, keys_wide = _make_wide(n_periods=6)
-    df_inter, spec_inter, keys_inter = _make_intermittent(n_periods=24)
-    df_exog, spec_exog, keys_exog = _make_strict_3level(n_periods=12, with_exog=True)
-    df_absent, spec_absent, keys_absent = _make_absent_dates()
-    df_dup, spec_dup, keys_dup = _make_duplicate_rows()
+    df_strict, spec_strict = _make_strict_3level(n_periods=60, with_exog=False)
+    df_grouped, spec_grouped = _make_grouped(n_periods=24)
+    df_wide, spec_wide = _make_wide(n_periods=6)
+    df_inter, spec_inter = _make_intermittent(n_periods=24)
+    df_exog, spec_exog = _make_strict_3level(n_periods=12, with_exog=True)
+    df_absent, spec_absent = _make_absent_dates()
+    df_dup, spec_dup = _make_duplicate_rows()
 
     unsorted_grouped_spec = [
         ["Total", "GroupB"],
@@ -312,35 +313,30 @@ def gen_hts_aggregate() -> dict[str, Any]:
             name="strict_3level",
             df=df_strict,
             spec=spec_strict,
-            key_cols=keys_strict,
             seed=101,
         ),
         _run_aggregate_case(
             name="grouped",
             df=df_grouped,
             spec=spec_grouped,
-            key_cols=keys_grouped,
             seed=102,
         ),
         _run_aggregate_case(
             name="wide",
             df=df_wide,
             spec=spec_wide,
-            key_cols=keys_wide,
             seed=103,
         ),
         _run_aggregate_case(
             name="intermittent",
             df=df_inter,
             spec=spec_inter,
-            key_cols=keys_inter,
             seed=104,
         ),
         _run_aggregate_case(
             name="strict_3level_exog",
             df=df_exog,
             spec=spec_exog,
-            key_cols=keys_exog,
             exog_vars={
                 "temp": "mean",
                 "promo": ["sum", "max", "min", "first", "last", "median", "count", "std", "var"],
@@ -351,14 +347,12 @@ def gen_hts_aggregate() -> dict[str, Any]:
             name="absent_dates",
             df=df_absent,
             spec=spec_absent,
-            key_cols=keys_absent,
             seed=106,
         ),
         _run_aggregate_case(
             name="duplicate_rows",
             df=df_dup,
             spec=spec_dup,
-            key_cols=keys_dup,
             exog_vars={"x": ["sum", "mean", "count"]},
             seed=107,
         ),
@@ -366,7 +360,6 @@ def gen_hts_aggregate() -> dict[str, Any]:
             name="grouped_unsorted_spec",
             df=df_grouped.loc[df_grouped["ds"] < pd.Timestamp("2020-05-01")].reset_index(drop=True),
             spec=unsorted_grouped_spec,
-            key_cols=keys_grouped,
             seed=108,
         ),
     ]
