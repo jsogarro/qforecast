@@ -172,6 +172,23 @@ ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
 .fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 6]; t; 3; `level`intervals!(80 95; ci)]
 ```
 
+## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)
+
+Load `qforecast.hts` via `\l hts/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``hts:use`qforecast.hts`` on PeachQ/KDB-X (which automatically loads `qforecast` core).
+
+- **Aggregation (`.hts.aggregate[t;spec;opts]`)**: pass a bottom-level table `t` (symbol, string, or integer hierarchy key columns, temporal/integer `ds`, numeric `y`, and optional numeric exogenous columns) and a `spec` list of levels ending with the bottom level containing all hierarchy columns. Levels are stably sorted by column count ascending, series ids are joined with `"/"` and sorted lexicographically within each level, duplicate `(bottom_key, ds)` rows are summed, and absent bottom series on a date do not create synthetic zero rows. Pass `exog_vars` in `opts` to aggregate exogenous columns with `sum`, `mean`, `min`, `max`, `median`, `first`, `last`, `count`, `std`, `var`, or `prod`.
+- **Compact summing structure (`S`)**: instead of storing an `n_series x n_bottom` dense matrix everywhere, `S` is a dictionary `` `ids`bottom`idx `` where `idx[i]` lists the 0-based positions of series `i`'s bottom-level members. Use `.hts.smatrix[S]` to materialise the dense float 0/1 matrix when algebraic methods require it, and `.hts.from_dense[M;ids]` to import an existing dense 0/1 matrix whose bottom block is the identity matrix.
+- **Strictness check (`.hts.is_strictly_hierarchical[S;tags]`)**: returns `1b` for strict trees and multi-root forests where each non-root node has a single parent, and `0b` for grouped structures with crossing attributes.
+
+```q
+\l hts/q/load.q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f; temp:15 18 22 19f);
+r:.hts.aggregate[t; (`Country; `Country`Region; `Country`Region`City); (enlist `exog_vars)!enlist (enlist `temp)!enlist `mean];
+r`Y                                           / aggregated series with y and temp_mean
+.hts.is_strictly_hierarchical[r`S; r`tags]    / 1b
+.hts.from_dense[.hts.smatrix r`S; (r`S)`ids]  / exact round-trip of S
+```
+
 ## Simulation, Scale, and On-Disk Panels
 
 ### Path Simulation (`.fc.simulate`)

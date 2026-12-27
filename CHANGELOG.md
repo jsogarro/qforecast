@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- `qforecast.hts` package (`hts/init.q`, `hts/q/load.q`, `hts/q/aggregate.q`) implementing hierarchical and grouped aggregation and compact summing structures: `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts._sum_up`, and `.hts._sum_down_t`.
+- `qforecast.hts` aggregation reference fixtures (`test/reference/gen_hts.py`, `test/reference/hts_aggregate.json`, updated `test/reference/requirements.lock`), tie-out tests (`test/tieout/test_hts_aggregate.q`), unit tests (`test/unit/test_hts_aggregate.q`), and packaging checks for `hts/q/load.q` and ``use`qforecast.hts``.
 - Simulation, scale, and benchmark layer (`q/scale.q`, `benchmarks/run.q`, `benchmarks/run.py`): `.fc.simulate` with `sample` hooks on `.fc.naive` and `.fc.seasonal_naive`, seeded normal/bootstrap sampling and deterministic `draws` replay; chunked `peach` execution (`chunk`) across `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.cross_validation`, and `.fc.simulate`; splayed and partitioned table support with `id_range`/`ids` selection in `.fc.panel`; and q/Python benchmark harnesses for `N = 1e3, 1e4, 1e5`.
 - Simulation reference fixtures (`test/reference/simulate.json`, updated `test/reference/gen_core.py`), tie-out and moment tests (`test/tieout/test_simulate.q`), and scale/disk unit tests (`test/unit/test_scale.q`).
 - Target transforms, pipeline, and exogenous feature engineering (`q/transform.q`, `q/features.q`): `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, and `.fc.features`.
