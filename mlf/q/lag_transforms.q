@@ -52,7 +52,7 @@
  };
 
 .mlf._fmt_num:{[v]
-  s:string `float$v;
+  s:@[{p0:system "P"; system "P 15"; r:string x; system "P ",string p0; r}; `float$v; {string x}];
   if[not any s in ".eE"; s:s,".0"];
   s
  };
@@ -294,14 +294,24 @@
   if[k~`rolling_std;
     sms:2|ems;
     if[(w<2) or n<sms; :n#0n];
-    / Shift by first finite value to keep native mdev free of cancellation on large offsets
     fi:first where not null y;
-    ys:$[null fi; y; y-y fi];
+    if[null fi; :n#0n];
+    ys:y-y fi;
     cnt:w&1+til n;
     corr:sqrt (`float$cnt)%`float$1|cnt-1;
     out:(mdev[w; ys])*corr;
     out[til (sms-1)&n]:0n;
-    :.mlf._mask_roll_nan[out; y; w]];
+    out:.mlf._mask_roll_nan[out; y; w];
+    rng:(mmax[w; ys])-mmin[w; ys];
+    mag:mmax[w; abs ys];
+    has_nan:$[any null y; 0<msum[w; null y]; n#0b];
+    bad:where (not has_nan) and ((til n)>=sms-1) and (null out) or mag>1e4*rng;
+    if[0<count bad;
+      out[bad]:{[y;w;sms;i]
+        si:0|1+i-w;
+        .mlf._stat_slice[`rolling_std; y si+til 1+i-si; sms; 0f]
+       }[y;w;sms] each bad];
+    :out];
   out:$[k~`rolling_mean; mavg[w; y];
         k~`rolling_min; mmin[w; y];
         mmax[w; y]];
@@ -549,7 +559,10 @@
     res:.mlf._apply_exp_quantile[y; l; s`p];
     :`values`state`name!(res`values; res`state; nm)];
   / ewm
-  em:$[0=n; 0#0f; ema[s`alpha; y]];
+  em:$[0=n; 0#0f;
+       null first y; n#0n;
+       any null y; [fn:first where null y; ema[s`alpha; fn#y],(n-fn)#0n];
+       ema[s`alpha; y]];
   m:0|1+n-l;
   hv:0<m;
   st:`lag`has_val`val`qbuf!(l; hv; $[hv; em m-1; 0n]; m _ y);

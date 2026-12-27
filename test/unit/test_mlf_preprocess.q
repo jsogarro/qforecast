@@ -143,6 +143,12 @@
 / Declaring a changing column as static signals
 .tst.assert_throws["preprocess rejects changing declared static feature";
   {.mlf.preprocess[.umlf2.fc_l1; .umlf2.t_exog; (enlist `static_features)!enlist enlist `dyn]}];
+/ Interior-changing feature with identical start and end values (0 1 0f) is rejected as static
+.umlf2.t_intchg:([] id:3#`a; ds:2020.01.01+til 3; y:10 20 30f; promo:0 1 0f);
+.tst.assert_throws["preprocess omitted static_features rejects interior-changing promo (0 1 0f)";
+  {.mlf.preprocess[.umlf2.fc_l1; .umlf2.t_intchg; ()!()]}];
+.tst.assert_throws["preprocess explicit static_features rejects interior-changing promo (0 1 0f)";
+  {.mlf.preprocess[.umlf2.fc_l1; .umlf2.t_intchg; (enlist `static_features)!enlist enlist `promo]}];
 / Declaring a missing static column signals
 .tst.assert_throws["preprocess rejects missing static feature";
   {.mlf.preprocess[.umlf2.fc_l1; .umlf2.t_exog; (enlist `static_features)!enlist enlist `no_such_col]}];
