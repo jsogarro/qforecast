@@ -255,6 +255,41 @@ if[.fc.has `.dist.qnorm;
     `id`ds`window_average`window_average_lo_95`window_average_lo_80`window_average_hi_80`window_average_hi_95];
  ];
 
+/ Forecast metrics (.fcm.*) and .fc.evaluate
+.ex.check["fcm.mae"; .fcm.mae[10 12 14f; 9 13 15f]; 1f];
+.ex.check["fcm.mse"; .fcm.mse[10 12f; 8 14f]; 4f];
+.ex.check["fcm.rmse"; .fcm.rmse[10 12f; 8 14f]; 2f];
+.ex.check["fcm.bias"; .fcm.bias[10 20f; 12 24f]; 3f];
+.ex.check["fcm.cfe"; .fcm.cfe[10 20f; 12 24f]; 6f];
+.ex.check["fcm.pis"; .fcm.pis[10 20f; 12 17f]; 5f];
+.ex.check["fcm.spis"; .fcm.spis[10 20f; 12 17f; 2 4 6 8f]; 1f];
+.ex.check["fcm.linex"; .fcm.linex[10 10f; 10 10f; 0.5]; 0f];
+.ex.check["fcm.mape"; .fcm.mape[0 1 2f; 1 1 3f]; 0.25];
+.ex.check["fcm.smape"; .fcm.smape[0 1f; 0 0f]; 0.5];
+.ex.check["fcm.nd"; .fcm.nd[1 3f; 2 2f]; 0.5];
+.ex.check["fcm.wape"; .fcm.wape[1 3f; 2 2f]; 0.5];
+.ex.check["fcm.mase"; .fcm.mase[10 12f; 11 11f; 6 8 10f; 1]; 0.5];
+.ex.check["fcm.rmae"; .fcm.rmae[10 12f; 11 11f; 8 10f]; 0.5];
+.ex.check["fcm.msse"; .fcm.msse[10 12f; 11 11f; 6 8 10f; 1]; 0.25];
+.ex.check["fcm.rmsse"; .fcm.rmsse[10 12f; 11 11f; 6 8 10f; 1]; 0.5];
+.ex.check["fcm.quantile_loss"; .fcm.quantile_loss[10 14f; 12 12f; 0.5]; 1f];
+.ex.check["fcm.scaled_quantile_loss"; .fcm.scaled_quantile_loss[10 14f; 12 12f; 0.5; 6 8 10f; 1]; 0.5];
+.ex.check["fcm.mqloss"; 1e-12>abs .fcm.mqloss[10 12f; (8 10f; 12 14f); 0.1 0.9]-0.2; 1b];
+.ex.check["fcm.scaled_mqloss"; 1e-12>abs .fcm.scaled_mqloss[10 12f; (8 10f; 12 14f); 0.1 0.9; 6 8 10f; 1]-0.1; 1b];
+.ex.check["fcm.scaled_crps"; 1e-12>abs .fcm.scaled_crps[10 10f; (8 8f; 12 12f); 0.1 0.9]-0.04; 1b];
+.ex.check["fcm.coverage"; .fcm.coverage[10 15f; 8 12f; 12 14f]; 0.5];
+.ex.check["fcm.calibration"; .fcm.calibration[10 15f; 12 14f]; 0.5];
+.ex.check["fcm.winkler"; 1e-12>abs .fcm.winkler[10 15f; 8 12f; 12 14f; 80]-8f; 1b];
+.ex.check["fcm.tweedie_deviance"; .fcm.tweedie_deviance[1 3f; 2 2f; 0f]; 1f];
+.ex.tev:([] id:`a`a`b`b; ds:1 2 1 2; y:10 12 20 24f; m1:9 13 19 25f; m2:11 11 21 23f;
+  m1_lo_80:7 10 16 21f; m1_hi_80:11 16 22 29f; m2_lo_80:8 8 18 20f; m2_hi_80:14 14 24 26f);
+.ex.ttr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
+.ex.check["evaluate mean";
+  .fc.evaluate[.ex.tev; `mae`bias; (enlist `agg)!enlist `mean];
+  ([] metric:`mae`bias; m1:1 0f; m2:1 0f)];
+.ex.check["evaluate full cols";
+  cols .fc.evaluate[.ex.tev; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(.ex.ttr; 80; `mean)];
+  `metric`m1`m2];
 / qforecast.hts aggregation and summing structure: .hts.aggregate, .hts.smatrix,
 / .hts.from_dense, .hts.is_strictly_hierarchical
 .ex.thts:([]

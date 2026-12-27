@@ -225,3 +225,30 @@ Run `benchmarks/run.q` (kdb+ 4.1 or PeachQ) and `benchmarks/run.py` (Python `sta
 - `panel_fit` / `panel_predict` avoids allocating `N` per-series dictionaries and scales cleanly to `N = 100,000` series.
 - Per-series fitted dictionaries hit a higher memory footprint around `N = 100,000` (use `panel_fit` or chunk over `id_range` slices on disk when memory is constrained).
 - For `ema`-based recursions, per-series unpadded `ema` under chunked `peach` is faster than transposing into `.fc._ema_panel` (around 3–10x faster at `N = 1,000..10,000`), so `ema`-based models default to per-series unpadded `ema`.
+
+## Forecast Metrics and Evaluation
+
+### Direct Loss Functions (`.fcm.*`)
+
+Every function in `.fcm` accepts either numeric vectors (returning a float scalar) or time-major `T x N` panel matrices (returning a float `N`-vector with one score per series, ignoring `0n` front-padding):
+
+- **Scale-dependent point errors**: `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias` (`yhat - y`), `.fcm.cfe` (`sum yhat - y`), `.fcm.pis` (`sum abs yhat - y`), `.fcm.linex` (asymmetric exponential loss), `.fcm.tweedie_deviance` (`p >= 0`).
+- **Percentage and volume-weighted errors**: `.fcm.mape` (drops zero actuals, matching `utilsforecast`), `.fcm.smape` (bounded in `[0, 1]`, `0/0 -> 0f`), `.fcm.nd` and its alias `.fcm.wape`.
+- **Scaled and relative errors**: `.fcm.spis` (scaled by `avg ytrain`), `.fcm.mase`, `.fcm.msse`, `.fcm.rmsse` (scaled by lag-`m` seasonal naive error on `ytrain`), and `.fcm.rmae` (scaled by a baseline forecast's MAE).
+- **Quantile, probabilistic, and interval scores**: `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps` (scaled by `(sum abs y) + eps`, where `eps = 2.220446049250313e-16`), `.fcm.coverage`, `.fcm.calibration`, and `.fcm.winkler` (matching `utilsforecast.losses.winkler_score`, including on crossing intervals `lo > hi`).
+
+### Evaluation Driver (`.fc.evaluate`)
+
+`.fc.evaluate[t;metrics;opts]` evaluates multiple models and metrics in one pass over a forecast or cross-validation table:
+
+- When `models` is omitted, every column except `id_col`, `time_col`, `target_col`, `cutoff_col`, and `*_lo_*` / `*_hi_*` interval columns is evaluated.
+- When `cutoff_col` (default `` `cutoff ``) is present, scores are computed per `(cutoff, id)` and `train` is automatically filtered to `time_col <= cutoff_col` for every scaled metric.
+- Pass `agg` (`` `mean ``, `` `median ``, `` `sum ``, `` `min ``, `` `max ``, `` `weighted_mean `` with `weights`, or a custom callable) to aggregate across series.
+- Pass metric specification dictionaries (for example `` `name`seasonality!(`mase; 12) ``, `` `name`baseline!(`rmae; `naive) ``, or `` `name`fn!(`max_ae; {[y;yh] max abs y-yh}) ``) to supply per-metric parameters, aliases, or custom losses.
+
+```q
+t:([] id:`a`a`b`b; ds:1 2 1 2; y:10 12 20 24f; m1:9 13 19 25f; m2:11 11 21 23f;
+  m1_lo_80:7 10 16 21f; m1_hi_80:11 16 22 29f; m2_lo_80:8 8 18 20f; m2_hi_80:14 14 24 26f);
+tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
+.fc.evaluate[t; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(tr; 80; `mean)]
+```
