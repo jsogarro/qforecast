@@ -1586,8 +1586,12 @@ def _gen_features_section() -> dict[str, Any]:
     df_gap = pd.DataFrame(
         {
             "unique_id": ["a"] * 5 + ["b"] * 3,
-            "ds": list(pd.date_range(start="2020-01-01", periods=5, freq="D"))
-            + [pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-02"), pd.Timestamp("2020-01-04")],
+            "ds": [
+                *pd.date_range(start="2020-01-01", periods=5, freq="D"),
+                pd.Timestamp("2020-01-01"),
+                pd.Timestamp("2020-01-02"),
+                pd.Timestamp("2020-01-04"),
+            ],
             "y": [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0, 40.0],
             "x1": [100.0, 101.0, 102.0, 103.0, 104.0, 200.0, 201.0, 203.0],
             "x2": [1.5, 2.5, 3.5, 4.5, 5.5, 10.5, 11.5, 13.5],
