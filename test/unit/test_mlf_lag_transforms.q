@@ -224,6 +224,25 @@
 .tst.assert_approx["rolling_std high-offset step change batch equals update";
   last .umlf.r_step_b`values; .umlf.r_step_u`value; 1e-9];
 
+/ Post-spike exited-window rolling_std and rolling_mean batch==update parity
+.umlf.y_spk:0 1e12 1 2 3 4f;
+.umlf.rs_spk_b:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist .umlf.y_spk];
+.umlf.rs_spk_b0:.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; (enlist `y)!enlist 5#.umlf.y_spk];
+.umlf.rs_spk_u:.mlf._update_lag_tfm[.mlf.rolling_std[3; ()!()]; .umlf.rs_spk_b0`state; 4f; ()!()];
+.tst.assert_approx["rolling_std post-spike exited window equals exact 1f";
+  last .umlf.rs_spk_b`values; 1f; 1e-9];
+.tst.assert_approx["rolling_std post-spike exited window batch equals update";
+  last .umlf.rs_spk_b`values; .umlf.rs_spk_u`value; 1e-9];
+
+.umlf.y_mspk:0 1e18 10 12 15 20f;
+.umlf.rm_spk_b:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist .umlf.y_mspk];
+.umlf.rm_spk_b0:.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; (enlist `y)!enlist 5#.umlf.y_mspk];
+.umlf.rm_spk_u:.mlf._update_lag_tfm[.mlf.rolling_mean[3; ()!()]; .umlf.rm_spk_b0`state; 20f; ()!()];
+.tst.assert_approx["rolling_mean post-spike exited window equals exact 37/3";
+  last .umlf.rm_spk_b`values; 37f%3f; 1e-9];
+.tst.assert_approx["rolling_mean post-spike exited window batch equals update";
+  last .umlf.rm_spk_b`values; .umlf.rm_spk_u`value; 1e-9];
+
 .umlf.ewm_nl:.mlf._apply_lag_tfm[.mlf.ewm 0.3; 1; (enlist `y)!enlist 0n 10 20f];
 .tst.assert["ewm null-led vector produces all 0n without calling ema on null-led vec";
   all null .umlf.ewm_nl`values];
@@ -238,8 +257,8 @@
 .tst.assert_equal["feature_name preserves 0.9"; .mlf.feature_name[.mlf.expanding_quantile 0.9; 1]; `expanding_quantile_lag1_p0.9];
 .tst.assert_equal["feature_name preserves 1.0"; .mlf.feature_name[.mlf.expanding_quantile 1.0; 1]; `expanding_quantile_lag1_p1.0];
 
-/ Interior-0n batch-vs-update parity across all 19 lag transforms (0n in initial prefix & appended stream)
-.umlf.y55_nan:@[.umlf.y55; 10 35; :; 0n];
+/ Interior-0n batch-vs-update parity across all 19 lag transforms (0n in initial prefix, inside qbuf at split, & appended stream)
+.umlf.y55_nan:@[.umlf.y55; 10 22 35; :; 0n];
 .umlf._check_nan_eq_update:{[nm;spec;lag;n0;tol]
   y:.umlf.y55_nan;
   p1:.umlf.p1_55;
@@ -261,3 +280,4 @@
     (b0`values),step_vals; full`values; tol];
  };
 {[e] .umlf._check_nan_eq_update[e 0; e 1; 1; 25; e 2]} each .umlf.all_specs;
+{[e] .umlf._check_nan_eq_update[e 0; e 1; 5; 25; e 2]} each .umlf.all_specs;

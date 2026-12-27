@@ -158,14 +158,22 @@
 .tst.assert_equal["forecaster static_features respected"; cols .umlf2.r_st`static_features; `id`st];
 .tst.assert_equal["forecaster static_features table values"; (.umlf2.r_st`static_features)`st; 100 200f];
 
-/ Existing column matching lag or date_feature name is preserved, not overwritten
+/ Existing date_feature preserved; colliding lag column overwritten by computed lag
 .umlf2.t_pre:([] id:4#`a; ds:2020.01.01+til 4; y:1 2 3 4f; month:4#99; lag1:4#-1f);
 .umlf2.fc_pre:.mlf.forecaster[(); `freq`lags`date_features!(1D00:00:00; 1 2; `month`dayofweek)];
 .umlf2.o_pre:.mlf.preprocess[.umlf2.fc_pre; .umlf2.t_pre; `static_features`dropna!(`month`lag1; 0b)];
-.tst.assert_equal["existing month and lag1 not overwritten";
-  (.umlf2.o_pre`month; .umlf2.o_pre`lag1); (4#99; 4#-1f)];
+.tst.assert_equal["existing month preserved and colliding lag1 overwritten";
+  (.umlf2.o_pre`month; .umlf2.o_pre`lag1); (4#99; 0n 1 2 3f)];
 .tst.assert_equal["existing cols not duplicated";
   cols .umlf2.o_pre; `id`ds`y`month`lag1`lag2`dayofweek];
+
+/ Re-preprocessing a table with pre-existing lag1 overwrites stale values and applies dropna
+.umlf2.t_re:([] id:4#`a; ds:2020.01.01+til 4; y:10 20 35 55f);
+.umlf2.p0:.mlf.preprocess[.mlf.forecaster[(); `freq`lags!(1D00:00:00; enlist 1)]; .umlf2.t_re; (enlist `dropna)!enlist 0b];
+.umlf2.fc_re:.mlf.forecaster[(); `freq`lags`target_transforms!(1D00:00:00; enlist 1; enlist .mlf.differences 1)];
+.umlf2.p1:.mlf.preprocess[.umlf2.fc_re; .umlf2.p0; `static_features`dropna!(0#`; 1b)];
+.tst.assert_equal["re-preprocess overwrites stale lag1 with differenced lag1"; .umlf2.p1`lag1; 10 15f];
+.tst.assert_equal["re-preprocess dropna drops rows with null recomputed lag1"; count .umlf2.p1; 2];
 
 / Duplicate lags deduplicated preserving order
 .umlf2.fc_dupl:.mlf.forecaster[(); `freq`lags!(1D00:00:00; 2 1 2)];

@@ -277,10 +277,6 @@
   / Compute lag and lag-transform features per series with O(N*T*F) single scatter per column
   n_tasks:count tasks;
   task_names:$[0=n_tasks; 0#`; {x 2} each tasks];
-  new_mask:not task_names in t_cols;
-  new_idx:where new_mask;
-  new_lag_names:task_names new_idx;
-  n_new:count new_lag_names;
   vals_by_i:enlist (::);
   st_list:enlist (::);
   i:0;
@@ -295,14 +291,14 @@
       tk:tasks k;
       res:.mlf._apply_lag_tfm_lead[tk 0; tk 1; ctx_i];
       sv_i,:enlist res`state;
-      if[new_mask k; nv_i,:enlist res`values];
+      nv_i,:enlist res`values;
       k+:1];
-    if[0<n_new; vals_by_i,:enlist 1_nv_i];
+    if[0<n_tasks; vals_by_i,:enlist 1_nv_i];
     smap:$[0=n_tasks; (0#`)!(); task_names!(1_sv_i)];
     st_list,:enlist smap;
     i+:1];
   all_ix:raze ix_by_i;
-  lag_cols:$[0=n_new; ();
+  lag_cols:$[0=n_tasks; ();
     {[nt;all_ix;vlist] @[nt#0n; all_ix; :; raze vlist]}[nt;all_ix] each flip 1_vals_by_i];
   lag_states:uids!(1_st_list);
 
@@ -325,12 +321,13 @@
    }[yt_all;kln] each ix_by_i;
   history:uids!hist_vals;
 
-  / Build filtered output table preserving input row order
+  / Build filtered output table preserving input row order (overwrite colliding lag columns)
   keep_ix:where keep_rows;
+  base_cols:t_cols except task_names;
   base_vals:{[t;yt;yc;keep_ix;c]
     $[c~yc; yt keep_ix; (t c) keep_ix]
-   }[t;yt_all;yc;keep_ix] each t_cols;
-  out_cols:t_cols,new_lag_names;
+   }[t;yt_all;yc;keep_ix] each base_cols;
+  out_cols:base_cols,task_names;
   out_vals:base_vals,{[keep_ix;v] v keep_ix}[keep_ix] each lag_cols;
 
   / Append date features not already present in output table

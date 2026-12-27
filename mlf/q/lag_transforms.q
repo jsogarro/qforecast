@@ -52,7 +52,7 @@
  };
 
 .mlf._fmt_num:{[v]
-  s:@[{p0:system "P"; system "P 15"; r:string x; system "P ",string p0; r}; `float$v; {string x}];
+  s:.fc._fmt_sig15 `float$v;
   if[not any s in ".eE"; s:s,".0"];
   s
  };
@@ -303,7 +303,7 @@
     out[til (sms-1)&n]:0n;
     out:.mlf._mask_roll_nan[out; y; w];
     rng:(mmax[w; ys])-mmin[w; ys];
-    mag:mmax[w; abs ys];
+    mag:maxs abs ys;
     has_nan:$[any null y; 0<msum[w; null y]; n#0b];
     bad:where (not has_nan) and ((til n)>=sms-1) and (null out) or mag>1e4*rng;
     if[0<count bad;
@@ -316,7 +316,17 @@
         k~`rolling_min; mmin[w; y];
         mmax[w; y]];
   out[til (ems-1)&n]:0n;
-  .mlf._mask_roll_nan[out; y; w]
+  out:.mlf._mask_roll_nan[out; y; w];
+  if[k~`rolling_mean;
+    has_nan:$[any null y; 0<msum[w; null y]; n#0b];
+    wmag:mmax[w; abs y];
+    bad_m:where (not has_nan) and ((til n)>=ems-1) and (null out) or (maxs abs y)>1e8*1e-300|wmag;
+    if[0<count bad_m;
+      out[bad_m]:{[y;w;ems;i]
+        si:0|1+i-w;
+        .mlf._stat_slice[`rolling_mean; y si+til 1+i-si; ems; 0f]
+       }[y;w;ems] each bad_m]];
+  out
  };
 
 .mlf._seasonal_roll_vec:{[rk;y;sl;w;ms;p]
