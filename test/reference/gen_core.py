@@ -1796,21 +1796,23 @@ def _build_sim_ragged_df() -> pd.DataFrame:
     return df
 
 
-def _simulate_case(
-    name: str,
-    df: pd.DataFrame,
-    season_length: int,
-    h: int,
-    n_paths: int,
-    seed: int,
-    error_distribution: str = "normal",
-    error_params: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _SimCaseSpec:
+    name: str
+    season_length: int
+    h: int
+    n_paths: int
+    seed: int
+    error_distribution: str = "normal"
+    error_params: dict[str, Any] | None = None
+
+
+def _simulate_case(df: pd.DataFrame, spec: _SimCaseSpec) -> dict[str, Any]:
     uids = sorted(df["unique_id"].unique().tolist())
     n_groups = len(uids)
 
     # Record per-series seeds following statsforecast GroupedArray.simulate
-    np.random.seed(seed)
+    np.random.seed(spec.seed)
     group_seeds = [int(x) for x in np.random.randint(0, 2**31, size=n_groups).tolist()]
 
     model_names = ["Naive", "SeasonalNaive"]
@@ -1827,16 +1829,16 @@ def _simulate_case(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             sf = StatsForecast(
-                models=[Naive(), SeasonalNaive(season_length=season_length)],
+                models=[Naive(), SeasonalNaive(season_length=spec.season_length)],
                 freq="D",
             )
             sim_df = sf.simulate(
-                h=h,
+                h=spec.h,
                 df=df,
-                n_paths=n_paths,
-                seed=seed,
-                error_distribution=error_distribution,
-                error_params=error_params,
+                n_paths=spec.n_paths,
+                seed=spec.seed,
+                error_distribution=spec.error_distribution,
+                error_params=spec.error_params,
             )
     finally:
         sf_sim.sample_errors = orig_sample_errors
@@ -1844,7 +1846,7 @@ def _simulate_case(
     expected_calls = len(model_names) * n_groups
     if len(captured) != expected_calls:
         raise AssertionError(
-            f"Expected {expected_calls} sample_errors calls for {name}, got {len(captured)}"
+            f"Expected {expected_calls} sample_errors calls for {spec.name}, got {len(captured)}"
         )
 
     draws_by_model: dict[str, dict[str, list[list[float]]]] = {}
@@ -1856,13 +1858,13 @@ def _simulate_case(
             idx += 1
 
     return {
-        "name": name,
-        "season_length": season_length,
-        "h": h,
-        "n_paths": n_paths,
-        "seed": seed,
+        "name": spec.name,
+        "season_length": spec.season_length,
+        "h": spec.h,
+        "n_paths": spec.n_paths,
+        "seed": spec.seed,
         "group_seeds": group_seeds,
-        "error_distribution": error_distribution,
+        "error_distribution": spec.error_distribution,
         "q_freq": "1D00:00:00",
         "kind": "date",
         "input": _serialize_table(df, "date"),
@@ -1893,40 +1895,48 @@ def gen_simulate() -> dict[str, Any]:
 
     cases = [
         _simulate_case(
-            name="normal_multi_h12",
-            df=df_panel,
-            season_length=4,
-            h=12,
-            n_paths=5,
-            seed=42,
-            error_distribution="normal",
+            df_panel,
+            _SimCaseSpec(
+                name="normal_multi_h12",
+                season_length=4,
+                h=12,
+                n_paths=5,
+                seed=42,
+                error_distribution="normal",
+            ),
         ),
         _simulate_case(
-            name="normal_partial_and_exact_m12",
-            df=df_short,
-            season_length=12,
-            h=9,
-            n_paths=4,
-            seed=99,
-            error_distribution="normal",
+            df_short,
+            _SimCaseSpec(
+                name="normal_partial_and_exact_m12",
+                season_length=12,
+                h=9,
+                n_paths=4,
+                seed=99,
+                error_distribution="normal",
+            ),
         ),
         _simulate_case(
-            name="bootstrap_multi_h8",
-            df=df_panel,
-            season_length=4,
-            h=8,
-            n_paths=6,
-            seed=123,
-            error_distribution="bootstrap",
+            df_panel,
+            _SimCaseSpec(
+                name="bootstrap_multi_h8",
+                season_length=4,
+                h=8,
+                n_paths=6,
+                seed=123,
+                error_distribution="bootstrap",
+            ),
         ),
         _simulate_case(
-            name="single_path_h1",
-            df=df_panel,
-            season_length=4,
-            h=1,
-            n_paths=1,
-            seed=7,
-            error_distribution="normal",
+            df_panel,
+            _SimCaseSpec(
+                name="single_path_h1",
+                season_length=4,
+                h=1,
+                n_paths=1,
+                seed=7,
+                error_distribution="normal",
+            ),
         ),
     ]
 
