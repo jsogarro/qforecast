@@ -1573,6 +1573,127 @@ Returns the canonical `mlforecast` feature column symbol for `spec` evaluated at
 / -> `rolling_mean_lag1_window_size7
 ```
 
+### `.mlf.differences[lags]`
+
+Constructs a per-series differencing target-transform spec matching `mlforecast.target_transforms.Differences`, wrapping `.fc.diff`.
+
+- **Arguments**: `lags` — positive integer atom or non-empty list of positive integers applied left to right.
+- **Returns**: core transform step dictionary `` `step`scope`lags!(`diff; `local; ls) ``.
+- **Errors**: `invalid_arg` on empty, null, or non-positive `lags`. At preprocess/fit time, signals `invalid_arg` if any series has length `< sum lags`.
+
+```q
+(.mlf.differences 1 4)`step
+/ -> `diff
+```
+
+### `.mlf.local_standard[opts]`
+
+Constructs a per-series z-score scaler matching `mlforecast.target_transforms.LocalStandardScaler`, wrapping `.fc.standard`.
+
+- **Arguments**: `opts` (`::` via `.mlf.local_standard[]`, `()!()`, or dictionary accepting optional boolean `skipna`, default `0b`).
+- **Returns**: core transform step dictionary `` `step`scope`skipna!(`standard; `local; bool) ``.
+- **Errors**: `invalid_arg` on unknown `opts` keys or non-boolean `skipna`.
+
+```q
+(.mlf.local_standard[])`step
+/ -> `standard
+```
+
+### `.mlf.local_minmax[opts]`
+
+Constructs a per-series `[0, 1]` min-max scaler matching `mlforecast.target_transforms.LocalMinMaxScaler`, wrapping `.fc.minmax`.
+
+- **Arguments**: `opts` (`::` via `.mlf.local_minmax[]`, `()!()`, or dictionary accepting optional boolean `skipna`, default `0b`).
+- **Returns**: core transform step dictionary `` `step`scope`skipna!(`minmax; `local; bool) ``.
+- **Errors**: `invalid_arg` on unknown `opts` keys or non-boolean `skipna`.
+
+```q
+(.mlf.local_minmax[])`step
+/ -> `minmax
+```
+
+### `.mlf.local_robust[opts]`
+
+Constructs a per-series median-centered robust scaler matching `mlforecast.target_transforms.LocalRobustScaler`, wrapping `.fc.robust`.
+
+- **Arguments**: `opts` — `::` via `.mlf.local_robust[]` (default `` scale:`iqr ``), symbol atom shorthand (`` `iqr `` or `` `mad ``), or dictionary accepting `scale` (`` `iqr `` or `` `mad ``) and optional boolean `skipna` (default `0b`).
+- **Returns**: core transform step dictionary `` `step`scope`scale`skipna!(`robust; `local; scale; bool) ``.
+- **Errors**: `invalid_arg` on unknown `scale`, unknown `opts` keys, or non-boolean `skipna`.
+
+```q
+(.mlf.local_robust[`mad])`scale
+/ -> `mad
+```
+
+### `.mlf.global_transform[fit;transform;inverse]`
+
+Constructs a pooled target-transform spec matching `mlforecast.target_transforms.GlobalSklearnTransformer`, wrapping `.fc.global`. Fits once over the concatenated target column across all series and reuses the stored state during updates and inverse transforms.
+
+- **Arguments**:
+  - `fit`: unary callable `{[y] state}` over the pooled float target vector
+  - `transform`: binary callable `{[state;y] y_transformed}`
+  - `inverse`: binary callable `{[state;y] y_original}`
+- **Returns**: core transform step dictionary `` `step`scope`fit`transform`inverse!(`global; `global; fit; transform; inverse) ``.
+- **Errors**: `invalid_arg` if any argument is not callable.
+
+```q
+gt:.mlf.global_transform[{[y] `m`s!(avg y; dev y)}; {[st;y] (y-st`m)%st`s}; {[st;y] (st`m)+y*st`s}];
+gt`step
+/ -> `global
+```
+
+### `.mlf.forecaster[models;opts]`
+
+Constructs a forecaster specification dictionary matching `mlforecast.MLForecast(...)`.
+
+- **Arguments**:
+  - `models`: estimator spec list, symbol-keyed dictionary of estimator specs, or empty `()`
+  - `opts`: dictionary accepting optional keys:
+    - `freq`: positive timespan, positive long, or `` `month`quarter`year `` (if omitted, inferred from `time_col` at preprocess time)
+    - `lags`: positive integer atom or list of positive integers (deduplicated preserving order)
+    - `lag_transforms`: dictionary mapping positive integer lag -> single lag-transform spec or list of specs
+    - `date_features`: symbol atom, symbol/pair list (known calendar symbols or `(`name; fn)` pairs), or dictionary `name -> fn`. Supported builtins: `` `year`month`day`dayofweek`day_of_week`weekday`dayofyear`day_of_year`quarter`week`weekofyear`daysinmonth`hour`minute`second`is_month_start`is_month_end`is_quarter_start`is_quarter_end`is_year_start`is_year_end ``
+    - `target_transforms`: single core transform step or list of steps applied left to right and inverted right to left
+    - `static_features`: symbol atom, symbol list, or empty symbol list (`` 0#` `` / `()`)
+    - `drop_auxiliary_columns`: boolean (default `1b`), drops `LookupLag` `partition_by` columns from `features` order while keeping them in the preprocessed table
+- **Returns**: specification dictionary with keys `` `models`freq`lags`lag_transforms`date_features`target_transforms`static_features`drop_auxiliary_columns ``.
+- **Errors**: `invalid_arg` on invalid `models`, unknown `opts` keys, invalid `freq`, non-positive `lags`, invalid lag/target transform specs, or unknown date features.
+
+```q
+fc:.mlf.forecaster[(); `freq`lags`date_features!(1D00:00:00; 1 7; `dayofweek`month)];
+fc`lags
+/ -> 1 7
+```
+
+### `.mlf.preprocess[fc;t;opts]`
+
+Builds the supervised-learning training table for forecaster `fc` on long-format panel table `t`, matching `MLForecast.preprocess`. Applies `target_transforms` left to right via `.fc.tfm_fit_transform`, validates static features for constancy over time, evaluates lags and lag transforms per series (skipping leading `0n` prefixes from differencing), filters null rows, computes date features, and preserves input row order.
+
+- **Arguments**:
+  - `fc`: forecaster dictionary from `.mlf.forecaster`
+  - `t`: non-empty unkeyed table with `id_col`, `time_col`, numeric non-null `target_col`, and any exogenous or `LookupLag` partition columns
+  - `opts`: dictionary accepting optional keys:
+    - `dropna`: boolean (default `1b`); drops rows with any null lag/lag-transform feature. Rows with null transformed target (for example from `Differences`) are always dropped
+    - `keep_last_n`: positive integer or null; slices stored per-series `history` tails to the last `keep_last_n` observations (default: inferred from bounded transforms when all transforms are bounded, otherwise `0N`)
+    - `static_features`: overrides `` fc`static_features ``; if omitted on both `fc` and `opts`, every column except `id_col`, `time_col`, `target_col`, and `LookupLag` partition columns is checked as static
+    - `id_col`, `time_col`, `target_col`: column names (defaults `` `id`ds`y ``)
+    - `return_state`: boolean (default `0b`); when `1b`, returns the full preprocessing state dictionary instead of only the table
+- **Returns**:
+  - When `return_state:0b` (default): unkeyed preprocessed table with original columns (transformed `target_col`), new lag/lag-transform columns, and new date feature columns (existing columns in `t` with the same name are preserved untouched).
+  - When `return_state:1b`: dictionary with keys `` `data`features`static_features`target_tf`lag_states`history`ids`last_ds`keep_last_n`dropped_ids`id_col`time_col`target_col ``.
+- **Errors**: `invalid_arg` on invalid `fc`/`t`/`opts`, null values in input `target_col`, duplicate `(id, ds)`, changing or missing static features, missing `LookupLag` partition columns, non-positive `keep_last_n`, series shorter than `sum lags` for `Differences`, or calendar date features on integer timestamps.
+
+```q
+t:([] id:5#`a; ds:2020.01.01+til 5; y:10 12 15 19 24f; st:5#100f);
+fc:.mlf.forecaster[();
+  `freq`lags`lag_transforms`date_features`target_transforms!(
+    1D00:00:00; enlist 1; (enlist 1)!enlist enlist .mlf.rolling_mean[2; ()!()];
+    `dayofweek`daysinmonth; enlist .mlf.differences 1)];
+pp:.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)];
+(cols pp; pp`y; pp`lag1)
+/ -> (`id`ds`y`st`lag1`rolling_mean_lag1_window_size2`dayofweek`daysinmonth; 4 5f; 3 4f)
+```
+
 ### `.hts.bottom_up[]` / `.hts.bottom_up[opts]`
 
 Constructs a Bottom-Up reconciler specification matching `hierarchicalforecast.methods.BottomUp` (and `BottomUpSparse`). Sums bottom-level base forecasts through `S` to produce coherent aggregates; works on both strictly hierarchical and grouped structures and requires no in-sample table.
