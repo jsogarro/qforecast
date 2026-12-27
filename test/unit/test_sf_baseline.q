@@ -165,3 +165,51 @@
 / Registry entries exist for all 9 constructors
 .tst.assert["all 9 sf constructors registered in .fc._registry";
   all `.sf.naive`.sf.seasonal_naive`.sf.rwd`.sf.historic_average`.sf.window_average`.sf.seasonal_window_average`.sf.constant`.sf.zero`.sf.nan in key .fc._registry];
+
+/ ---------------------------------------------------------------------------
+/ 6. prediction_intervals constructor option across all .sf baselines
+/ ---------------------------------------------------------------------------
+.tsfu._test_sf_pi:{[]
+  ci2:.fc.conformal[`n_windows`h`method!(2; 2; `conformal_distribution)];
+  ctors:(
+    ("rwd"; {[ci] .sf.rwd[(enlist `prediction_intervals)!enlist ci]});
+    ("historic_average"; {[ci] .sf.historic_average[(enlist `prediction_intervals)!enlist ci]});
+    ("window_average"; {[ci] .sf.window_average[`window_size`prediction_intervals!(3; ci)]});
+    ("seasonal_window_average"; {[ci] .sf.seasonal_window_average[`season_length`window_size`prediction_intervals!(2; 2; ci)]});
+    ("constant"; {[ci] .sf.constant[`constant`prediction_intervals!(5f; ci)]});
+    ("zero"; {[ci] .sf.zero[(enlist `prediction_intervals)!enlist ci]});
+    ("nan"; {[ci] .sf.nan[(enlist `prediction_intervals)!enlist ci]}));
+  {[ci2;item]
+    m:@[item 1; ci2; {(`err; x)}];
+    .tst.assert_equal["sf ",(item 0)," with prediction_intervals sets intervals:`conformal";
+      $[99h=type m; m`intervals; m]; `conformal];
+   }[ci2] each ctors;
+
+  m_nil:@[{.sf.window_average[`window_size`prediction_intervals!(3; (::))]}; ::; {(`err; x)}];
+  .tst.assert_equal["sf window_average prediction_intervals:: keeps intervals:`none";
+    $[99h=type m_nil; m_nil`intervals; m_nil]; `none];
+  .tst.assert_throws["sf window_average rejects invalid prediction_intervals";
+    {.sf.window_average[`window_size`prediction_intervals!(3; 123)]}];
+
+  wa_pi:@[{.sf.window_average[`window_size`prediction_intervals!(4; x)]}; ci2; {(`err; x)}];
+  if[not 99h=type wa_pi; :()];
+
+  / Mixed analytic (.sf.naive) + conformal (.sf.window_average with prediction_intervals) in one call
+  tmix:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+2f*sin 0.5*til 20);
+  if[.fc.has `.dist.qnorm;
+    fc_mix:.fc.forecast[(.sf.naive[()!()]; wa_pi); tmix; 2; (enlist `level)!enlist 80 95];
+    fc_nv_ref:.fc.forecast[enlist .sf.naive[()!()]; tmix; 2; (enlist `level)!enlist 80 95];
+    fc_wa_ref:.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 4]; tmix; 2; `level`intervals!(80 95; ci2)];
+    .tst.assert_approx["sf mixed forecast naive analytic lo_80 matches standalone";
+      fc_mix`naive_lo_80; fc_nv_ref`naive_lo_80; 1e-12];
+    .tst.assert_approx["sf mixed forecast wa conformal lo_80 matches standalone";
+      fc_mix`window_average_lo_80; fc_wa_ref`window_average_lo_80; 1e-12];
+    fs_mix:.fc.fit[(.sf.naive[()!()]; wa_pi); tmix; ()!()];
+    pr_mix:.fc.predict[fs_mix; 2; (enlist `level)!enlist 80 95];
+    .tst.assert_equal["sf mixed fit+predict equals forecast"; pr_mix; fc_mix];
+    cv_mix:.fc.cross_validation[(.sf.naive[()!()]; wa_pi); tmix; `h`n_windows`level!(2; 2; enlist 80f)];
+    cv_wa_ref:.fc.cross_validation[enlist .sf.window_average[(enlist `window_size)!enlist 4]; tmix; `h`n_windows`level`intervals!(2; 2; enlist 80f; ci2)];
+    .tst.assert_approx["sf mixed CV wa conformal lo_80 matches standalone";
+      cv_mix`window_average_lo_80; cv_wa_ref`window_average_lo_80; 1e-12]];
+ };
+.tsfu._test_sf_pi[];

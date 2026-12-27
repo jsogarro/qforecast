@@ -152,12 +152,13 @@
     $[has_ci;
       [m_by_i:flip mm;
        ctxs:cfg`ctxs; tr_sv:(cfg`tr_s)[;w]; tr_ev:(cfg`tr_e)[;w];
-       cres:{[m;ci;lvls;ctxs;tr_sv;tr_ev;m_by_i;i]
-         tr_c:.fc._slice_ctx[ctxs i; tr_sv i; tr_ev i];
-         cs:.[.fc._conformity_scores_core; (m; ()!(); 0b; tr_c; ci; 0b); {[e] (`fc_err; e)}];
+       cres:{[cfg;tr_sv;tr_ev;m_by_i;i]
+         tr_c:.fc._slice_ctx[(cfg`ctxs) i; tr_sv i; tr_ev i];
+         ci:cfg`ci;
+         cs:.[.fc._conformity_scores_core; (cfg`m; cfg`fb; cfg`has_fb; tr_c; ci; 0b); {[e] (`fc_err; e)}];
          if[(0h=type cs) and (2=count cs) and `fc_err~first cs; :(`fc_err; cs 1)];
-         (`fc_ok; .fc._conformal_apply[m_by_i i; cs; lvls; ci`method])
-        }[m;ci;lvls;ctxs;tr_sv;tr_ev;m_by_i] each til ni;
+         (`fc_ok; .fc._conformal_apply[m_by_i i; cs; cfg`lvls; ci`method])
+        }[cfg;tr_sv;tr_ev;m_by_i] each til ni;
        cerrs:where {`fc_err~first x} each cres;
        if[0<count cerrs; :(`fc_err; (cres first cerrs) 1)];
        cvals:{x 1} each cres;
@@ -361,17 +362,21 @@
   eq_nw:1=count distinct nw_by_i;
   nw_common:first nw_by_i;
 
-  if[has_ci;
-    .fc.validate[h=ci`h;
-      "cross_validation horizon h (",string[h],") must match conformal intervals h (",string[ci`h],")"];
-    $[`end~scfg`mode;
-      [ts:scfg`test_size;
-       .fc._validate_conformal_sizes[(p`n)-ts; uids; ci; ts];
-       if[not null scfg`input_size;
-         min_tr:min each tr_e-tr_s;
-         .fc._validate_conformal_sizes[min_tr; uids; ci; 0]]];
-      [min_tr:min each tr_e-tr_s;
-       .fc._validate_conformal_sizes[min_tr; uids; ci; 0]]]];
+  eff_cis:{[has_ci;ci;m] .fc._eff_ci[m;has_ci;ci]}[has_ci;ci] each ms;
+  has_cis:{0<count x} each eff_cis;
+  if[0<count lvls;
+    {[h;scfg;pn;uids;tr_s;tr_e;mc]
+      .fc.validate[h=mc`h;
+        "cross_validation horizon h (",string[h],") must match conformal intervals h (",string[mc`h],")"];
+      $[`end~scfg`mode;
+        [ts:scfg`test_size;
+         .fc._validate_conformal_sizes[pn-ts; uids; mc; ts];
+         if[not null scfg`input_size;
+           min_tr:min each tr_e-tr_s;
+           .fc._validate_conformal_sizes[min_tr; uids; mc; 0]]];
+        [min_tr:min each tr_e-tr_s;
+         .fc._validate_conformal_sizes[min_tr; uids; mc; 0]]];
+     }[h;scfg;p`n;uids;tr_s;tr_e] each distinct eff_cis where has_cis];
 
   ctxs:.fc._extract_ctxs p;
 
@@ -388,24 +393,26 @@
   j:0;
   while[j<count ms;
     m:ms j; al:m`alias;
+    m_ci:eff_cis j;
+    m_has_ci:has_cis j;
     can_p:(rf`is_true) and eq_nw and (`panel_fit in key m) and `panel_predict in key m;
     mres:()!();
     done:0b;
     if[can_p;
-      pcfg:`p`ctxs`m`tr_s`tr_e`te_s`h`lvls`want_f`has_ci`ci!(p;ctxs;m;tr_s;tr_e;te_s;h;lvls;want_f;has_ci;ci);
+      pcfg:`p`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`has_ci`ci!(p;ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;m_has_ci;m_ci);
       pr:.fc._cv_run_panel[pcfg; nw_common; use_p; ch];
       if[`fc_ok~pr 0; mres:pr 1; done:1b];
       if[(not done) and not has_fb; 'pr 1]];
     if[not done;
       pscfg:`ctxs`m`fb`has_fb`tr_s`tr_e`te_s`h`lvls`want_f`rf_freq`has_ci`ci!(
-        ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;rf`freq;has_ci;ci);
+        ctxs;m;fb;has_fb;tr_s;tr_e;te_s;h;lvls;want_f;rf`freq;m_has_ci;m_ci);
       mres:$[rf`is_true;
         .fc._cv_run_refit_ps[pscfg; nw_by_i; use_p; ch];
         .fc._cv_run_fwd_ps[pscfg; nw_by_i; use_p; ch]]];
     col_names,:al;
     col_vals,:enlist mres`mean;
     if[0<count lvls;
-      lo_ord:$[has_ci; reverse til count lvls; til count lvls];
+      lo_ord:$[m_has_ci; reverse til count lvls; til count lvls];
       col_names,:.fc._col_lo[al] each lvls lo_ord;
       col_vals,:(mres`lo) lo_ord;
       col_names,:.fc._col_hi[al] each lvls;

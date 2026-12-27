@@ -88,11 +88,12 @@
  };
 
 .sf._rwd:{[opts]
-  o:.fc._opts[opts;enlist `alias];
+  o:.fc._opts[opts;`alias`prediction_intervals];
   al:$[`alias in key o; o`alias; `rwd];
+  pi:.fc._with_model_pi[()!(); o; `analytic];
   .fc.spec[`rwd;.sf._rwd_fit;.sf._rwd_predict;
-    `alias`panel_fit`panel_predict`fitted`intervals!(
-      al; .sf._rwd_panel_fit; .sf._rwd_panel_predict; .sf._rwd_fitted; `analytic)]
+    `alias`opts`panel_fit`panel_predict`fitted`intervals!(
+      al; pi`opts; .sf._rwd_panel_fit; .sf._rwd_panel_predict; .sf._rwd_fitted; pi`intervals)]
  };
 
 / ---------------------------------------------------------------------------
@@ -148,11 +149,12 @@
  };
 
 .sf._historic_average:{[opts]
-  o:.fc._opts[opts;enlist `alias];
+  o:.fc._opts[opts;`alias`prediction_intervals];
   al:$[`alias in key o; o`alias; `historic_average];
+  pi:.fc._with_model_pi[()!(); o; `analytic];
   .fc.spec[`historic_average;.sf._ha_fit;.sf._ha_predict;
-    `alias`panel_fit`panel_predict`fitted`intervals!(
-      al; .sf._ha_panel_fit; .sf._ha_panel_predict; .sf._ha_fitted; `analytic)]
+    `alias`opts`panel_fit`panel_predict`fitted`intervals!(
+      al; pi`opts; .sf._ha_panel_fit; .sf._ha_panel_predict; .sf._ha_fitted; pi`intervals)]
  };
 
 / ---------------------------------------------------------------------------
@@ -184,14 +186,15 @@
  };
 
 .sf._window_average:{[opts]
-  o:.fc._opts[opts;`window_size`alias];
+  o:.fc._opts[opts;`window_size`alias`prediction_intervals];
   .fc.validate[`window_size in key o; "window_size is required"];
   w:.fc._pos_int[o`window_size;"window_size"];
   al:$[`alias in key o; o`alias; `window_average];
+  pi:.fc._with_model_pi[(enlist `window_size)!enlist w; o; `none];
   .fc.spec[`window_average;.sf._wa_fit;.sf._wa_predict;
     `alias`opts`panel_fit`panel_predict`intervals!(
-      al; (enlist `window_size)!enlist w;
-      .sf._wa_panel_fit; .sf._wa_panel_predict; `none)]
+      al; pi`opts;
+      .sf._wa_panel_fit; .sf._wa_panel_predict; pi`intervals)]
  };
 
 / ---------------------------------------------------------------------------
@@ -231,16 +234,17 @@
  };
 
 .sf._seasonal_window_average:{[opts]
-  o:.fc._opts[opts;`season_length`window_size`alias];
+  o:.fc._opts[opts;`season_length`window_size`alias`prediction_intervals];
   .fc.validate[`season_length in key o; "season_length is required"];
   .fc.validate[`window_size in key o; "window_size is required"];
   m:.fc._pos_int[o`season_length;"season_length"];
   w:.fc._pos_int[o`window_size;"window_size"];
   al:$[`alias in key o; o`alias; `seasonal_window_average];
+  pi:.fc._with_model_pi[`season_length`window_size!(m;w); o; `none];
   .fc.spec[`seasonal_window_average;.sf._swa_fit;.sf._swa_predict;
     `alias`opts`panel_fit`panel_predict`intervals!(
-      al; `season_length`window_size!(m;w);
-      .sf._swa_panel_fit; .sf._swa_panel_predict; `none)]
+      al; pi`opts;
+      .sf._swa_panel_fit; .sf._swa_panel_predict; pi`intervals)]
  };
 
 / ---------------------------------------------------------------------------
@@ -287,31 +291,32 @@
   `mean`lo`hi!(mm; nl#enlist mm; nl#enlist mm)
  };
 
-.sf._const_spec:{[nm;al;c]
+.sf._const_spec:{[nm;al;c;o]
+  pi:.fc._with_model_pi[(enlist `constant)!enlist `float$c; o; `analytic];
   .fc.spec[nm;.sf._const_fit nm;.sf._const_predict;
     `alias`opts`panel_fit`panel_predict`forward`fitted`intervals!(
-      al; (enlist `constant)!enlist `float$c;
+      al; pi`opts;
       .sf._const_panel_fit; .sf._const_panel_predict;
-      .sf._const_forward; .sf._const_fitted; `analytic)]
+      .sf._const_forward; .sf._const_fitted; pi`intervals)]
  };
 
 .sf._constant:{[opts]
-  o:.fc._opts[opts;`constant`alias];
+  o:.fc._opts[opts;`constant`alias`prediction_intervals];
   .fc.validate[`constant in key o; "constant is required"];
   c:o`constant;
   .fc.validate[(0>type c) and abs[type c] in 5 6 7 8 9h; "constant must be a numeric scalar"];
   al:$[`alias in key o; o`alias; `constant];
-  .sf._const_spec[`constant; al; c]
+  .sf._const_spec[`constant; al; c; o]
  };
 
 .sf._zero:{[opts]
-  o:.fc._opts[opts;enlist `alias];
+  o:.fc._opts[opts;`alias`prediction_intervals];
   al:$[`alias in key o; o`alias; `zero];
-  .sf._const_spec[`zero; al; 0f]
+  .sf._const_spec[`zero; al; 0f; o]
  };
 
 .sf._nan:{[opts]
-  o:.fc._opts[opts;enlist `alias];
+  o:.fc._opts[opts;`alias`prediction_intervals];
   al:$[`alias in key o; o`alias; `nan];
-  .sf._const_spec[`nan; al; 0n]
+  .sf._const_spec[`nan; al; 0n; o]
  };

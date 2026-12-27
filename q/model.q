@@ -46,6 +46,20 @@
   .fc._check_spec base,extra
  };
 
+.fc._with_model_pi:{[mo;o;def_im]
+  if[not `prediction_intervals in key o; :`opts`intervals!(mo;def_im)];
+  pi:o`prediction_intervals;
+  if[(::)~pi; :`opts`intervals!(mo;def_im)];
+  ci:.fc._check_conformal pi;
+  `opts`intervals!(mo,(enlist `prediction_intervals)!enlist ci; `conformal)
+ };
+
+.fc._eff_ci:{[m;has_ci;ci]
+  if[has_ci; :ci];
+  mo:m`opts;
+  $[`prediction_intervals in key mo; mo`prediction_intervals; ()!()]
+ };
+
 / ---------------------------------------------------------------------------
 / Per-series native ema on unpadded panel slices (never matrix or null-led)
 / ---------------------------------------------------------------------------
@@ -185,11 +199,12 @@
  };
 
 .fc.naive:{[opts]
-  o:.fc._opts[opts;enlist `alias];
+  o:.fc._opts[opts;`alias`prediction_intervals];
   al:$[`alias in key o; o`alias; `naive];
+  pi:.fc._with_model_pi[()!(); o; `analytic];
   .fc.spec[`naive;.fc._naive_fit;.fc._naive_predict;
-    `alias`panel_fit`panel_predict`forward`fitted`sample`intervals!(
-      al;.fc._naive_panel_fit;.fc._naive_panel_predict;.fc._naive_forward;.fc._naive_fitted;.fc._naive_sample;`analytic)]
+    `alias`opts`panel_fit`panel_predict`forward`fitted`sample`intervals!(
+      al;pi`opts;.fc._naive_panel_fit;.fc._naive_panel_predict;.fc._naive_forward;.fc._naive_fitted;.fc._naive_sample;pi`intervals)]
  };
 
 .fc._snaive_fit:{[ctx;o]
@@ -260,17 +275,18 @@
  };
 
 .fc.seasonal_naive:{[opts]
-  o:.fc._opts[opts;`season_length`alias];
+  o:.fc._opts[opts;`season_length`alias`prediction_intervals];
   .fc.validate[`season_length in key o; "season_length is required"];
   m:o`season_length;
   .fc.validate[$[type[m] in -6 -7h; (not null m) and m>0; 0b];
     "season_length must be a positive integer"];
   al:$[`alias in key o; o`alias; `seasonal_naive];
+  pi:.fc._with_model_pi[(enlist `season_length)!enlist `long$m; o; `analytic];
   .fc.spec[`seasonal_naive;.fc._snaive_fit;.fc._snaive_predict;
     `alias`opts`panel_fit`panel_predict`forward`fitted`sample`intervals!(
-      al; (enlist `season_length)!enlist `long$m;
+      al; pi`opts;
       .fc._snaive_panel_fit; .fc._snaive_panel_predict;
-      .fc._snaive_forward; .fc._snaive_fitted; .fc._snaive_sample; `analytic)]
+      .fc._snaive_forward; .fc._snaive_fitted; .fc._snaive_sample; pi`intervals)]
  };
 
 / ---------------------------------------------------------------------------
@@ -360,14 +376,18 @@
   req_x:.fc._needs_union[ms;fb;has_fb];
   miss_x:req_x where not req_x in key p`X;
   .fc.validate[0=count miss_x; "missing required exogenous column(s): ",", " sv string miss_x];
-  if[has_ci; .fc._validate_conformal_sizes[p`n; p`ids; ci; 0]];
+  eff_cis:{[has_ci;ci;m] .fc._eff_ci[m;has_ci;ci]}[has_ci;ci] each ms;
+  has_cis:{0<count x} each eff_cis;
+  any_ci:any has_cis;
+  if[any_ci;
+    {[pn;pids;mc] .fc._validate_conformal_sizes[pn; pids; mc; 0]}[p`n; p`ids] each distinct eff_cis where has_cis];
   ni:count p`ids;
   stv:p`start; nv:p`n; env:stv+nv-1;
   last_ds:p[`ds] env;
   idxs:{x+til y}'[stv;nv];
   y_long:raze {[Y;i;ix] Y[ix;i]}[p`Y]'[til ni;idxs];
   ctxs:();
-  need_ctxs:has_ci or any {not (`panel_fit in key x) and `panel_predict in key x} each ms;
+  need_ctxs:any_ci or any {not (`panel_fit in key x) and `panel_predict in key x} each ms;
   if[need_ctxs; ctxs:.fc._extract_ctxs p];
 
   fitted_list:enlist (::);
@@ -376,16 +396,18 @@
   j:0;
   while[j<count ms;
     m:ms j;
+    m_ci:eff_cis j;
+    m_has_ci:has_cis j;
     can_p:(`panel_fit in key m) and `panel_predict in key m;
     done:0b;
     if[can_p;
       pr:.[m`panel_fit; (p; m`opts); {[e] (`fc_err; e)}];
       if[not (0h=type pr) and (2=count pr) and `fc_err~first pr;
-        if[has_ci;
+        if[m_has_ci;
           cs_res:.fc._map_chunked[
             {[m;fb;has_fb;ci;ctx]
               .[.fc._conformity_scores_core; (m;fb;has_fb;ctx;ci;0b); {[e] (`fc_err; e)}]
-             }[m;fb;has_fb;ci];
+             }[m;fb;has_fb;m_ci];
             ctxs; use_p; ch];
           errs:where {(0h=type x) and (2=count x) and `fc_err~first x} each cs_res;
           if[0<count errs; '(cs_res first errs) 1];
@@ -399,8 +421,8 @@
       if[0=count ctxs; ctxs:.fc._extract_ctxs p];
       ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p;ch];
       fst:ps`fitted; fbm:ps`fb_mask;
-      if[has_ci;
-        cs_cfg:(m;fb;has_fb;fbm;ctxs;ci);
+      if[m_has_ci;
+        cs_cfg:(m;fb;has_fb;fbm;ctxs;m_ci);
         cs_res:.fc._map_chunked[
           {[c;i]
             am:$[(c 3) i; c 1; c 0];
@@ -433,9 +455,13 @@
   fb:fs`fallback;
   has_ci:$[`intervals in key fs; 0<count fs`intervals; 0b];
   ci:$[has_ci; fs`intervals; ()!()];
-  if[has_ci and 0<count lvls;
-    .fc.validate[hl=ci`h;
-      "prediction horizon h (",string[hl],") must match conformal intervals h (",string[ci`h],")"]];
+  eff_cis:{[has_ci;ci;m] .fc._eff_ci[m;has_ci;ci]}[has_ci;ci] each ms;
+  has_cis:{0<count x} each eff_cis;
+  if[0<count lvls;
+    {[hl;mc]
+      .fc.validate[hl=mc`h;
+        "prediction horizon h (",string[hl],") must match conformal intervals h (",string[mc`h],")"];
+     }[hl] each eff_cis where has_cis];
 
   ks:1+til hl;
   fds_per_id:{[freq;ks;ld] .fc.step[ld;freq;ks]}[fs`freq;ks] each fs`last_ds;
@@ -454,25 +480,27 @@
   j:0;
   while[j<count ms;
     m:ms j; al:m`alias;
+    m_ci:eff_cis j;
+    m_has_ci:has_cis j;
     st:fs[`fitted] j;
     is_p:fs[`is_panel] j;
     fb_m:fs[`fb_mask] j;
-    if[(0<count lvls) and not has_ci;
+    if[(0<count lvls) and not m_has_ci;
       .fc.validate[.fc._has_intervals[m;st;is_p;fb_m;fb];
         "model ",(string al)," does not support prediction intervals"]];
     $[is_p;
       [pfctx:`ds`X!(flip fds_per_id; fx`panel);
-       plvls:$[has_ci; 0#0f; lvls];
+       plvls:$[m_has_ci; 0#0f; lvls];
        pres:m[`panel_predict][st;hl;pfctx;plvls];
        mm:pres`mean;
        .fc.validate[(hl=count mm) and all ni=count each mm; "panel_predict mean must be h x N"];
        col_names,:al;
        col_vals,:enlist `float$raze flip mm;
        if[0<count lvls;
-         $[has_ci;
+         $[m_has_ci;
            [m_by_i:flip mm;
             cs_list:st`cs;
-            cres:{[meth;lvls;mn;cs] .fc._conformal_apply[mn;cs;lvls;meth]}[ci`method;lvls]'[m_by_i;cs_list];
+            cres:{[meth;lvls;mn;cs] .fc._conformal_apply[mn;cs;lvls;meth]}[m_ci`method;lvls]'[m_by_i;cs_list];
             rev_i:reverse til count lvls;
             col_names,:.fc._col_lo[al] each lvls rev_i;
             col_vals,:{[cr;li] `float$raze {(x`lo) y}[;li] each cr}[cres] each rev_i;
@@ -486,8 +514,8 @@
             col_names,:.fc._col_hi[al] each lvls;
             col_vals,:{`float$raze flip x} each him]]]];
       [fidxs:til ni;
-       plvls:$[has_ci; 0#0f; lvls];
-       pcfg:(m;fb;fb_m;st;fds_per_id;fx`per_id;hl;plvls;has_ci;ci;lvls);
+       plvls:$[m_has_ci; 0#0f; lvls];
+       pcfg:(m;fb;fb_m;st;fds_per_id;fx`per_id;hl;plvls;m_has_ci;m_ci;lvls);
        pres_list:.fc._map_chunked[
          {[c;i]
            am:$[(c 2) i; c 1; c 0];
@@ -503,7 +531,7 @@
        col_names,:al;
        col_vals,:enlist `float$raze {x`mean} each pres_list;
        if[0<count lvls;
-         lo_ord:$[has_ci; reverse til count lvls; til count lvls];
+         lo_ord:$[m_has_ci; reverse til count lvls; til count lvls];
          col_names,:.fc._col_lo[al] each lvls lo_ord;
          col_vals,:{[pl;li] `float$raze {(x`lo) y}[;li] each pl}[pres_list] each lo_ord;
          col_names,:.fc._col_hi[al] each lvls;
@@ -633,6 +661,8 @@
   j:0;
   while[j<count ms;
     m:ms j; al:m`alias;
+    m_ci:.fc._eff_ci[m;has_ci;ci];
+    m_has_ci:0<count m_ci;
     st:(fs`fitted) j;
     is_p:(fs`is_panel) j;
     fb_m:(fs`fb_mask) j;
@@ -653,22 +683,22 @@
         if[0=count ctxs; ctxs:.fc._extract_ctxs .fc.panel[t;popts]];
         ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p;ch];
         st:ps`fitted; fb_m:ps`fb_mask; is_p:0b;
-        if[has_ci;
+        if[m_has_ci;
           st:{[m;fb;has_fb;fbm;ctxs;ci;st;i]
             am:$[fbm i; fb; m];
             (st i),(enlist `cs)!enlist .fc._conformity_scores_core[am;fb;has_fb;ctxs i;ci;0b]
-           }[m;fb;has_fb;fb_m;ctxs;ci;st] each til ni]]];
+           }[m;fb;has_fb;fb_m;ctxs;m_ci;st] each til ni]]];
     if[not done;
       if[0=count ctxs; ctxs:.fc._extract_ctxs .fc.panel[t;popts]];
       fcfg:`m`fb`has_fb`st`fb_m`ctxs`lvls`al!(m;fb;has_fb;st;fb_m;ctxs;lvls;al);
       ev:.fc._fitted_per_series_fb[fcfg;use_p;ch];
       ev_st:ev`st; ev_fb:ev`fb_mask;
-      if[has_ci;
+      if[m_has_ci;
         ev_st:{[fb;has_fb;old_fb;new_fb;ctxs;ci;st;i]
           if[(new_fb i) and not old_fb i;
             :(st i),(enlist `cs)!enlist .fc._conformity_scores_core[fb;fb;has_fb;ctxs i;ci;0b]];
           st i
-         }[fb;has_fb;fb_m;ev_fb;ctxs;ci;ev_st] each til ni];
+         }[fb;has_fb;fb_m;ev_fb;ctxs;m_ci;ev_st] each til ni];
       fcols,:enlist ev`col;
       out_fitted,:enlist ev_st;
       out_is_panel,:0b;
