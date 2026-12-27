@@ -1,7 +1,5 @@
 / lag_transforms.q — Lag and 19 lag-transform specs in batch and update form (.mlf)
 
-.mlf._SEP:enlist "c"$31;
-
 .mlf._KINDS:`lag`rolling_mean`rolling_std`rolling_min`rolling_max`rolling_quantile,
   `seasonal_rolling_mean`seasonal_rolling_std`seasonal_rolling_min`seasonal_rolling_max,
   `seasonal_rolling_quantile`expanding_mean`expanding_std`expanding_min`expanding_max,
