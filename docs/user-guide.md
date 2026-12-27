@@ -317,3 +317,23 @@ t:([] id:`a`a`b`b; ds:1 2 1 2; y:10 12 20 24f; m1:9 13 19 25f; m2:11 11 21 23f;
 tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 .fc.evaluate[t; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(tr; 80; `mean)]
 ```
+
+## Prophet Trend, Scaling, and Changepoints
+
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) mirrors `prophet` 1.6.0's data preparation, changepoint placement, and growth curves:
+
+- **Model configuration**: `.prophet.model[opts]` validates all growth, scaling, changepoint, seasonality, and holiday options up front (`mcmc_samples` must be `0`; `holidays_mode` inherits `seasonality_mode` when omitted).
+- **Scaling modes**: `absmax` scales by `max abs y` with `floor = 0f` (or `max abs y - floor` for logistic growth with a `floor` column); `minmax` scales by `max y - min y` with `floor = min y` (or `max cap - min floor` for logistic growth with `floor`). Zero scale defaults to `1f`. Because `floor` is a q keyword, build logistic tables with `` flip `ds`y`cap`floor!(...) ``.
+- **Changepoints**: `changepoint_range` accepts either a fraction in `[0, 1]` or a 2-element `(start; end)` date/timestamp pair. `n_changepoints` is capped at `hist_size - 1`, positions use banker's rounding on evenly spaced indices matching NumPy, and zero-changepoint models place a dummy `0f` in `changepoints_t`.
+- **Trend curves**: `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, and `.prophet.flat_trend` evaluate trends on scaled time `t` using `bin` and `sums` (plus a `scan` over changepoints for logistic continuity offsets). `.prophet.predict_trend[fm; future]` evaluates on raw or pre-scaled future tables and rescales to the original target scale.
+
+```q
+\l prophet/q/load.q
+m:.prophet.model[`growth`scaling`changepoint_range!(`linear; `minmax; 2020.01.03 2020.01.08)];
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+sr:.prophet._setup[m; t; 1b];
+fm:.prophet._changepoints[sr`model];
+ig:.prophet._init_growth[fm; sr`df];
+fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
+.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]
+```
