@@ -507,6 +507,16 @@ def _run_single_case(
     rename_map = dict(zip(py_rec_cols, q_rec_cols, strict=True))
     reconciled_q = reconciled_d.rename(columns=rename_map)
 
+    S_mat = S_df.iloc[:, 1:].to_numpy(dtype=np.float64)
+    n_series, n_bottom = S_mat.shape
+    for col in q_rec_cols:
+        mat = reconciled_q[col].to_numpy(dtype=np.float64).reshape(n_series, -1)
+        coh_err = float(np.max(np.abs(mat - S_mat @ mat[n_series - n_bottom :])))
+        if coh_err > 1e-9:
+            raise AssertionError(
+                f"Reference fixture incoherent on {name}.{col}: {coh_err}"
+            )
+
     tag_levels = list(tags.keys())
     tags_out = {k: [str(u) for u in tags[k].tolist()] for k in tag_levels}
 
@@ -668,9 +678,9 @@ def gen_hts_single() -> dict[str, Any]:
         )
     )
 
-    # 5. unbalanced_fitted: absent dates in Y_df for one city -> nanmean handling in TopDown/MiddleOut
+    # 5. unbalanced_fitted: absent early dates for Region R1 -> nanmean handling in TopDown/MiddleOut
     df_unbal = df_strict.loc[
-        ~((df_strict["City"] == "C1") & (df_strict["ds"] < pd.Timestamp("2018-04-01")))
+        ~((df_strict["Region"] == "R1") & (df_strict["ds"] < pd.Timestamp("2018-04-01")))
     ].reset_index(drop=True)
     Y_u, S_u, tags_u = aggregate(df=df_unbal, spec=spec_strict, sparse_s=False)
     _, S_u_sp, _ = aggregate(df=df_unbal, spec=spec_strict, sparse_s=True)
