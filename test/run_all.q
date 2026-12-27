@@ -131,7 +131,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_cv.q";
   "test/unit/test_cv.q";
   "test/tieout/test_conformal.q";
-  "test/unit/test_conformal.q");
+  "test/unit/test_conformal.q";
+  "test/tieout/test_transform.q";
+  "test/unit/test_transform.q");
 
 / Load qforecast.sf after core-only tests (keeps test_conformal_core_only strict)
 .tst._load_file {$[count x;x;"sf/q/load.q"]} getenv `QFORECAST_SF_LIB;
