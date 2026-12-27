@@ -126,6 +126,8 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/unit/test_require.q";
   "test/tieout/test_panel.q";
   "test/unit/test_panel.q";
+  "test/tieout/test_metrics.q";
+  "test/unit/test_metrics.q";
   "test/tieout/test_driver.q";
   "test/unit/test_model.q";
   "test/tieout/test_cv.q";
@@ -149,7 +151,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
 
 .tst._load_file each (
   "test/tieout/test_hts_aggregate.q";
-  "test/unit/test_hts_aggregate.q");
+  "test/unit/test_hts_aggregate.q";
+  "test/tieout/test_hts_single.q";
+  "test/unit/test_hts_single.q");
 
 / Load qforecast.mlf
 .tst._load_file {$[count x;x;"mlf/q/load.q"]} getenv `QFORECAST_MLF_LIB;

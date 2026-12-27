@@ -25,7 +25,9 @@ import sktime
 import statsforecast
 import statsforecast.simulation as sf_sim
 import utilsforecast
+import utilsforecast.evaluation as uf_eval
 import utilsforecast.feature_engineering as uf_fe
+import utilsforecast.losses as uf_losses
 import utilsforecast.preprocessing as uf_pre
 import utilsforecast.processing as uf_proc
 from mlforecast.grouped_array import GroupedArray as MlfGroupedArray
@@ -1978,8 +1980,492 @@ def gen_simulate() -> dict[str, Any]:
     return data
 
 
+def _fmt_metric_val(val: Any) -> float | str | None:
+    if pd.isna(val):
+        return None
+    fval = float(val)
+    if math.isnan(fval):
+        return None
+    if math.isinf(fval):
+        return "inf" if fval > 0 else "-inf"
+    return fval
+
+
+def _serialize_loss_df(df: pd.DataFrame, models: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": [str(x) for x in df["unique_id"].tolist()]}
+    if "cutoff" in df.columns:
+        out["cutoff"] = [int(x) for x in df["cutoff"].tolist()]
+    for m in models:
+        out[m] = [_fmt_metric_val(x) for x in df[m].tolist()]
+    return out
+
+
+def _serialize_eval_df(df: pd.DataFrame, models: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if "unique_id" in df.columns:
+        out["id"] = [str(x) for x in df["unique_id"].tolist()]
+    if "cutoff" in df.columns:
+        out["cutoff"] = [int(x) for x in df["cutoff"].tolist()]
+    out["metric"] = [str(x) for x in df["metric"].tolist()]
+    for m in models:
+        out[m] = [_fmt_metric_val(x) for x in df[m].tolist()]
+    return out
+
+
+def _build_metrics_dfs() -> tuple[pd.DataFrame, pd.DataFrame, list[str], list[str]]:
+    rng = np.random.default_rng(20261227)
+    uids = [f"s{i}" for i in range(5)]
+    models = ["m0", "m1", "m2"]
+    horizon = 24
+    train_len = 36
+    train_rows: list[dict[str, Any]] = []
+    eval_rows: list[dict[str, Any]] = []
+    for s_idx, uid in enumerate(uids):
+        base = 12.0 + 5.0 * s_idx
+        for t in range(train_len):
+            seas = 3.0 * math.sin(2.0 * math.pi * t / 12.0)
+            y_tr = max(0.5, base + 0.15 * t + seas + float(rng.normal(0.0, 0.6)))
+            train_rows.append({"unique_id": uid, "ds": t, "y": round(y_tr, 6)})
+        for h in range(horizon):
+            t = train_len + h
+            seas = 3.0 * math.sin(2.0 * math.pi * t / 12.0)
+            y_val = round(
+                max(0.5, base + 0.15 * t + seas + float(rng.normal(0.0, 0.8))), 6
+            )
+            if (s_idx == 1 and h in (2, 9, 17)) or (s_idx == 3 and h in (0, 12)):
+                y_val = 0.0
+            row: dict[str, Any] = {"unique_id": uid, "ds": t, "y": y_val}
+            for m_idx, m in enumerate(models):
+                bias_shift = (-0.6, 0.4, 0.15 * (s_idx - 2))[m_idx]
+                pred = round(
+                    max(
+                        0.25,
+                        y_val + bias_shift + float(rng.normal(0.0, 0.7 + 0.25 * m_idx)),
+                    ),
+                    6,
+                )
+                if s_idx == 1 and h == 2 and m_idx == 0:
+                    pred = 0.0
+                row[m] = pred
+                spread = 1.2 + 0.35 * m_idx + 0.05 * h
+                row[f"{m}_q10"] = round(pred - 1.28 * spread, 6)
+                row[f"{m}_q50"] = round(pred + 0.05 * (m_idx - 1), 6)
+                row[f"{m}_q90"] = round(pred + 1.28 * spread, 6)
+                row[f"{m}-lo-80"] = round(pred - 1.28155 * spread, 6)
+                row[f"{m}-hi-80"] = round(pred + 1.28155 * spread, 6)
+                row[f"{m}-lo-95"] = round(pred - 1.95996 * spread, 6)
+                row[f"{m}-hi-95"] = round(pred + 1.95996 * spread, 6)
+            eval_rows.append(row)
+    return pd.DataFrame(train_rows), pd.DataFrame(eval_rows), uids, models
+
+
+@dataclass(frozen=True)
+class _MetricsCtx:
+    train_df: pd.DataFrame
+    eval_df: pd.DataFrame
+    eval_driver_df: pd.DataFrame
+    tweedie_df: pd.DataFrame
+    tweedie_pos_df: pd.DataFrame
+    cv_df: pd.DataFrame
+    cv_train_df: pd.DataFrame
+    custom_weights: pd.DataFrame
+    models: list[str]
+    levels: list[int]
+    quantiles: np.ndarray
+
+
+def _metrics_losses_dict(ctx: _MetricsCtx) -> dict[str, Any]:
+    eval_df = ctx.eval_df
+    train_df = ctx.train_df
+    tweedie_df = ctx.tweedie_df
+    tweedie_pos_df = ctx.tweedie_pos_df
+    models = ctx.models
+    quantiles = ctx.quantiles
+    q_map_10 = {m: f"{m}_q10" for m in models}
+    q_map_50 = {m: f"{m}_q50" for m in models}
+    q_map_90 = {m: f"{m}_q90" for m in models}
+    mq_map = {m: [f"{m}_q10", f"{m}_q50", f"{m}_q90"] for m in models}
+    return {
+        "mae": _serialize_loss_df(uf_losses.mae(df=eval_df, models=models), models),
+        "mse": _serialize_loss_df(uf_losses.mse(df=eval_df, models=models), models),
+        "rmse": _serialize_loss_df(uf_losses.rmse(df=eval_df, models=models), models),
+        "bias": _serialize_loss_df(uf_losses.bias(df=eval_df, models=models), models),
+        "cfe": _serialize_loss_df(uf_losses.cfe(df=eval_df, models=models), models),
+        "pis": _serialize_loss_df(uf_losses.pis(df=eval_df, models=models), models),
+        "spis": _serialize_loss_df(
+            uf_losses.spis(df=eval_df, models=models, train_df=train_df), models
+        ),
+        "linex_pos": _serialize_loss_df(
+            uf_losses.linex(df=eval_df, models=models, a=0.5), models
+        ),
+        "linex_neg": _serialize_loss_df(
+            uf_losses.linex(df=eval_df, models=models, a=-0.3), models
+        ),
+        "mape": _serialize_loss_df(uf_losses.mape(df=eval_df, models=models), models),
+        "smape": _serialize_loss_df(uf_losses.smape(df=eval_df, models=models), models),
+        "nd": _serialize_loss_df(uf_losses.nd(df=eval_df, models=models), models),
+        "wape": _serialize_loss_df(uf_losses.wape(df=eval_df, models=models), models),
+        "mase_1": _serialize_loss_df(
+            uf_losses.mase(df=eval_df, models=models, seasonality=1, train_df=train_df),
+            models,
+        ),
+        "mase_12": _serialize_loss_df(
+            uf_losses.mase(df=eval_df, models=models, seasonality=12, train_df=train_df),
+            models,
+        ),
+        "rmae_m0": _serialize_loss_df(
+            uf_losses.rmae(df=eval_df, models=models, baseline="m0"), models
+        ),
+        "msse_1": _serialize_loss_df(
+            uf_losses.msse(df=eval_df, models=models, seasonality=1, train_df=train_df),
+            models,
+        ),
+        "msse_12": _serialize_loss_df(
+            uf_losses.msse(df=eval_df, models=models, seasonality=12, train_df=train_df),
+            models,
+        ),
+        "rmsse_1": _serialize_loss_df(
+            uf_losses.rmsse(df=eval_df, models=models, seasonality=1, train_df=train_df),
+            models,
+        ),
+        "rmsse_12": _serialize_loss_df(
+            uf_losses.rmsse(
+                df=eval_df, models=models, seasonality=12, train_df=train_df
+            ),
+            models,
+        ),
+        "quantile_loss_01": _serialize_loss_df(
+            uf_losses.quantile_loss(df=eval_df, models=q_map_10, q=0.1), models
+        ),
+        "quantile_loss_05": _serialize_loss_df(
+            uf_losses.quantile_loss(df=eval_df, models=q_map_50, q=0.5), models
+        ),
+        "quantile_loss_09": _serialize_loss_df(
+            uf_losses.quantile_loss(df=eval_df, models=q_map_90, q=0.9), models
+        ),
+        "scaled_quantile_loss_01_m1": _serialize_loss_df(
+            uf_losses.scaled_quantile_loss(
+                df=eval_df, models=q_map_10, seasonality=1, train_df=train_df, q=0.1
+            ),
+            models,
+        ),
+        "scaled_quantile_loss_09_m12": _serialize_loss_df(
+            uf_losses.scaled_quantile_loss(
+                df=eval_df, models=q_map_90, seasonality=12, train_df=train_df, q=0.9
+            ),
+            models,
+        ),
+        "mqloss": _serialize_loss_df(
+            uf_losses.mqloss(df=eval_df, models=mq_map, quantiles=quantiles), models
+        ),
+        "scaled_mqloss_1": _serialize_loss_df(
+            uf_losses.scaled_mqloss(
+                df=eval_df,
+                models=mq_map,
+                quantiles=quantiles,
+                seasonality=1,
+                train_df=train_df,
+            ),
+            models,
+        ),
+        "scaled_mqloss_12": _serialize_loss_df(
+            uf_losses.scaled_mqloss(
+                df=eval_df,
+                models=mq_map,
+                quantiles=quantiles,
+                seasonality=12,
+                train_df=train_df,
+            ),
+            models,
+        ),
+        "scaled_crps": _serialize_loss_df(
+            uf_losses.scaled_crps(df=eval_df, models=mq_map, quantiles=quantiles),
+            models,
+        ),
+        "coverage_80": _serialize_loss_df(
+            uf_losses.coverage(df=eval_df, models=models, level=80), models
+        ),
+        "coverage_95": _serialize_loss_df(
+            uf_losses.coverage(df=eval_df, models=models, level=95), models
+        ),
+        "calibration_01": _serialize_loss_df(
+            uf_losses.calibration(df=eval_df, models=q_map_10), models
+        ),
+        "calibration_09": _serialize_loss_df(
+            uf_losses.calibration(df=eval_df, models=q_map_90), models
+        ),
+        "winkler_80": _serialize_loss_df(
+            uf_losses.winkler_score(df=eval_df, models=models, level=80), models
+        ),
+        "winkler_95": _serialize_loss_df(
+            uf_losses.winkler_score(df=eval_df, models=models, level=95), models
+        ),
+        "tweedie_0": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_df, models=models, power=0.0), models
+        ),
+        "tweedie_05": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_df, models=models, power=0.5), models
+        ),
+        "tweedie_1": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_df, models=models, power=1.0), models
+        ),
+        "tweedie_15": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_df, models=models, power=1.5), models
+        ),
+        "tweedie_2": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_pos_df, models=models, power=2.0),
+            models,
+        ),
+        "tweedie_25": _serialize_loss_df(
+            uf_losses.tweedie_deviance(df=tweedie_pos_df, models=models, power=2.5),
+            models,
+        ),
+    }
+
+
+def _metrics_evaluate_and_edges(
+    ctx: _MetricsCtx,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    eval_driver_df = ctx.eval_driver_df
+    train_df = ctx.train_df
+    cv_df = ctx.cv_df
+    cv_train_df = ctx.cv_train_df
+    custom_weights = ctx.custom_weights
+    models = ctx.models
+    levels = ctx.levels
+    quantiles = ctx.quantiles
+    driver_metrics = [
+        uf_losses.mae,
+        uf_losses.rmse,
+        uf_losses.smape,
+        uf_losses.spis,
+        partial(uf_losses.mase, seasonality=12),
+        partial(uf_losses.rmae, baseline="m0"),
+        uf_losses.quantile_loss,
+        partial(uf_losses.scaled_quantile_loss, seasonality=12),
+        uf_losses.mqloss,
+        partial(uf_losses.scaled_mqloss, seasonality=12),
+        uf_losses.scaled_crps,
+        uf_losses.coverage,
+        uf_losses.calibration,
+        uf_losses.winkler_score,
+    ]
+    cv_metrics = [
+        uf_losses.mae,
+        uf_losses.spis,
+        partial(uf_losses.mase, seasonality=12),
+        uf_losses.scaled_crps,
+        uf_losses.winkler_score,
+    ]
+    eval_out = {
+        "per_id": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=eval_driver_df,
+                metrics=driver_metrics,
+                models=models,
+                train_df=train_df,
+                level=levels,
+            ),
+            models,
+        ),
+        "agg_mean": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=eval_driver_df,
+                metrics=driver_metrics,
+                models=models,
+                train_df=train_df,
+                level=levels,
+                agg_fn="mean",
+            ),
+            models,
+        ),
+        "agg_median": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=eval_driver_df,
+                metrics=driver_metrics,
+                models=models,
+                train_df=train_df,
+                level=levels,
+                agg_fn="median",
+            ),
+            models,
+        ),
+        "agg_weighted_auto": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=eval_driver_df,
+                metrics=[uf_losses.mae, uf_losses.smape, uf_losses.scaled_crps],
+                models=models,
+                level=levels,
+                agg_fn="weighted_mean",
+                weights="auto",
+            ),
+            models,
+        ),
+        "agg_weighted_custom": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=eval_driver_df,
+                metrics=[uf_losses.mae, uf_losses.smape, uf_losses.scaled_crps],
+                models=models,
+                level=levels,
+                agg_fn="weighted_mean",
+                weights=custom_weights,
+            ),
+            models,
+        ),
+        "cv_per_id": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=cv_df,
+                metrics=cv_metrics,
+                models=models,
+                train_df=cv_train_df,
+                level=levels,
+            ),
+            models,
+        ),
+        "cv_agg_mean": _serialize_eval_df(
+            uf_eval.evaluate(
+                df=cv_df,
+                metrics=cv_metrics,
+                models=models,
+                train_df=cv_train_df,
+                level=levels,
+                agg_fn="mean",
+            ),
+            models,
+        ),
+    }
+    df_cross = pd.DataFrame(
+        {
+            "unique_id": ["e0", "e0", "e0"],
+            "ds": [0, 1, 2],
+            "y": [5.0, 1.0, 9.0],
+            "m0-lo-80": [8.0, 6.0, 7.0],
+            "m0-hi-80": [2.0, 4.0, 3.0],
+        }
+    )
+    winkler_cross = uf_losses.winkler_score(df=df_cross, models=["m0"], level=80)
+    df_zero_crps = pd.DataFrame(
+        {
+            "unique_id": ["e0", "e0", "e0"],
+            "ds": [0, 1, 2],
+            "y": [0.0, 0.0, 0.0],
+            "m0_q10": [-1.0, -2.0, -0.5],
+            "m0_q50": [0.5, 0.0, 1.0],
+            "m0_q90": [1.5, 2.0, 2.5],
+        }
+    )
+    crps_all_zero = uf_losses.scaled_crps(
+        df=df_zero_crps,
+        models={"m0": ["m0_q10", "m0_q50", "m0_q90"]},
+        quantiles=quantiles,
+    )
+    edges_out = {
+        "winkler_crossing": {
+            "y": df_cross["y"].tolist(),
+            "lo": df_cross["m0-lo-80"].tolist(),
+            "hi": df_cross["m0-hi-80"].tolist(),
+            "level": 80,
+            "expected": float(winkler_cross["m0"].iloc[0]),
+        },
+        "scaled_crps_all_zero": {
+            "y": df_zero_crps["y"].tolist(),
+            "YQ": [
+                df_zero_crps["m0_q10"].tolist(),
+                df_zero_crps["m0_q50"].tolist(),
+                df_zero_crps["m0_q90"].tolist(),
+            ],
+            "quantiles": quantiles.tolist(),
+            "expected": float(crps_all_zero["m0"].iloc[0]),
+        },
+    }
+    return eval_out, edges_out
+
+
+def gen_metrics() -> dict[str, Any]:
+    """Generate Wave C2 fixtures for all 25 utilsforecast losses and evaluate."""
+    train_df, eval_df, uids, models = _build_metrics_dfs()
+    train_len = 36
+    quantiles = np.array([0.1, 0.5, 0.9], dtype=float)
+    levels = [80, 95]
+
+    tweedie_df = eval_df[["unique_id", "ds", "y", *models]].copy()
+    for m in models:
+        tweedie_df[m] = tweedie_df[m].clip(lower=0.25)
+    tweedie_pos_df = tweedie_df.copy()
+    tweedie_pos_df["y"] = tweedie_pos_df["y"].clip(lower=0.25)
+
+    int_cols = [
+        f"{m}-{side}-{lvl}" for m in models for side in ("lo", "hi") for lvl in levels
+    ]
+    eval_driver_df = eval_df[["unique_id", "ds", "y", *models, *int_cols]].copy()
+    custom_weights = pd.DataFrame(
+        {"unique_id": uids, "weight": [1.0, 2.5, 0.5, 3.0, 1.5]}
+    )
+    cv_df = eval_driver_df.copy()
+    cv_df["cutoff"] = np.where(
+        cv_df["ds"] < train_len + 12, train_len - 1, train_len + 11
+    )
+    cv_train_df = pd.concat(
+        [train_df, eval_df[eval_df["ds"] < train_len + 12][["unique_id", "ds", "y"]]],
+        ignore_index=True,
+    )
+    cv_scaled_crps = uf_losses.scaled_crps(
+        df=cv_df,
+        models={
+            m: [f"{m}-lo-95", f"{m}-lo-80", f"{m}-hi-80", f"{m}-hi-95"] for m in models
+        },
+        quantiles=np.array([0.025, 0.1, 0.9, 0.975]),
+    )
+    ctx = _MetricsCtx(
+        train_df=train_df,
+        eval_df=eval_df,
+        eval_driver_df=eval_driver_df,
+        tweedie_df=tweedie_df,
+        tweedie_pos_df=tweedie_pos_df,
+        cv_df=cv_df,
+        cv_train_df=cv_train_df,
+        custom_weights=custom_weights,
+        models=models,
+        levels=levels,
+        quantiles=quantiles,
+    )
+    losses_out = _metrics_losses_dict(ctx)
+    eval_out, edges_out = _metrics_evaluate_and_edges(ctx)
+    eval_extra = [c for c in eval_df.columns if c not in ("unique_id", "ds", "y")]
+    data = {
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "models": models,
+        "quantiles": quantiles.tolist(),
+        "levels": levels,
+        "train": _serialize_table(train_df, "int"),
+        "eval": _serialize_table(eval_df, "int", extra_cols=eval_extra),
+        "tweedie": _serialize_table(tweedie_df, "int", extra_cols=models),
+        "tweedie_pos": _serialize_table(tweedie_pos_df, "int", extra_cols=models),
+        "cv_train": _serialize_table(cv_train_df, "int"),
+        "cv": _serialize_table(
+            cv_df, "int", extra_cols=["cutoff", *models, *int_cols]
+        ),
+        "custom_weights": {
+            "id": custom_weights["unique_id"].tolist(),
+            "weight": custom_weights["weight"].tolist(),
+        },
+        "losses": losses_out,
+        "cv_scaled_crps": _serialize_loss_df(cv_scaled_crps, models),
+        "evaluate": eval_out,
+        "edges": edges_out,
+    }
+    out_path = OUT_DIR / "metrics.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
+    gen_metrics()
     gen_driver()
     gen_cv()
     gen_conformal()

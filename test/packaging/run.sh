@@ -117,12 +117,20 @@ echo "== qforecast.hts loader"
 cat <<'EOF' > "$T/hts_smoke.q"
 .t.ht:([] Country:`A`A; State:`S1`S2; ds:2021.01.01 2021.01.01; y:10 20f);
 .t.hr:.hts.aggregate[.t.ht; (enlist `Country; `Country`State); ()!()];
+.t.yh:([] id:(.t.hr`S)`ids; ds:3#2021.02.01; m:35 12 18f);
+.t.rec:.hts.reconcile[.t.yh; .t.hr`S; .t.hr`tags;
+  (.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `forecast_proportions];
+   .hts.middle_out[`middle_level`top_down_method!(`Country; `average_proportions)]);
+  (enlist `fitted)!enlist .t.hr`Y];
 ok:all (
   `Y`S`tags~key .t.hr;
   1b~.hts.is_strictly_hierarchical[.t.hr`S; .t.hr`tags];
   (.t.hr`S)~.hts.from_dense[.hts.smatrix .t.hr`S; (.t.hr`S)`ids];
   30 10 20f~.hts._sum_up[.t.hr`S; 10 20f];
   40 50f~.hts._sum_down_t[.t.hr`S; 30 10 20f];
+  30 12 18f~.t.rec`m_bottom_up;
+  all 1e-12>abs (.t.rec`m_top_down_forecast_proportions)-35 14 21f;
+  all 1e-12>abs (.t.rec`m_middle_out_Country_average_proportions)-(35f; 35f%3f; 70f%3f);
   .t.cwd~system "cd"
  );
 -1 $[ok;"HTS SMOKE OK";"HTS SMOKE FAIL"];

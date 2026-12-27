@@ -189,6 +189,25 @@ r`Y                                           / aggregated series with y and tem
 .hts.from_dense[.hts.smatrix r`S; (r`S)`ids]  / exact round-trip of S
 ```
 
+### Single-Level Reconciliation and Driver (`.hts.reconcile`)
+
+Once base forecasts are produced for every series in ``S`ids`` (for example from `.fc.forecast`), pass one or more reconciler specifications to `.hts.reconcile[yhat;S;tags;reconcilers;opts]`:
+
+- **`.hts.bottom_up[]`**: aggregates bottom-level base forecasts through `S` without requiring historical observations (`fitted`); supports both strict hierarchies and grouped structures.
+- **`.hts.top_down[opts]`**: disaggregates top-level forecasts down a strictly hierarchical tree using `method` in `` `forecast_proportions `` (level-by-level ratios of base forecasts, falling back to equal splits when a sibling sum has magnitude below `1e-8`; no `fitted` needed), `` `average_proportions `` (mean of period-by-period `y_bottom / y_top`; needs `fitted`), or `` `proportion_averages `` (`avg(y_bottom) / avg(y_top)`; needs `fitted`).
+- **`.hts.middle_out[opts]`**: anchors base forecasts at `middle_level`, sums upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down (`top_down_method`). Requires a strictly hierarchical structure and `middle_level in key tags`.
+
+`.hts.reconcile` aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
+
+```q
+yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
+recs:(.hts.bottom_up[];
+  .hts.top_down[(enlist `method)!enlist `forecast_proportions];
+  .hts.top_down[(enlist `method)!enlist `average_proportions];
+  .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `proportion_averages)]);
+.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
+```
+
 ## Simulation, Scale, and On-Disk Panels
 
 ### Path Simulation (`.fc.simulate`)
@@ -251,4 +270,31 @@ lu:.mlf.lookup_lag `p;
 bl:.mlf._apply_lag_tfm[lu; 1; ctx];
 (.mlf._update_lag_tfm[lu; bl`state; 60f; (enlist `X)!enlist (enlist `p)!enlist `A])`value  / 50f
 (.mlf._update_lag_tfm[lu; bl`state; 60f; (enlist `X)!enlist (enlist `p)!enlist `Z])`value  / 0n
+```
+
+## Forecast Metrics and Evaluation
+
+### Direct Loss Functions (`.fcm.*`)
+
+Every function in `.fcm` accepts either numeric vectors (returning a float scalar) or time-major `T x N` panel matrices (returning a float `N`-vector with one score per series, ignoring `0n` front-padding):
+
+- **Scale-dependent point errors**: `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias` (`yhat - y`), `.fcm.cfe` (`sum yhat - y`), `.fcm.pis` (`sum abs yhat - y`), `.fcm.linex` (asymmetric exponential loss), `.fcm.tweedie_deviance` (`p >= 0`).
+- **Percentage and volume-weighted errors**: `.fcm.mape` (drops zero actuals, matching `utilsforecast`), `.fcm.smape` (bounded in `[0, 1]`, `0/0 -> 0f`), `.fcm.nd` and its alias `.fcm.wape`.
+- **Scaled and relative errors**: `.fcm.spis` (scaled by `avg ytrain`), `.fcm.mase`, `.fcm.msse`, `.fcm.rmsse` (scaled by lag-`m` seasonal naive error on `ytrain`), and `.fcm.rmae` (scaled by a baseline forecast's MAE).
+- **Quantile, probabilistic, and interval scores**: `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps` (scaled by `(sum abs y) + eps`, where `eps = 2.220446049250313e-16`), `.fcm.coverage`, `.fcm.calibration`, and `.fcm.winkler` (matching `utilsforecast.losses.winkler_score`, including on crossing intervals `lo > hi`).
+
+### Evaluation Driver (`.fc.evaluate`)
+
+`.fc.evaluate[t;metrics;opts]` evaluates multiple models and metrics in one pass over a forecast or cross-validation table:
+
+- When `models` is omitted, every column except `id_col`, `time_col`, `target_col`, `cutoff_col`, and `*_lo_*` / `*_hi_*` interval columns is evaluated.
+- When `cutoff_col` (default `` `cutoff ``) is present, scores are computed per `(cutoff, id)` and `train` is automatically filtered to `time_col <= cutoff_col` for every scaled metric.
+- Pass `agg` (`` `mean ``, `` `median ``, `` `sum ``, `` `min ``, `` `max ``, `` `weighted_mean `` with `weights`, or a custom callable) to aggregate across series.
+- Pass metric specification dictionaries (for example `` `name`seasonality!(`mase; 12) ``, `` `name`baseline!(`rmae; `naive) ``, or `` `name`fn!(`max_ae; {[y;yh] max abs y-yh}) ``) to supply per-metric parameters, aliases, or custom losses.
+
+```q
+t:([] id:`a`a`b`b; ds:1 2 1 2; y:10 12 20 24f; m1:9 13 19 25f; m2:11 11 21 23f;
+  m1_lo_80:7 10 16 21f; m1_hi_80:11 16 22 29f; m2_lo_80:8 8 18 20f; m2_hi_80:14 14 24 26f);
+tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
+.fc.evaluate[t; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(tr; 80; `mean)]
 ```

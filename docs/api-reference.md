@@ -864,6 +864,352 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 / -> 0n 0nf
 ```
 
+## Forecast Metrics (`.fcm`) and Evaluation (`.fc.evaluate`)
+
+All 25 `.fcm.*` functions accept either non-empty numeric vectors (returning a float scalar) or `T x N` time-major numeric panel matrices (returning a float `N`-vector, one score per series, ignoring `0n` front-padding). Conventions follow `utilsforecast` 0.2.17: `bias` and `cfe` use `yhat - y`, `mape` drops zero actuals, `smape` is scaled to `[0, 1]` with `0/0 -> 0f`, `scaled_crps` scales by `(sum abs y) + 2.220446049250313e-16`, and `mase`/`msse`/`rmsse`/`spis` return `0w` (or `0n` for `0/0`) when the training scale is zero.
+
+### `.fcm.mae[y;yhat]`
+
+Mean Absolute Error: `avg abs y - yhat`.
+
+- **Arguments**: `y`, `yhat` (matching non-empty numeric vectors or `T x N` panel matrices)
+- **Returns**: float scalar (vector input) or float `N`-vector (panel matrix input)
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.mae[10 12 14f; 9 13 15f]
+/ -> 1f
+```
+
+### `.fcm.mse[y;yhat]`
+
+Mean Squared Error: `avg (y - yhat)^2`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.mse[10 12f; 8 14f]
+/ -> 4f
+```
+
+### `.fcm.rmse[y;yhat]`
+
+Root Mean Squared Error: `sqrt .fcm.mse[y;yhat]`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.rmse[10 12f; 8 14f]
+/ -> 2f
+```
+
+### `.fcm.bias[y;yhat]`
+
+Mean signed forecast error (`prediction - actual`): `avg yhat - y`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.bias[10 20f; 12 24f]
+/ -> 3f
+```
+
+### `.fcm.cfe[y;yhat]`
+
+Cumulative Forecast Error (`prediction - actual`): `sum yhat - y`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.cfe[10 20f; 12 24f]
+/ -> 6f
+```
+
+### `.fcm.pis[y;yhat]`
+
+Absolute Periods In Stock (sum of absolute forecast errors): `sum abs yhat - y`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.pis[10 20f; 12 17f]
+/ -> 5f
+```
+
+### `.fcm.spis[y;yhat;ytrain]`
+
+Scaled Periods In Stock: `.fcm.pis[y;yhat] % avg ytrain`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or `T x N` matrices); `ytrain` (numeric vector or `T_train x N` matrix)
+- **Returns**: float scalar or float `N`-vector (`0w` on zero-mean `ytrain` with non-zero error, `0n` for `0/0`)
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes/column counts.
+
+```q
+.fcm.spis[10 20f; 12 17f; 2 4 6 8f]
+/ -> 1f
+```
+
+### `.fcm.linex[y;yhat;a]`
+
+Linear-Exponential (Linex) asymmetric loss: `avg (exp[a * e] - a * e) - 1`, where `e = y - yhat`. Positive `a` penalizes under-forecasting (`y > yhat`) more heavily; negative `a` penalizes over-forecasting more heavily.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices); `a` (finite numeric scalar with `abs[a] > 1e-8`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on bad shapes or `abs[a] <= 1e-8`.
+
+```q
+.fcm.linex[10 10f; 10 10f; 0.5]
+/ -> 0f
+```
+
+### `.fcm.mape[y;yhat]`
+
+Mean Absolute Percentage Error (`utilsforecast` convention): zero actuals are mapped to `0n` and excluded from the mean (returns `0n` if all actuals are zero).
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.mape[0 1 2f; 1 1 3f]
+/ -> 0.25
+```
+
+### `.fcm.smape[y;yhat]`
+
+Symmetric Mean Absolute Percentage Error scaled to `[0, 1]` (`utilsforecast` convention): `avg abs[yhat - y] % (abs[yhat] + abs[y])`, with `0f` when both `y` and `yhat` are zero.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector in `[0, 1]`
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.smape[0 1f; 0 0f]
+/ -> 0.5
+```
+
+### `.fcm.nd[y;yhat]`
+
+Normalized Deviation: `(sum abs y - yhat) % sum abs y` (returns `0n` when `sum abs y = 0`).
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.nd[1 3f; 2 2f]
+/ -> 0.5
+```
+
+### `.fcm.wape[y;yhat]`
+
+Weighted Absolute Percentage Error, exact alias of `.fcm.nd[y;yhat]`.
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.wape[1 3f; 2 2f]
+/ -> 0.5
+```
+
+### `.fcm.mase[y;yhat;ytrain;m]`
+
+Mean Absolute Scaled Error: `.fcm.mae[y;yhat] % avg abs ytrain - m xprev ytrain`.
+
+- **Arguments**: `y`, `yhat` (matching vectors or `T x N` matrices); `ytrain` (vector or `T_train x N` matrix); `m` (positive integer seasonality)
+- **Returns**: float scalar or float `N`-vector (`0n` when `count ytrain <= m`; `0w` or `0n` on constant `ytrain`)
+- **Errors**: `invalid_arg` on invalid shapes or non-positive/non-integer `m`.
+
+```q
+.fcm.mase[10 12f; 11 11f; 6 8 10f; 1]
+/ -> 0.5
+```
+
+### `.fcm.rmae[y;yhat;ybase]`
+
+Relative Mean Absolute Error: `.fcm.mae[y;yhat] % .fcm.mae[y;ybase]` (returns `0n` when baseline MAE is zero).
+
+- **Arguments**: `y`, `yhat`, `ybase` (matching numeric vectors or panel matrices; `ybase` must not contain nulls at observed positions)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on mismatched shapes or nulls in `ybase`.
+
+```q
+.fcm.rmae[10 12f; 11 11f; 8 10f]
+/ -> 0.5
+```
+
+### `.fcm.msse[y;yhat;ytrain;m]`
+
+Mean Squared Scaled Error: `.fcm.mse[y;yhat] % avg (ytrain - m xprev ytrain)^2`.
+
+- **Arguments**: `y`, `yhat`, `ytrain`, `m` (positive integer seasonality)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on invalid shapes or non-positive/non-integer `m`.
+
+```q
+.fcm.msse[10 12f; 11 11f; 6 8 10f; 1]
+/ -> 0.25
+```
+
+### `.fcm.rmsse[y;yhat;ytrain;m]`
+
+Root Mean Squared Scaled Error: `sqrt .fcm.msse[y;yhat;ytrain;m]`.
+
+- **Arguments**: `y`, `yhat`, `ytrain`, `m` (positive integer seasonality)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on invalid shapes or non-positive/non-integer `m`.
+
+```q
+.fcm.rmsse[10 12f; 11 11f; 6 8 10f; 1]
+/ -> 0.5
+```
+
+### `.fcm.quantile_loss[y;yq;q]`
+
+Pinball / quantile loss for quantile `q`: `avg max(q * (y - yq); (q - 1) * (y - yq))`.
+
+- **Arguments**: `y`, `yq` (matching numeric vectors or panel matrices); `q` (numeric scalar in `[0, 1]`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on bad shapes or `q` outside `[0, 1]`.
+
+```q
+.fcm.quantile_loss[10 14f; 12 12f; 0.5]
+/ -> 1f
+```
+
+### `.fcm.scaled_quantile_loss[y;yq;q;ytrain;m]`
+
+Quantile loss divided by the seasonal naive training MAE (`avg abs ytrain - m xprev ytrain`).
+
+- **Arguments**: `y`, `yq`, `q` (in `[0, 1]`), `ytrain`, `m` (positive integer seasonality)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on bad shapes, `q` outside `[0, 1]`, or invalid `m`.
+
+```q
+.fcm.scaled_quantile_loss[10 14f; 12 12f; 0.5; 6 8 10f; 1]
+/ -> 0.5
+```
+
+### `.fcm.mqloss[y;YQ;qs]`
+
+Multi-Quantile Loss: average of `.fcm.quantile_loss` across quantile levels `qs` (sorted ascending internally to match `utilsforecast`).
+
+- **Arguments**: `y` (vector or `T x N` matrix); `YQ` (list of `count qs` vectors or `T x N` matrices); `qs` (non-empty numeric vector in `[0, 1]`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on empty/out-of-range `qs` or shape/length mismatches.
+
+```q
+.fcm.mqloss[10 12f; (8 10f; 12 14f); 0.1 0.9]
+/ -> 0.2
+```
+
+### `.fcm.scaled_mqloss[y;YQ;qs;ytrain;m]`
+
+Multi-Quantile Loss divided by the seasonal naive training MAE.
+
+- **Arguments**: `y`, `YQ`, `qs`, `ytrain`, `m` (positive integer seasonality)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on invalid shapes, `qs`, or `m`.
+
+```q
+.fcm.scaled_mqloss[10 12f; (8 10f; 12 14f); 0.1 0.9; 6 8 10f; 1]
+/ -> 0.1
+```
+
+### `.fcm.scaled_crps[y;YQ;qs]`
+
+Scaled Continuous Ranked Probability Score (`utilsforecast` convention): `2 * mqloss * count[y] % ((sum abs y) + eps)`, where `eps = 2.220446049250313e-16` (float64 machine epsilon). Scales by evaluated actuals, not `ytrain`.
+
+- **Arguments**: `y` (vector or `T x N` matrix); `YQ` (list of `count qs` vectors or `T x N` matrices); `qs` (non-empty numeric vector in `[0, 1]`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on invalid shapes or `qs`.
+
+```q
+.fcm.scaled_crps[10 10f; (8 8f; 12 12f); 0.1 0.9]
+/ -> 0.04
+```
+
+### `.fcm.coverage[y;lo;hi]`
+
+Empirical interval coverage: fraction of non-null observations satisfying `lo <= y <= hi` (inclusive endpoints).
+
+- **Arguments**: `y`, `lo`, `hi` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector in `[0, 1]`
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.coverage[10 15f; 8 12f; 12 14f]
+/ -> 0.5
+```
+
+### `.fcm.calibration[y;yq]`
+
+Empirical quantile calibration: fraction of non-null observations satisfying `y <= yq`.
+
+- **Arguments**: `y`, `yq` (matching numeric vectors or panel matrices)
+- **Returns**: float scalar or float `N`-vector in `[0, 1]`
+- **Errors**: `invalid_arg` on empty, non-numeric, scalar, or mismatched shapes.
+
+```q
+.fcm.calibration[10 15f; 12 14f]
+/ -> 0.5
+```
+
+### `.fcm.winkler[y;lo;hi;level]`
+
+Winkler interval score at confidence `level` in `(0, 100)` (`alpha = (100 - level) / 100`): `avg (hi - lo) + penalty`, where `penalty` is `(2 / alpha) * (lo - y)` if `y < lo`, else `(2 / alpha) * (y - hi)` if `y > hi`, else `0f` (matching `utilsforecast.losses.winkler_score`, including on crossing bounds `lo > hi`).
+
+- **Arguments**: `y`, `lo`, `hi` (matching numeric vectors or panel matrices); `level` (numeric scalar strictly inside `(0, 100)`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on bad shapes or `level` outside `(0, 100)`.
+
+```q
+.fcm.winkler[10 15f; 8 12f; 12 14f; 80]
+/ -> 8f
+```
+
+### `.fcm.tweedie_deviance[y;yhat;p]`
+
+Mean Tweedie deviance for power parameter `p >= 0` (`p = 0`: normal/MSE, `p = 1`: Poisson, `1 < p < 2`: compound Poisson-Gamma, `p = 2`: Gamma, `p > 2`: inverse Gaussian).
+
+- **Arguments**: `y`, `yhat` (matching numeric vectors or panel matrices; all `yhat > 0`, and all `y > 0` when `p >= 2`); `p` (finite numeric scalar `>= 0`)
+- **Returns**: float scalar or float `N`-vector
+- **Errors**: `invalid_arg` on bad shapes, `p < 0`, non-positive `yhat`, or non-positive `y` when `p >= 2`.
+
+```q
+.fcm.tweedie_deviance[1 3f; 2 2f; 0f]
+/ -> 1f
+```
+
+### `.fc.evaluate[t;metrics;opts]`
+
+Evaluates one or more forecast metrics across series (and cross-validation cutoffs when `cutoff_col` is present) for one or more models, matching `utilsforecast.evaluation.evaluate`.
+
+- **Arguments**:
+  - `t`: unkeyed long table with `id_col`, `time_col`, `target_col`, optional `cutoff_col`, model forecast columns, and optional `<model>_lo_<level>` / `<model>_hi_<level>` columns
+  - `metrics`: symbol atom, symbol list, specification dictionary, or list of symbols/dictionaries. Built-in metric symbols cover all 25 `.fcm.*` names. Specification dictionaries accept `` `name `` plus optional `seasonality`, `baseline`, `a`, `p`, `alias`, or custom `fn` (`{[y;yhat] ...}`)
+  - `opts`: dictionary accepting `models` (default: all non-index, non-interval columns), `train` (required for `spis`, `mase`, `msse`, `rmsse`, `scaled_quantile_loss`, `scaled_mqloss`; automatically filtered to `time_col <= cutoff_col` when cutoffs are present), `level` (required for quantile/interval metrics), `agg` (`` `mean ``/`` `avg ``, `` `median ``/`` `med ``, `` `sum ``, `` `min ``, `` `max ``, `` `weighted_mean ``, or a callable), `weights` (`` `auto `` or weight table with `id_col`, optional `cutoff_col`, and `weight`; valid only with ``agg:`weighted_mean``), `id_col`, `time_col`, `target_col`, `cutoff_col`, `seasonality`, `baseline`, `a`, `p`
+- **Returns**: unkeyed table with columns `id`, optional `cutoff`, `metric`, and one float column per model (or `metric` / `(cutoff; metric)` plus model columns when `agg` is set). Quantile metrics expand to `<name>_q<q>` and interval metrics expand to `<name>_level<lvl>`; `rmae` names `<name>_<baseline>` unless `alias` is given.
+- **Errors**: `invalid_arg` on unknown options, empty/unknown metrics, missing `train`/series/interval columns/`level`/`seasonality`/`baseline`, invalid `agg`/`weights` combinations, missing or duplicate weights, or zero effective weight sums.
+
+```q
+t:([] id:`a`a`b`b; ds:1 2 1 2; y:10 12 20 24f; m1:9 13 19 25f; m2:11 11 21 23f);
+.fc.evaluate[t; `mae`bias; (enlist `agg)!enlist `mean]
+/ -> ([] metric:`mae`bias; m1:1 0f; m2:1 0f)
+```
+
 ## Hierarchical Aggregation and Summing Structure (`.hts`)
 
 All functions below live in the `.hts` namespace loaded by `hts/q/load.q` (after `q/load.q`) or ``use`qforecast.hts``.
@@ -1225,4 +1571,80 @@ Returns the canonical `mlforecast` feature column symbol for `spec` evaluated at
 ```q
 .mlf.feature_name[.mlf.rolling_mean[7; ()!()]; 1]
 / -> `rolling_mean_lag1_window_size7
+```
+
+### `.hts.bottom_up[]` / `.hts.bottom_up[opts]`
+
+Constructs a Bottom-Up reconciler specification matching `hierarchicalforecast.methods.BottomUp` (and `BottomUpSparse`). Sums bottom-level base forecasts through `S` to produce coherent aggregates; works on both strictly hierarchical and grouped structures and requires no in-sample table.
+
+- **Arguments**: optional `opts` dictionary (omit as `.hts.bottom_up[]` or pass `()!()`) accepting optional `name` (non-null symbol atom, default `` `bottom_up ``).
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`bottom_up ``.
+- **Errors**: `invalid_arg` on non-dictionary argument, unknown option keys, or invalid `name`.
+
+```q
+.hts.bottom_up[]
+/ -> `name`method`opts!(`bottom_up; `bottom_up; (`symbol$())!())
+```
+
+### `.hts.top_down[opts]`
+
+Constructs a Top-Down reconciler specification matching `hierarchicalforecast.methods.TopDown` (and `TopDownSparse`). Disaggregates top-level forecasts down a strictly hierarchical tree using one of three proportion rules:
+
+- `` `forecast_proportions ``: recursively disaggregates level by level using ratios of base forecasts (falling back to equal sibling splits when a sibling sum has magnitude below `1e-8`); does not require `fitted`.
+- `` `average_proportions ``: computes bottom-to-top proportions as the mean across historical periods of `y_bottom / y_top` (skipping `0/0` and null periods); requires `fitted`.
+- `` `proportion_averages ``: computes proportions as `avg(y_bottom) / avg(y_top)`; requires `fitted`.
+
+- **Arguments**: `opts` dictionary requiring `method` (one of `` `forecast_proportions`average_proportions`proportion_averages ``) and accepting optional `name` (non-null symbol atom, default `` `top_down_<method> ``).
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`top_down ``.
+- **Errors**: `invalid_arg` on missing/unknown `method`, unknown option keys, or invalid `name`. At reconcile time, signals `invalid_arg` on non-strict hierarchies, missing `fitted` (for historical proportion rules), or zero historical totals.
+
+```q
+.hts.top_down[(enlist `method)!enlist `forecast_proportions]
+/ -> `name`method`opts!(`top_down_forecast_proportions; `top_down; (enlist `method)!enlist `forecast_proportions)
+```
+
+### `.hts.middle_out[opts]`
+
+Constructs a Middle-Out reconciler specification matching `hierarchicalforecast.methods.MiddleOut` (and `MiddleOutSparse`). Anchors base forecasts at `middle_level`, aggregates upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down using `top_down_method`. Requires a strictly hierarchical structure.
+
+- **Arguments**: `opts` dictionary requiring:
+  - `middle_level`: non-null symbol atom naming a level present in `tags`
+  - `top_down_method`: one of `` `forecast_proportions`average_proportions`proportion_averages ``
+  - optional `name`: non-null symbol atom (default `` `middle_out_<sanitized_middle_level>_<top_down_method> `` with `/`, `-`, and spaces replaced by `_`)
+- **Returns**: reconciler spec dictionary `` `name`method`opts `` with `` method:`middle_out ``.
+- **Errors**: `invalid_arg` on missing/invalid `middle_level` or `top_down_method`, unknown option keys, or invalid `name`. At reconcile time, signals `invalid_arg` on non-strict hierarchies, `middle_level` absent from `tags`, missing `fitted` (for historical proportion rules), or zero historical subtree totals.
+
+```q
+.hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]
+/ -> `name`method`opts!(`middle_out_Country_Region_forecast_proportions; `middle_out; `middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions))
+```
+
+### `.hts.reconcile[yhat;S;tags;reconcilers;opts]`
+
+Applies one or more reconciler specifications to every base model column in `yhat`, matching `hierarchicalforecast.core.HierarchicalReconciliation.reconcile`.
+
+- **Arguments**:
+  - `yhat`: non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null model column (plus optional `_lo_`/`_hi_`/`_median` interval columns, which are preserved untouched). Every series in `S`ids` must be present with the same forecast horizon `h > 0` and no duplicate `(id, ds)` rows.
+  - `S`: valid summing structure `` `ids`bottom`idx `` whose bottom `count S`bottom` rows form the identity matrix.
+  - `tags`: non-empty level-to-ids dictionary whose ids belong to `S`ids`.
+  - `reconcilers`: single reconciler spec dictionary or non-empty list of reconciler specs with distinct `name` values.
+  - `opts`: dictionary accepting optional keys:
+    - `fitted`: unkeyed in-sample table with `id_col`, `time_col`, and `target_col` (required by reconcilers that use historical data)
+    - `models`: symbol atom or non-empty symbol list restricting which base model columns in `yhat` are reconciled
+    - `id_col`, `time_col`, `target_col`: custom column names (defaults `` `id`ds`y ``)
+    - `intervals_method`: one of `` `normality`bootstrap`permbu`conformal ``
+    - `level`: confidence levels (signals `nyi` until probabilistic reconciliation lands)
+    - `temporal`: boolean atom (signals `nyi` when `1b` until temporal reconciliation lands)
+- **Returns**: unkeyed table aligned by `(S`ids` order, `time_col` ascending) containing all original columns of `yhat` followed by one float column `<model>_<reconciler>` per reconciler and model. Every reconciled column satisfies the coherence invariant `y_tilde = S y_tilde_bottom` to `1e-9`.
+- **Errors**: `invalid_arg` on invalid `yhat`/`S`/`tags`/`reconcilers`/`opts`, missing or non-numeric/null model columns, series mismatch or unequal horizons, duplicate `(id, ds)`, non-strict hierarchy for `top_down`/`middle_out`, missing `fitted` when required, zero historical totals for historical proportion rules, `middle_level` not in `tags`, or column name collisions.
+
+```q
+t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
+r:.hts.aggregate[t; (enlist `Country; `Country`Region; `Country`Region`City); ()!()];
+yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
+recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportions];
+  .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]);
+rec:.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y];
+(first rec`naive_bottom_up; first rec`naive_middle_out_Country_Region_forecast_proportions)
+/ -> 120 130f
 ```
