@@ -241,7 +241,13 @@
 
   res:.fc.forecast[ms_a; t; h; `freq`level`fitted!(freq;lvls;1b)];
   .tsfb._check_tbl_set["tieout ragged panel analytic forecast"; res`forecast; exp_fc; mean_cols; 1e-10; 1e-8];
+  .tst.assert_equal["tieout ragged panel analytic forecast canonical col order";
+    cols res`forecast;
+    `id`ds,raze {[m;ls] m,(.fc._col_lo[m] each ls),.fc._col_hi[m] each ls}[;lvls] each mean_cols];
   .tsfb._check_tbl_set["tieout ragged panel analytic fitted"; res`fitted; exp_fv; (`y,mean_cols); 1e-10; 1e-8];
+  .tst.assert_equal["tieout ragged panel analytic fitted canonical col order";
+    cols res`fitted;
+    `id`ds`y,raze {[m;ls] m,(.fc._col_lo[m] each reverse ls),.fc._col_hi[m] each ls}[;lvls] each mean_cols];
 
   res_ps:.fc.forecast[ms_a_ps; t; h; `freq`level`fitted!(freq;lvls;1b)];
   .tsfb._check_tbl_exact["tieout ragged panel analytic per-series equals panel fc";

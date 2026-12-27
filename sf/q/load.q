@@ -2,7 +2,7 @@
 / Requires qforecast core (.fc) to be loaded first.
 
 {[p]
-  if[not @[{1b~.fc.has `.fc.spec`.fc.register};::;{0b}];
+  if[not @[{1b~.fc.has `.fc.spec`.fc.register`.fc.validate`.fc._opts`.fc._pos_int`.fc._norm_levels`.fc._z_scores`.fc._with_model_pi`.fc.naive`.fc.seasonal_naive};::;{0b}];
     '"qforecast.sf needs qforecast core (load q/load.q first)"];
   ms:enlist "baseline.q"; ld:{system each "l ",/:x};
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"sf/q"];

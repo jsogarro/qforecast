@@ -31,7 +31,7 @@
 / RandomWalkWithDrift (.sf.rwd)
 / ---------------------------------------------------------------------------
 .sf._rwd_fit:{[ctx;o]
-  y:ctx`y; n:count y;
+  y:`float$ctx`y; n:count y;
   sl:$[n>1; ((last y)-first y)%n-1; 0n];
   ly:last y;
   fv:0n,(-1_y)+sl;
@@ -42,23 +42,29 @@
  };
 
 .sf._rwd_predict:{[f;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   steps:1f+til h;
   mn:(f`last_y)+(f`slope)*steps;
-  if[0=count lvl; :`mean`lo`hi!(mn;();())];
+  if[0=count lvls; :`mean`lo`hi!(mn;();())];
   n:f`n;
   sh:$[n>1; (f`sigma)*sqrt steps*1f+steps%n-1; h#0f];
-  .sf._normal_intervals[mn;sh;lvl]
+  .sf._normal_intervals[mn;sh;lvls]
  };
 
 .sf._rwd_fitted:{[f;lvl]
+  lvls:.fc._norm_levels lvl;
   fv:f`fitted;
-  if[0=count lvl; :enlist[`fitted]!enlist fv];
-  z:.fc._z_scores lvl;
-  sig:f`sigma;
+  if[0=count lvls; :enlist[`fitted]!enlist fv];
   if[`ids in key f;
+    if[any (f`n)<=1; '"nyi: fitted intervals (rwd, n <= 1)"];
+    z:.fc._z_scores lvls;
+    sig:f`sigma;
     :`fitted`lo`hi!(fv;
       {[fv;s;zv] {[r;d] r-d}[;zv*s] each fv}[fv;sig] each z;
       {[fv;s;zv] {[r;d] r+d}[;zv*s] each fv}[fv;sig] each z)];
+  if[(f`n)<=1; '"nyi: fitted intervals (rwd, n <= 1)"];
+  z:.fc._z_scores lvls;
+  sig:f`sigma;
   `fitted`lo`hi!(fv; {[fv;s;zv] fv-zv*s}[fv;sig] each z; {[fv;s;zv] fv+zv*s}[fv;sig] each z)
  };
 
@@ -72,15 +78,17 @@
   sh:(enlist ni#0n),-1_Y;
   fm:{[stv;env;sl;t;r] ?[(t>stv) and t<=env; r+sl; 0n]}[stv;env;sl]'[til nt;sh];
   rm:Y-fm;
-  sig:{[rm;stv;nv;i] .sf._sigma[rm[(stv i)+til nv i;i];1]}[rm;stv;nv] each til ni;
+  sse:{sum 0f^x*x} each flip rm;
+  sig:?[dof>0; sqrt sse%dof; 0f];
   `ids`n`start`last_y`slope`sigma`fitted!(p`ids;nv;stv;ly;sl;sig;fm)
  };
 
 .sf._rwd_panel_predict:{[st;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   steps:1f+til h;
   mm:{[ly;sl;s] ly+sl*s}[st`last_y;st`slope] each steps;
-  if[0=count lvl; :`mean`lo`hi!(mm;();())];
-  z:.fc._z_scores lvl;
+  if[0=count lvls; :`mean`lo`hi!(mm;();())];
+  z:.fc._z_scores lvls;
   dof:(st`n)-1;
   den:1|dof;
   sh:{[sig;dof;den;s] ?[dof>0; sig*sqrt s*1f+s%den; 0f]}[st`sigma;dof;den] each steps;
@@ -100,7 +108,7 @@
 / HistoricAverage (.sf.historic_average)
 / ---------------------------------------------------------------------------
 .sf._ha_fit:{[ctx;o]
-  y:ctx`y; n:count y;
+  y:`float$ctx`y; n:count y;
   mv:.sf._nan_mean y;
   fv:n#mv;
   r:y-fv;
@@ -111,15 +119,17 @@
  };
 
 .sf._ha_predict:{[f;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   mn:h#f`mean_val;
-  if[0=count lvl; :`mean`lo`hi!(mn;();())];
-  .sf._normal_intervals[mn; f`sigmah; lvl]
+  if[0=count lvls; :`mean`lo`hi!(mn;();())];
+  .sf._normal_intervals[mn; f`sigmah; lvls]
  };
 
 .sf._ha_fitted:{[f;lvl]
+  lvls:.fc._norm_levels lvl;
   fv:f`fitted;
-  if[0=count lvl; :enlist[`fitted]!enlist fv];
-  z:.fc._z_scores lvl;
+  if[0=count lvls; :enlist[`fitted]!enlist fv];
+  z:.fc._z_scores lvls;
   sh:f`sigmah;
   if[`ids in key f;
     :`fitted`lo`hi!(fv;
@@ -129,19 +139,22 @@
  };
 
 .sf._ha_panel_fit:{[p;o]
-  Y:p`Y; stv:p`start; nv:p`n; env:stv+nv-1; ni:count p`ids; nt:count p`ds;
-  mv:{[Y;stv;nv;i] .sf._nan_mean Y[(stv i)+til nv i;i]}[Y;stv;nv] each til ni;
+  Y:p`Y; stv:p`start; nv:p`n; env:stv+nv-1; nt:count p`ds;
+  mv:{[y;s;n] .sf._nan_mean (s;n) sublist y}'[flip Y; stv; nv];
   fm:{[stv;env;mv;t] ?[(t>=stv) and t<=env; mv; 0n]}[stv;env;mv] each til nt;
   rm:Y-fm;
-  sig:{[rm;stv;nv;i] .sf._sigma[rm[(stv i)+til nv i;i];1]}[rm;stv;nv] each til ni;
+  sse:{sum 0f^x*x} each flip rm;
+  dof:nv-1;
+  sig:?[dof>0; sqrt sse%dof; 0f];
   sh:sig*sqrt 1f+1f%nv;
   `ids`n`start`mean_val`sigma`sigmah`fitted!(p`ids;nv;stv;mv;sig;sh;fm)
  };
 
 .sf._ha_panel_predict:{[st;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   mm:h#enlist st`mean_val;
-  if[0=count lvl; :`mean`lo`hi!(mm;();())];
-  z:.fc._z_scores lvl;
+  if[0=count lvls; :`mean`lo`hi!(mm;();())];
+  z:.fc._z_scores lvls;
   sh:st`sigmah;
   `mean`lo`hi!(mm;
     {[mm;sh;zv] {[r;d] r-d}[;zv*sh] each mm}[mm;sh] each z;
@@ -161,13 +174,14 @@
 / WindowAverage (.sf.window_average) — no fitted values, conformal-only intervals
 / ---------------------------------------------------------------------------
 .sf._wa_fit:{[ctx;o]
-  y:ctx`y; n:count y; w:o`window_size;
+  y:`float$ctx`y; n:count y; w:o`window_size;
   mv:$[n<w; 0n; .sf._nan_mean (neg w)#y];
   `model`params`mean_val`n!(`window_average; `window_size`mean!(w;mv); mv; n)
  };
 
 .sf._wa_predict:{[f;h;fctx;lvl]
-  .fc.validate[0=count lvl; "model window_average does not support analytic intervals"];
+  lvls:.fc._norm_levels lvl;
+  .fc.validate[0=count lvls; "model window_average does not support analytic intervals"];
   `mean`lo`hi!(h#f`mean_val;();())
  };
 
@@ -181,7 +195,8 @@
  };
 
 .sf._wa_panel_predict:{[st;h;fctx;lvl]
-  .fc.validate[0=count lvl; "model window_average does not support analytic intervals"];
+  lvls:.fc._norm_levels lvl;
+  .fc.validate[0=count lvls; "model window_average does not support analytic intervals"];
   `mean`lo`hi!(h#enlist st`mean_val;();())
  };
 
@@ -201,26 +216,30 @@
 / SeasonalWindowAverage (.sf.seasonal_window_average) — no fitted values, conformal-only
 / ---------------------------------------------------------------------------
 .sf._swa_vals:{[y;m;w]
+  if[w>(count y) div m; :enlist 0n];
   ms:m*w;
-  if[ms>count y; :m#0n];
   .sf._nan_mean each flip m cut (neg ms)#y
  };
 
 .sf._swa_fit:{[ctx;o]
-  y:ctx`y; n:count y; m:o`season_length; w:o`window_size;
+  y:`float$ctx`y; n:count y; m:o`season_length; w:o`window_size;
   svs:.sf._swa_vals[y;m;w];
   `model`params`season_vals`season_length`window_size`n!(
     `seasonal_window_average; `season_length`window_size`season_vals!(m;w;svs); svs; m; w; n)
  };
 
 .sf._swa_predict:{[f;h;fctx;lvl]
-  .fc.validate[0=count lvl; "model seasonal_window_average does not support analytic intervals"];
+  lvls:.fc._norm_levels lvl;
+  .fc.validate[0=count lvls; "model seasonal_window_average does not support analytic intervals"];
   `mean`lo`hi!(h#f`season_vals;();())
  };
 
 .sf._swa_panel_fit:{[p;o]
-  m:o`season_length; w:o`window_size; ms:m*w;
+  m:o`season_length; w:o`window_size;
   Y:p`Y; stv:p`start; nv:p`n; env:stv+nv-1; ni:count p`ids;
+  if[w>(max nv) div m;
+    :`ids`n`start`season_mat`season_length`window_size!(p`ids;nv;stv;enlist ni#0n;m;w)];
+  ms:m*w;
   sby:{[Y;env;nv;m;w;ms;i]
     n:nv i;
     $[n<ms; m#0n; .sf._swa_vals[Y[((env i)+1-ms)+til ms;i];m;w]]
@@ -229,7 +248,8 @@
  };
 
 .sf._swa_panel_predict:{[st;h;fctx;lvl]
-  .fc.validate[0=count lvl; "model seasonal_window_average does not support analytic intervals"];
+  lvls:.fc._norm_levels lvl;
+  .fc.validate[0=count lvls; "model seasonal_window_average does not support analytic intervals"];
   `mean`lo`hi!(h#st`season_mat;();())
  };
 
@@ -251,43 +271,47 @@
 / ConstantModel, ZeroModel, NaNModel (.sf.constant, .sf.zero, .sf.nan)
 / ---------------------------------------------------------------------------
 .sf._const_fit:{[nm;ctx;o]
-  c:o`constant; y:ctx`y; n:count y;
+  c:`float$o`constant; y:`float$ctx`y; n:count y;
   fv:n#c;
   `model`params`constant`n`fitted`resid`sigma!(
     nm; (enlist `constant)!enlist c; c; n; fv; y-fv; 0f)
  };
 
 .sf._const_predict:{[f;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   mn:h#f`constant;
-  if[0=count lvl; :`mean`lo`hi!(mn;();())];
-  nl:count lvl;
+  if[0=count lvls; :`mean`lo`hi!(mn;();())];
+  nl:count lvls;
   `mean`lo`hi!(mn; nl#enlist mn; nl#enlist mn)
  };
 
 .sf._const_forward:{[f;ctx;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   c:f`constant; mn:h#c; fv:(count ctx`y)#c;
-  if[0=count lvl; :`mean`lo`hi`fitted!(mn;();();fv)];
-  nl:count lvl;
+  if[0=count lvls; :`mean`lo`hi`fitted!(mn;();();fv)];
+  nl:count lvls;
   `mean`lo`hi`fitted!(mn; nl#enlist mn; nl#enlist mn; fv)
  };
 
 .sf._const_fitted:{[f;lvl]
+  lvls:.fc._norm_levels lvl;
   fv:f`fitted;
-  if[0=count lvl; :enlist[`fitted]!enlist fv];
-  nl:count lvl;
+  if[0=count lvls; :enlist[`fitted]!enlist fv];
+  nl:count lvls;
   `fitted`lo`hi!(fv; nl#enlist fv; nl#enlist fv)
  };
 
 .sf._const_panel_fit:{[p;o]
-  c:o`constant; stv:p`start; nv:p`n; env:stv+nv-1; nt:count p`ds;
+  c:`float$o`constant; stv:p`start; nv:p`n; env:stv+nv-1; nt:count p`ds;
   fm:{[stv;env;c;t] ?[(t>=stv) and t<=env; c; 0n]}[stv;env;c] each til nt;
   `ids`n`start`constant`fitted!(p`ids;nv;stv;c;fm)
  };
 
 .sf._const_panel_predict:{[st;h;fctx;lvl]
+  lvls:.fc._norm_levels lvl;
   mm:h#enlist (count st`ids)#st`constant;
-  if[0=count lvl; :`mean`lo`hi!(mm;();())];
-  nl:count lvl;
+  if[0=count lvls; :`mean`lo`hi!(mm;();())];
+  nl:count lvls;
   `mean`lo`hi!(mm; nl#enlist mm; nl#enlist mm)
  };
 

@@ -191,8 +191,7 @@
   .tst.assert_throws["sf window_average rejects invalid prediction_intervals";
     {.sf.window_average[`window_size`prediction_intervals!(3; 123)]}];
 
-  wa_pi:@[{.sf.window_average[`window_size`prediction_intervals!(4; x)]}; ci2; {(`err; x)}];
-  if[not 99h=type wa_pi; :()];
+  wa_pi:.sf.window_average[`window_size`prediction_intervals!(4; ci2)];
 
   / Mixed analytic (.sf.naive) + conformal (.sf.window_average with prediction_intervals) in one call
   tmix:([] id:20#`s0; ds:2020.01.01+til 20; y:10f+(0.5*til 20)+2f*sin 0.5*til 20);
@@ -238,3 +237,60 @@
       $[99h=type fc_wa_anfb; fc_wa_anfb`forecast; fc_wa_anfb]; fc_nv_an`forecast]];
  };
 .tsfu._test_sf_pi[];
+
+/ ---------------------------------------------------------------------------
+/ 7. Phase 3 edge cases: SWA m*w overflow guard, singleton fitted intervals,
+/    .sf.naive/.sf.seasonal_naive contract keys, direct-hook level normalization,
+/    boundary lengths n=w, n=m*w, and partial-NaN windows
+/ ---------------------------------------------------------------------------
+/ SWA with huge m*w does not overflow long or allocate m nulls
+.tsfu.m_swa_big:.sf.seasonal_window_average[`season_length`window_size!(1000000000000; 1000000000000)];
+.tsfu.fc_swa_big:.fc.forecast[enlist .tsfu.m_swa_big; ([] id:4#`s0; ds:2020.01.01+til 4; y:1 2 3 4f); 2; ()!()];
+.tst.assert["SWA huge m*w returns all-null forecast cleanly without overflow";
+  (2=count .tsfu.fc_swa_big) and all null .tsfu.fc_swa_big`seasonal_window_average];
+.tsfu.fc_swa_big_ps:.fc.forecast[enlist (`panel_fit`panel_predict) _ .tsfu.m_swa_big;
+  ([] id:4#`s0; ds:2020.01.01+til 4; y:1 2 3 4f); 2; ()!()];
+.tst.assert_equal["SWA huge m*w per-series matches panel"; .tsfu.fc_swa_big_ps; .tsfu.fc_swa_big];
+
+/ Singleton n=1 fitted:1b + level signals nyi on naive and rwd (triggers fallback cleanly)
+if[.fc.has `.dist.qnorm;
+  .tsfu.sig_nv1:@[{.fc.forecast[enlist .sf.naive[()!()]; .tsfu.t1; 2; `freq`level`fitted!(1D00:00:00; enlist 80f; 1b)]; ""}; ::; {x}];
+  .tst.assert["naive n=1 fitted:1b with level signals nyi"; .tsfu.sig_nv1 like "nyi:*"];
+  .tsfu.sig_rwd1:@[{.fc.forecast[enlist .sf.rwd[()!()]; .tsfu.t1; 2; `freq`level`fitted!(1D00:00:00; enlist 80f; 1b)]; ""}; ::; {x}];
+  .tst.assert["rwd n=1 fitted:1b with level signals nyi"; .tsfu.sig_rwd1 like "nyi:*"];
+  .tsfu.fb_rwd1:.fc.forecast[enlist .sf.rwd[()!()]; .tsfu.t1; 2;
+    `freq`level`fitted`fallback!(1D00:00:00; enlist 80f; 1b; .sf.historic_average[()!()])];
+  .tst.assert_approx["rwd n=1 fitted:1b falls back to historic_average";
+    (.tsfu.fb_rwd1`forecast)`rwd; 5 5f; 1e-12];
+  / Direct hook calls normalize unsorted/scalar/duplicate levels
+  .tsfu.f_rwd:(.sf.rwd[()!()])`fit;
+  .tsfu.p_rwd:(.sf.rwd[()!()])`predict;
+  .tsfu.st_rwd:.tsfu.f_rwd[`y`ds`X`id!(1 2 4 8f; 1 2 3 4; (0#`)!(); `s0); ()!()];
+  .tsfu.pr_rwd_u:.tsfu.p_rwd[.tsfu.st_rwd; 2; ()!(); 95 80 80];
+  .tsfu.pr_rwd_s:.tsfu.p_rwd[.tsfu.st_rwd; 2; ()!(); 80 95];
+  .tst.assert_equal["direct rwd predict normalizes unsorted/duplicate levels"; .tsfu.pr_rwd_u; .tsfu.pr_rwd_s];
+  .tst.assert_throws["direct rwd predict rejects invalid level 100";
+    {.tsfu.p_rwd[.tsfu.st_rwd; 2; ()!(); enlist 100f]}]];
+
+/ .sf.naive and .sf.seasonal_naive include model/params keys and accept integer ctx`y
+.tsfu.fnv:((.sf.naive[()!()])`fit)[`y`ds`X`id!(1 2 3; 1 2 3; (0#`)!(); `a); ()!()];
+.tst.assert["sf.naive fit returns model and params keys"; all `model`params in key .tsfu.fnv];
+.tst.assert_equal["sf.naive predict empty level includes empty lo/hi";
+  key ((.sf.naive[()!()])`predict)[.tsfu.fnv; 2; ()!(); 0#0f]; `mean`lo`hi];
+.tsfu.fsn:((.sf.seasonal_naive[(enlist `season_length)!enlist 2])`fit)[`y`ds`X`id!(1 2 3 4; 1 2 3 4; (0#`)!(); `a); (enlist `season_length)!enlist 2];
+.tst.assert["sf.seasonal_naive fit returns model and params keys"; all `model`params in key .tsfu.fsn];
+
+/ Exact boundary n=w, n=m*w, and in-window partial NaN for WindowAverage / SeasonalWindowAverage
+.tsfu.t_b4:([] id:4#`s0; ds:2020.01.01+til 4; y:10 20 30 40f);
+.tst.assert_approx["window_average exact n=w";
+  (.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 4]; .tsfu.t_b4; 2; ()!()])`window_average;
+  25 25f; 1e-12];
+.tst.assert_approx["seasonal_window_average exact n=m*w";
+  (.fc.forecast[enlist .sf.seasonal_window_average[`season_length`window_size!(2;2)]; .tsfu.t_b4; 2; ()!()])`seasonal_window_average;
+  20 30f; 1e-12];
+.tsfu.t_pnan:([] id:4#`s0; ds:2020.01.01+til 4; y:10 0n 30 40f);
+.tst.assert["window_average partial-NaN in window returns 0n";
+  all null (.fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 3]; .tsfu.t_pnan; 2; ()!()])`window_average];
+.tst.assert_approx["seasonal_window_average partial-NaN only nulls affected phase";
+  (.fc.forecast[enlist .sf.seasonal_window_average[`season_length`window_size!(2;2)]; .tsfu.t_pnan; 2; ()!()])`seasonal_window_average;
+  20 0nf; 1e-12];
