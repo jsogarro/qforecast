@@ -53,11 +53,11 @@ main(){ printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n' "$2" "$T/smoke.q" > "$1";
 mkdir -p "$T/repo" "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast" "$T/other" "$T/qh_clean"
 cp "$QHOME/q.k" "$T/qh_clean/"
 cp "$W/test/packaging/smoke.q" "$T/smoke.q"
-for f in q sf hts prophet init.q qpkg.json VERSION LICENSE scripts test; do
+for f in q sf hts mlf prophet init.q qpkg.json VERSION LICENSE scripts test; do
   [ -e "$W/$f" ] && cp -R "$W/$f" "$T/repo/"
 done
 for d in "$T/proj/lib/qforecast" "$T/sp ace/lib/qforecast"; do
-  for f in q sf hts prophet init.q qpkg.json VERSION; do
+  for f in q sf hts mlf prophet init.q qpkg.json VERSION; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -156,6 +156,42 @@ exit $[ok;0;1];
 EOF
 check_exact "hts loader: refuses load when core absent" "$T/repo" "HTS NOCORE OK" q_clean q "$T/hts_nocore.q" -q
 
+echo "== qforecast.mlf loader"
+cat <<'EOF' > "$T/mlf_smoke.q"
+.t.mc:`y`X!(10 20 30 40f; (enlist `p)!enlist `A`B`A`B);
+.t.mr:.mlf._apply_lag_tfm[.mlf.rolling_mean[2; ()!()]; 1; .t.mc];
+.t.mu:.mlf._update_lag_tfm[.mlf.rolling_mean[2; ()!()]; .t.mr`state; 50f; ()!()];
+.t.ml:.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; .t.mc];
+ok:all (
+  `rolling_mean_lag1_window_size2~.t.mr`name;
+  (0n 0n 15 25f)~.t.mr`values;
+  35f~.t.mu`value;
+  (0n 0n 10 20f)~.t.ml`values;
+  .t.cwd~system "cd"
+ );
+-1 $[ok;"MLF SMOKE OK";"MLF SMOKE FAIL"];
+exit $[ok;0;1];
+EOF
+printf '.t.cwd:system "cd";\n\\l q/load.q\n\\l mlf/q/load.q\n\\l %s\n' "$T/mlf_smoke.q" > "$T/mlf_in.q"
+check_exact "mlf loader: in-repo load mlf/q/load.q (quiet)" "$T/repo" "MLF SMOKE OK" q_clean q "$T/mlf_in.q" -q
+
+printf '.t.cwd:system "cd";\n\\l lib/qforecast/q/load.q\n\\l lib/qforecast/mlf/q/load.q\n\\l %s\n' "$T/mlf_smoke.q" > "$T/proj/mlf_main.q"
+check_exact "mlf loader: vendored relative path" "$T/proj" "MLF SMOKE OK" q_clean q mlf_main.q -q
+
+printf '.t.cwd:system "cd";\n\\l %s\n\\l %s\n\\l %s\n' "$T/proj/lib/qforecast/q/load.q" "$T/proj/lib/qforecast/mlf/q/load.q" "$T/mlf_smoke.q" > "$T/mlf_abs.q"
+check_exact "mlf loader: absolute path from /" / "MLF SMOKE OK" q_clean q "$T/mlf_abs.q" -q
+
+cp "$T/proj/mlf_main.q" "$T/sp ace/mlf_main.q"
+check_exact "mlf loader: space in path" "$T/sp ace" "MLF SMOKE OK" q_clean q mlf_main.q -q
+
+cat <<'EOF' > "$T/mlf_nocore.q"
+r:@[{system "l mlf/q/load.q";"OK"};::;{x}];
+ok:r like "qforecast.mlf needs qforecast core*";
+-1 $[ok;"MLF NOCORE OK";"MLF NOCORE FAIL ",-3!r];
+exit $[ok;0;1];
+EOF
+check_exact "mlf loader: refuses load when core absent" "$T/repo" "MLF NOCORE OK" q_clean q "$T/mlf_nocore.q" -q
+
 echo "== qforecast.prophet loader"
 cat <<'EOF' > "$T/prophet_smoke.q"
 .t.pt:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
@@ -246,7 +282,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error in a loaded test file must cause non-zero exit
   mkdir -p "$T/bad_runner"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/mlf" "$T/repo/prophet" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_runner/"
   printf '(1+2\n' > "$T/bad_runner/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_runner" && q_clean q test/run_all.q -q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"

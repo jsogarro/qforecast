@@ -29,6 +29,11 @@
 {[p]
   r:@[{system "l ",x;`ok};p;{x}];
   if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
+ } {$[count x;x;"mlf/q/load.q"]} getenv `QFORECAST_MLF_LIB;
+
+{[p]
+  r:@[{system "l ",x;`ok};p;{x}];
+  if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1];
  } {$[count x;x;"prophet/q/load.q"]} getenv `QFORECAST_PROPHET_LIB;
 
 .ex.ok:1b;
@@ -320,6 +325,36 @@ if[.fc.has `.dist.qnorm;
 .ex.hts_gr:.hts.aggregate[.ex.thts_g; (enlist `Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB); ()!()];
 .ex.check["hts.is_strictly_hierarchical grouped"; .hts.is_strictly_hierarchical[.ex.hts_gr`S; .ex.hts_gr`tags]; 0b];
 
+/ qforecast.mlf lags and 19 lag transforms
+.ex.mctx:(enlist `y)!enlist 10 20 30 40 50f;
+.ex.mctx2:(enlist `y)!enlist 30 10 20 40 5f;
+.ex.mconst:(enlist `y)!enlist 5 5 5 5 5f;
+.ex.check["mlf.lag"; (.mlf._apply_lag_tfm[.mlf.lag[]; 2; (enlist `y)!enlist 10 20 30 40f])`values; 0n 0n 10 20f];
+.ex.check["mlf.rolling_mean"; (.mlf._apply_lag_tfm[.mlf.rolling_mean[3; ()!()]; 1; .ex.mctx])`values; 0n 0n 0n 20 30f];
+.ex.check["mlf.rolling_std"; (.mlf._apply_lag_tfm[.mlf.rolling_std[3; ()!()]; 1; .ex.mconst])`values; 0n 0n 0n 0 0f];
+.ex.check["mlf.rolling_min"; (.mlf._apply_lag_tfm[.mlf.rolling_min[3; ()!()]; 1; .ex.mctx2])`values; 0n 0n 0n 10 10f];
+.ex.check["mlf.rolling_max"; (.mlf._apply_lag_tfm[.mlf.rolling_max[3; ()!()]; 1; .ex.mctx2])`values; 0n 0n 0n 30 40f];
+.ex.check["mlf.rolling_quantile"; (.mlf._apply_lag_tfm[.mlf.rolling_quantile[0.5; 3; ()!()]; 1; .ex.mctx2])`values; 0n 0n 0n 20 20f];
+.ex.check["mlf.seasonal_rolling_mean"; (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_mean[2; 2; ()!()]; 1; .ex.mctx])`values; 0n 0n 0n 20 30f];
+.ex.check["mlf.seasonal_rolling_std"; (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_std[2; 2; ()!()]; 1; .ex.mconst])`values; 0n 0n 0n 0 0f];
+.ex.check["mlf.seasonal_rolling_min"; (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_min[2; 2; ()!()]; 1; (enlist `y)!enlist 30 40 10 20 50f])`values; 0n 0n 0n 10 20f];
+.ex.check["mlf.seasonal_rolling_max"; (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_max[2; 2; ()!()]; 1; (enlist `y)!enlist 30 40 10 20 50f])`values; 0n 0n 0n 30 40f];
+.ex.check["mlf.seasonal_rolling_quantile"; (.mlf._apply_lag_tfm[.mlf.seasonal_rolling_quantile[0.5; 2; 2; ()!()]; 1; .ex.mctx])`values; 0n 0n 0n 20 30f];
+.ex.check["mlf.expanding_mean"; (.mlf._apply_lag_tfm[.mlf.expanding_mean[]; 1; (enlist `y)!enlist 10 20 30 40f])`values; 0n 10 15 20f];
+.ex.check["mlf.expanding_std"; (.mlf._apply_lag_tfm[.mlf.expanding_std[]; 1; (enlist `y)!enlist 5 5 5 5f])`values; 0n 0n 0 0f];
+.ex.check["mlf.expanding_min"; (.mlf._apply_lag_tfm[.mlf.expanding_min[]; 1; (enlist `y)!enlist 20 10 30 5f])`values; 0n 20 10 10f];
+.ex.check["mlf.expanding_max"; (.mlf._apply_lag_tfm[.mlf.expanding_max[]; 1; (enlist `y)!enlist 20 10 30 5f])`values; 0n 20 20 30f];
+.ex.check["mlf.expanding_quantile"; (.mlf._apply_lag_tfm[.mlf.expanding_quantile 0.5; 1; (enlist `y)!enlist 10 30 20 40f])`values; 0n 10 20 20f];
+.ex.check["mlf.ewm"; (.mlf._apply_lag_tfm[.mlf.ewm 0.5; 1; (enlist `y)!enlist 10 20 30 40f])`values; 0n 10 15 22.5f];
+.ex.moff:.mlf._apply_lag_tfm[.mlf.offset[.mlf.rolling_mean[2; ()!()]; 2]; 1; .ex.mctx];
+.ex.check["mlf.offset"; (.ex.moff`name; .ex.moff`values); (`rolling_mean_lag3_window_size2; 0n 0n 0n 0n 15f)];
+.ex.mcmb:.mlf.combine[.mlf.rolling_max[3; ()!()]; .mlf.rolling_min[3; ()!()]; `sub];
+.ex.check["mlf.combine"; (.mlf._apply_lag_tfm[.ex.mcmb; 1; (enlist `y)!enlist 10 30 20 50 40f])`values; 0n 0n 0n 20 30f];
+.ex.mlu_ctx:`y`X!(10 20 30 40f; (enlist `p)!enlist `A`B`A`B);
+.ex.mlu_b:.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; .ex.mlu_ctx];
+.ex.mlu_u:.mlf._update_lag_tfm[.mlf.lookup_lag `p; .ex.mlu_b`state; 50f; (enlist `X)!enlist (enlist `p)!enlist `A];
+.ex.check["mlf.lookup_lag"; (.ex.mlu_b`values; .ex.mlu_u`value); (0n 0n 10 20f; 30f)];
+.ex.check["mlf.feature_name"; .mlf.feature_name[.mlf.rolling_mean[7; ()!()]; 1]; `rolling_mean_lag1_window_size7];
 / qforecast.hts single-level reconciliation and driver: .hts.bottom_up, .hts.top_down,
 / .hts.middle_out, .hts.reconcile
 .ex.hts_bu:.hts.bottom_up[];

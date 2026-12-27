@@ -22,6 +22,11 @@
       "namespace": [".hts"],
       "requires": ["qforecast"]
     },
+    "qforecast.mlf": {
+      "path": "mlf",
+      "namespace": [".mlf"],
+      "requires": ["qforecast"]
+    },
     "qforecast.prophet": {
       "path": "prophet",
       "namespace": [".prophet"],
