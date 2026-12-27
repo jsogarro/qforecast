@@ -202,6 +202,12 @@
   (enlist `fitted)!enlist .thts2u.Y_pzero];
 .thts2u._check_coh["partial zero period ap coherent"; .thts2u.res_pzero; .thts2u.S; `m1_top_down_average_proportions];
 .thts2u._check_coh["partial zero period pa coherent"; .thts2u.res_pzero; .thts2u.S; `m1_top_down_proportion_averages];
+/ Expected proportions from dates 2..4 (each summing to 120): 41 75 105 139 % 360
+.thts2u.pz_exp:raze {(120 130f)*x} each (1f; 116f%360f; 244f%360f; 41f%360f; 75f%360f; 105f%360f; 139f%360f);
+.tst.assert_approx["partial zero period ap expected values";
+  .thts2u.res_pzero`m1_top_down_average_proportions; .thts2u.pz_exp; 1e-10];
+.tst.assert_approx["partial zero period pa expected values";
+  .thts2u.res_pzero`m1_top_down_proportion_averages; .thts2u.pz_exp; 1e-10];
 
 / ---------------------------------------------------------------------------
 / 5. Required error guards: middle_level missing, model col missing, fitted absent
@@ -323,3 +329,23 @@
   .thts2u._check_coh["multi-root forest coherent ",string r`name;
     .thts2u.fres; .thts2u.fagg`S; `$"m1_",string r`name];
  } each .thts2u.f_recs;
+.tst.assert_approx["multi-root forest bottom_up expected values";
+  .thts2u.fres`m1_bottom_up; 104 84 32 72 22 62 11 21 31 41 6 16 26 36f; 1e-10];
+.tst.assert_approx["multi-root forest top_down ap expected values";
+  .thts2u.fres`m1_top_down_average_proportions;
+  110 90 33 77 22.5 67.5 11 22 33 44 5.625 16.875 28.125 39.375; 1e-10];
+.tst.assert_approx["multi-root forest top_down pa expected values";
+  .thts2u.fres`m1_top_down_proportion_averages;
+  110 90 33 77 22.5 67.5 11 22 33 44 5.625 16.875 28.125 39.375; 1e-10];
+.tst.assert_approx["multi-root forest middle_out ap expected values";
+  .thts2u.fres`m1_middle_out_Country_State_average_proportions;
+  (110 90 35 75 25 65f),(35f*10 20%30f),(75f*30 40%70f),(25f*5 15%20f),65f*25 35%60f; 1e-10];
+
+/ Model alias containing _lo_ or _hi_ is NOT misclassified as an interval column
+.thts2u.yh_lo:([] id:(.thts2u.S)`ids; ds:7#2021.05.01; my_lo_col:120 45 85 16 28 38 52f);
+.thts2u.res_lo:@[{.hts.reconcile[x; .thts2u.S; .thts2u.tags; .thts2u.bu; ()!()]}; .thts2u.yh_lo; {(`err; x)}];
+.tst.assert["model named my_lo_col is reconciled as a model column";
+  $[98h=type .thts2u.res_lo; `my_lo_col_bottom_up in cols .thts2u.res_lo; 0b]];
+if[98h=type .thts2u.res_lo;
+  .tst.assert_approx["my_lo_col bottom_up values";
+    .thts2u.res_lo`my_lo_col_bottom_up; 134 44 90 16 28 38 52f; 1e-12]];

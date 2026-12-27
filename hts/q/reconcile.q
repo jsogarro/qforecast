@@ -14,9 +14,12 @@
  };
 
 .hts._is_interval_col:{[c]
+  if[.fc._is_interval_col c; :1b];
   s:string c;
-  (s like "*_lo_*") or (s like "*_hi_*") or (s like "*_median") or
-    (s like "*-lo-*") or (s like "*-hi-*") or (s like "*-median")
+  lo:ss[s;"-lo-"]; hi:ss[s;"-hi-"];
+  p:($[count lo; last lo; -1])|$[count hi; last hi; -1];
+  if[p>0; if[.fc._is_level (p+4)_s; :1b]];
+  (7<count s) and (s like "*_median") or s like "*-median"
  };
 
 .hts._norm_reconcilers:{[recs]

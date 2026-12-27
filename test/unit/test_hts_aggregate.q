@@ -200,6 +200,24 @@
 .tst.assert_equal["multi-root crossing parent is not strict";
   .hts.is_strictly_hierarchical[.thtsu.s_cross; .thtsu.tags_cross]; 0b];
 
+/ Crossed levels above an interaction level [1, 2, 2, 4, 8] -> 0b
+.thtsu.t_cross_int:([]
+  Total:8#`All;
+  GroupA:`A1`A1`A1`A1`A2`A2`A2`A2;
+  GroupB:`B1`B1`B2`B2`B1`B1`B2`B2;
+  Store:`S1`S2`S3`S4`S5`S6`S7`S8;
+  ds:8#2021.01.01;
+  y:1 2 3 4 5 6 7 8f);
+.thtsu.r_cross_int:.hts.aggregate[.thtsu.t_cross_int;
+  (`Total; `Total`GroupA; `Total`GroupB; `Total`GroupA`GroupB; `Total`GroupA`GroupB`Store); ()!()];
+.tst.assert_equal["crossed levels above interaction level [1,2,2,4,8] is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.r_cross_int`S; .thtsu.r_cross_int`tags]; 0b];
+
+/ Incomplete bottom tags (omits one bottom series) -> 0b
+.thtsu.s_3b:.hts.from_dense[(1 1 1f; 1 0 0f; 0 1 0f; 0 0 1f); `Total`b0`b1`b2];
+.tst.assert_equal["incomplete bottom tags omitting b2 is not strict";
+  .hts.is_strictly_hierarchical[.thtsu.s_3b; `top`bot!(enlist `Total; `b0`b1)]; 0b];
+
 / Validation on is_strictly_hierarchical
 .tst.assert_throws["is_strictly_hierarchical rejects empty tags";
   {.hts.is_strictly_hierarchical[.thtsu.s_int; (0#`)!()]}];

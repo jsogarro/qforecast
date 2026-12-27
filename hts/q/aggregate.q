@@ -213,22 +213,20 @@
    }[sids] each value tags;
   ridxs:{[sids;v] sids?v}[sids] each tvals;
   ridxs:ridxs iasc count each ridxs;
-  if[1=count ridxs;
-    fb:raze ix first ridxs;
-    :((count fb)=nb) and (count distinct fb)=nb];
-  up_lvls:-1_ridxs;
   hiers:();
   k:0;
-  while[k<count up_lvls;
-    lv:up_lvls k;
+  while[k<count ridxs;
+    lv:ridxs k;
     b_lists:ix lv;
     fb:raze b_lists;
     if[not ((count fb)=nb) and (count distinct fb)=nb; :0b];
     fm:raze {[m;c] c#m}'[til count lv; count each b_lists];
     hiers,:enlist @[nb#0N; fb; :; fm];
     k+:1];
-  paths:$[1=count hiers; count distinct first hiers; count distinct flip hiers];
-  paths=count last up_lvls
+  if[1=count ridxs; :1b];
+  all {[hiers;ridxs;j]
+    (count ridxs j+1)=count distinct flip hiers (j;j+1)
+   }[hiers;ridxs] each til (count ridxs)-1
  };
 
 .hts._apply_idx:{[ix;n_in;x]
