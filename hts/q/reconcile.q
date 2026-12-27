@@ -179,7 +179,9 @@
     fn:(.hts._RECONCILERS r`method)`fn;
     ro:r`opts;
     {[fn;s;tags;yi;ro;yh_mats;m]
-      raze fn[s; yh_mats m; yi; tags; ro]
+      rv:raze fn[s; yh_mats m; yi; tags; ro];
+      .fc.validate[not any (null rv) or 0w=abs rv; "non-finite reconciled forecast"];
+      rv
      }[fn;s;tags;yi;ro;yh_mats] each mnames
    }[s;tags;yi;mnames;yh_mats] each recs;
 

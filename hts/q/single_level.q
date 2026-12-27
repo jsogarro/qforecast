@@ -97,6 +97,11 @@
  };
 
 .hts._td_props_for_root:{[m;y_top;y_blist]
+  keep:not (null y_top) or any null y_blist;
+  .fc.validate[any keep; "no complete historical periods for top_down proportions"];
+  ix:where keep;
+  y_top:y_top ix;
+  y_blist:{[ix;v] v ix}[ix] each y_blist;
   if[m~`average_proportions;
     .fc.validate[not all (null y_top) or 0f=y_top; "zero historical total for top_down proportions"];
     props:{[yt;yb]

@@ -460,3 +460,21 @@ if[98h=type .thts2u.res_lo;
 .thts2u.y_ovf:([] id:`Tot`a`b; ds:3#2021.01.01; y:1e-308 1e300 -1e300);
 .tst.assert_throws["top_down proportion_averages rejects infinite m_bs/m_top ratio";
   {.hts.reconcile[.thts2u.yh_tiny; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_pa; (enlist `fitted)!enlist .thts2u.y_ovf]}];
+
+/ Ragged fitted history uses complete historical periods so top_down preserves root anchor
+.thts2u.rag_hist:([] id:`Tot`Tot`a`a`b; ds:1 2 1 2 1; y:10 10 5 10 5f);
+.thts2u.rag_yh:([] id:`Tot`a`b; ds:3 3 3; m:100 50 50f);
+.thts2u.rag_res:.hts.reconcile[.thts2u.rag_yh; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b);
+  (.thts2u.td_ap; .thts2u.td_pa); (enlist `fitted)!enlist .thts2u.rag_hist];
+.tst.assert_approx["ragged fitted average_proportions preserves root anchor";
+  .thts2u.rag_res`m_top_down_average_proportions; 100 50 50f; 1e-12];
+.tst.assert_approx["ragged fitted proportion_averages preserves root anchor";
+  .thts2u.rag_res`m_top_down_proportion_averages; 100 50 50f; 1e-12];
+.thts2u.rag_none:([] id:`Tot`Tot`a`b; ds:1 2 1 2; y:10 10 10 10f);
+.tst.assert_throws["ragged fitted with no complete periods rejects top_down ap";
+  {.hts.reconcile[.thts2u.rag_yh; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_ap; (enlist `fitted)!enlist .thts2u.rag_none]}];
+
+/ Overflowing forecast_proportions scaling rejects non-finite reconciled output
+.thts2u.yh_ovf:([] id:`Tot`a`b; ds:3 3 3; m:1e308 2 -1f);
+.tst.assert_throws["reconcile rejects non-finite forecast_proportions overflow";
+  {.hts.reconcile[.thts2u.yh_ovf; .thts2u.s_tiny; `T`B!(enlist `Tot; `a`b); .thts2u.td_fp; ()!()]}];
