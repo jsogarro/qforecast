@@ -131,7 +131,7 @@
   fv:prev y;
   r:y-fv;
   sig:$[n>1; sqrt (sum r*r)%n-1; 0f];
-  `last`sigma`fitted`n!(last y;sig;fv;n)
+  `last`sigma`fitted`resid`n!(last y;sig;fv;r;n)
  };
 
 .fc._naive_predict:{[f;h;fctx;lvl]
@@ -183,8 +183,8 @@
   o:.fc._opts[opts;enlist `alias];
   al:$[`alias in key o; o`alias; `naive];
   .fc.spec[`naive;.fc._naive_fit;.fc._naive_predict;
-    `alias`panel_fit`panel_predict`forward`fitted`intervals!(
-      al;.fc._naive_panel_fit;.fc._naive_panel_predict;.fc._naive_forward;.fc._naive_fitted;`analytic)]
+    `alias`panel_fit`panel_predict`forward`fitted`sample`intervals!(
+      al;.fc._naive_panel_fit;.fc._naive_panel_predict;.fc._naive_forward;.fc._naive_fitted;.fc._naive_sample;`analytic)]
  };
 
 .fc._snaive_fit:{[ctx;o]
@@ -194,7 +194,7 @@
   r:y-fv;
   dof:n-m;
   sig:$[dof>0; sqrt (sum r*r)%dof; 0f];
-  `season_vals`season_length`sigma`fitted`n!(svals;m;sig;fv;n)
+  `season_vals`season_length`sigma`fitted`resid`n!(svals;m;sig;fv;r;n)
  };
 
 .fc._snaive_predict:{[f;h;fctx;lvl]
@@ -262,10 +262,10 @@
     "season_length must be a positive integer"];
   al:$[`alias in key o; o`alias; `seasonal_naive];
   .fc.spec[`seasonal_naive;.fc._snaive_fit;.fc._snaive_predict;
-    `alias`opts`panel_fit`panel_predict`forward`fitted`intervals!(
+    `alias`opts`panel_fit`panel_predict`forward`fitted`sample`intervals!(
       al; (enlist `season_length)!enlist `long$m;
       .fc._snaive_panel_fit; .fc._snaive_panel_predict;
-      .fc._snaive_forward; .fc._snaive_fitted; `analytic)]
+      .fc._snaive_forward; .fc._snaive_fitted; .fc._snaive_sample; `analytic)]
  };
 
 / ---------------------------------------------------------------------------
@@ -291,8 +291,8 @@
   (`fc_ok; r; 0b)
  };
 
-.fc._fit_per_series:{[m;fb;has_fb;ctxs;use_p]
-  res:.fc._map[.fc._fit_one_series[m;fb;has_fb]; ctxs; use_p];
+.fc._fit_per_series:{[m;fb;has_fb;ctxs;use_p;ch]
+  res:.fc._map_chunked[.fc._fit_one_series[m;fb;has_fb]; ctxs; use_p; ch];
   errs:where {`fc_err~first x} each res;
   if[0<count errs; '(res first errs) 1];
   `fitted`fb_mask!({x 1} each res; {x 2} each res)
@@ -339,17 +339,18 @@
 / Public driver: .fc.fit, .fc.predict, .fc.fitted_values, .fc.forecast
 / ---------------------------------------------------------------------------
 .fc.fit:{[models;t;opts]
-  o:.fc._opts[opts;`id_col`time_col`target_col`freq`fallback`threads`intervals];
+  o:.fc._opts[opts;`id_col`time_col`target_col`freq`id_range`ids`fallback`threads`chunk`intervals];
   ms:.fc._norm_models models;
   has_fb:`fallback in key o;
   fb:$[has_fb; .fc._check_spec o`fallback; ()!()];
   use_p:.fc._use_threads o;
+  ch:.fc._parse_chunk o;
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
   has_ci:`intervals in key o;
   ci:$[has_ci; .fc._check_conformal o`intervals; ()!()];
-  popts:(`fallback`threads`intervals) _ o;
+  popts:(`fallback`threads`chunk`intervals) _ o;
   p:.fc.panel[t;popts];
   req_x:.fc._needs_union[ms;fb;has_fb];
   miss_x:req_x where not req_x in key p`X;
@@ -376,11 +377,11 @@
       pr:.[m`panel_fit; (p; m`opts); {[e] (`fc_err; e)}];
       if[not (0h=type pr) and (2=count pr) and `fc_err~first pr;
         if[has_ci;
-          cs_res:.fc._map[
+          cs_res:.fc._map_chunked[
             {[m;fb;has_fb;ci;ctx]
               .[.fc._conformity_scores_core; (m;fb;has_fb;ctx;ci;0b); {[e] (`fc_err; e)}]
              }[m;fb;has_fb;ci];
-            ctxs; use_p];
+            ctxs; use_p; ch];
           errs:where {(0h=type x) and (2=count x) and `fc_err~first x} each cs_res;
           if[0<count errs; '(cs_res first errs) 1];
           pr[`cs]:cs_res];
@@ -391,16 +392,16 @@
       if[(not done) and not has_fb; 'pr 1]];
     if[not done;
       if[0=count ctxs; ctxs:.fc._extract_ctxs p];
-      ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p];
+      ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p;ch];
       fst:ps`fitted; fbm:ps`fb_mask;
       if[has_ci;
         cs_cfg:(m;fb;has_fb;fbm;ctxs;ci);
-        cs_res:.fc._map[
+        cs_res:.fc._map_chunked[
           {[c;i]
             am:$[(c 3) i; c 1; c 0];
             .[.fc._conformity_scores_core; (am; c 1; c 2; (c 4) i; c 5; 0b); {[e] (`fc_err; e)}]
            }[cs_cfg];
-          til ni; use_p];
+          til ni; use_p; ch];
         errs:where {(0h=type x) and (2=count x) and `fc_err~first x} each cs_res;
         if[0<count errs; '(cs_res first errs) 1];
         fst:{[f;cs] f,(enlist `cs)!enlist cs}'[fst; cs_res]];
@@ -417,9 +418,10 @@
   .fc.validate[(99h=type fs) and all `models`ids`last_ds`freq`fitted in key fs;
     "fs must be a fitted set from .fc.fit"];
   hl:.fc._check_h h;
-  o:.fc._opts[opts;`level`X`threads];
+  o:.fc._opts[opts;`level`X`threads`chunk];
   lvls:.fc._norm_levels $[`level in key o; o`level; 0#0f];
   use_p:.fc._use_threads o;
+  ch:.fc._parse_chunk o;
   ms:fs`models; uids:fs`ids; ni:count uids;
   ic:fs`id_col; tc:fs`time_col;
   has_fb:0<count fs`fallback;
@@ -481,7 +483,7 @@
       [fidxs:til ni;
        plvls:$[has_ci; 0#0f; lvls];
        pcfg:(m;fb;fb_m;st;fds_per_id;fx`per_id;hl;plvls;has_ci;ci;lvls);
-       pres_list:.fc._map[
+       pres_list:.fc._map_chunked[
          {[c;i]
            am:$[(c 2) i; c 1; c 0];
            fi:(c 3) i;
@@ -492,7 +494,7 @@
              :r,civ];
            r
           }[pcfg];
-         fidxs; use_p];
+         fidxs; use_p; ch];
        col_names,:al;
        col_vals,:enlist `float$raze {x`mean} each pres_list;
        if[0<count lvls;
@@ -565,10 +567,10 @@
   .fc._build_fitted_tbl[fs;0#0f;fcols]
  };
 
-.fc._fitted_per_series_fb:{[cfg;use_p]
+.fc._fitted_per_series_fb:{[cfg;use_p;ch]
   ctxs:cfg`ctxs; lvls:cfg`lvls;
   ni:count ctxs;
-  res:.fc._map[
+  res:.fc._map_chunked[
     {[cfg;i]
       fb_m:cfg`fb_m; fi:(cfg`st) i;
       am:$[fb_m i; cfg`fb; cfg`m];
@@ -581,7 +583,7 @@
         :(`fc_ok; rnew; fnew; 1b)];
       (`fc_ok; r; fi; fb_m i)
      }[cfg];
-    til ni; use_p];
+    til ni; use_p; ch];
   errs:where {`fc_err~first x} each res;
   if[0<count errs; '(res first errs) 1];
   rlist:{x 1} each res;
@@ -595,7 +597,7 @@
 
 .fc.forecast:{[models;t;h;opts]
   hl:.fc._check_h h;
-  o:.fc._opts[opts;`id_col`time_col`target_col`freq`fallback`threads`intervals`level`X`fitted];
+  o:.fc._opts[opts;`id_col`time_col`target_col`freq`id_range`ids`fallback`threads`chunk`intervals`level`X`fitted];
   want_f:$[`fitted in key o;
     [.fc.validate[-1h=type o`fitted; "fitted must be boolean"]; o`fitted];
     0b];
@@ -607,16 +609,17 @@
     .fc.validate[hl=ci`h;
       "prediction horizon h (",string[hl],") must match conformal intervals h (",string[ci`h],")"]];
   fit_o:(`level`X`fitted) _ o;
-  pred_o:(`id_col`time_col`target_col`freq`fallback`intervals`fitted) _ o;
+  pred_o:(`id_col`time_col`target_col`freq`id_range`ids`fallback`intervals`fitted) _ o;
   fs:.fc.fit[models;t;fit_o];
   if[not want_f; :.fc.predict[fs;h;pred_o]];
 
   ms:fs`models; ni:count fs`ids;
   has_fb:0<count fs`fallback; fb:fs`fallback;
   use_p:.fc._use_threads o;
+  ch:.fc._parse_chunk o;
   idxs:{x+til y}'[fs`start; fs`n];
   ctxs:();
-  popts:(`fallback`threads`intervals`level`X`fitted) _ o;
+  popts:(`fallback`threads`chunk`intervals`level`X`fitted) _ o;
 
   fcols:enlist (::);
   out_fitted:enlist (::);
@@ -643,7 +646,7 @@
       if[(not done) and not has_fb; 'r 1];
       if[not done;
         if[0=count ctxs; ctxs:.fc._extract_ctxs .fc.panel[t;popts]];
-        ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p];
+        ps:.fc._fit_per_series[m;fb;has_fb;ctxs;use_p;ch];
         st:ps`fitted; fb_m:ps`fb_mask; is_p:0b;
         if[has_ci;
           st:{[m;fb;has_fb;fbm;ctxs;ci;st;i]
@@ -653,7 +656,7 @@
     if[not done;
       if[0=count ctxs; ctxs:.fc._extract_ctxs .fc.panel[t;popts]];
       fcfg:`m`fb`has_fb`st`fb_m`ctxs`lvls`al!(m;fb;has_fb;st;fb_m;ctxs;lvls;al);
-      ev:.fc._fitted_per_series_fb[fcfg;use_p];
+      ev:.fc._fitted_per_series_fb[fcfg;use_p;ch];
       ev_st:ev`st; ev_fb:ev`fb_mask;
       if[has_ci;
         ev_st:{[fb;has_fb;old_fb;new_fb;ctxs;ci;st;i]
