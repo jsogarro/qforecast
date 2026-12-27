@@ -88,6 +88,12 @@ ok:all (
   `nan~(.sf.nan[()!()])`alias;
   `naive~(.sf.naive[()!()])`alias;
   `seasonal_naive~(.sf.seasonal_naive[(enlist `season_length)!enlist 4])`alias;
+  `ses~(.sf.ses[(enlist `alpha)!enlist 0.3])`alias;
+  `ses_opt~(.sf.ses_opt[()!()])`alias;
+  `seasonal_es~(.sf.seasonal_es[`season_length`alpha!(3;0.5)])`alias;
+  `seasonal_es_opt~(.sf.seasonal_es_opt[(enlist `season_length)!enlist 3])`alias;
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3;0.5)];
+    ([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8); 3; ()!()])`seasonal_es)-4.5 5.5 6.5;
   .t.cwd~system "cd"
  );
 -1 $[ok;"SF SMOKE OK";"SF SMOKE FAIL"];

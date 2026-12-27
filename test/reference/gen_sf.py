@@ -17,15 +17,19 @@ import numpy as np
 import pandas as pd
 import statsforecast
 import utilsforecast
-from statsforecast import StatsForecast
+from statsforecast import StatsForecast, _lib
 from statsforecast.models import (
     ConstantModel,
     HistoricAverage,
     Naive,
     NaNModel,
     RandomWalkWithDrift,
+    SeasonalExponentialSmoothing,
+    SeasonalExponentialSmoothingOptimized,
     SeasonalNaive,
     SeasonalWindowAverage,
+    SimpleExponentialSmoothing,
+    SimpleExponentialSmoothingOptimized,
     WindowAverage,
     ZeroModel,
 )
@@ -508,8 +512,286 @@ def gen_sf_baseline() -> dict[str, Any]:
     return data
 
 
+def _run_ses_model(
+    model: Any,
+    y: np.ndarray,
+    h: int,
+    check_fit_predict: bool = True,
+) -> dict[str, Any]:
+    fc = model.forecast(y=y, h=h, fitted=True)
+    has_fitted = "fitted" in fc
+    if check_fit_predict:
+        model.fit(y=y)
+        pr = model.predict(h=h)
+        if not np.allclose(fc["mean"], pr["mean"], rtol=0.0, atol=1e-12, equal_nan=True):
+            raise AssertionError(f"fit+predict mean mismatch for {model.alias}")
+        if has_fitted:
+            ins = model.predict_in_sample()
+            if not np.allclose(fc["fitted"], ins["fitted"], rtol=0.0, atol=1e-12, equal_nan=True):
+                raise AssertionError(f"fit+predict_in_sample mismatch for {model.alias}")
+
+    level_err: dict[str, str] | None = None
+    try:
+        model.forecast(y=y, h=h, level=[80, 95], fitted=False)
+    except _EXACT_EXCEPTION as exc:
+        if type(exc) is not Exception:
+            raise
+        level_err = {"type": type(exc).__name__, "message": str(exc)}
+    if level_err is None:
+        raise AssertionError(f"Expected interval error without prediction_intervals for {model.alias}")
+
+    out: dict[str, Any] = {
+        "mean": _fmt_vec(fc["mean"]),
+        "interval_error": level_err,
+    }
+    if has_fitted:
+        out["fitted"] = _fmt_vec(fc["fitted"])
+    if check_fit_predict and hasattr(model, "model_") and "alpha" in model.model_:
+        a = model.model_["alpha"]
+        out["alpha"] = _fmt_vec(a) if isinstance(a, np.ndarray) else _fmt_float(a)
+    return out
+
+
+def _ses_extra_series() -> dict[str, dict[str, Any]]:
+    """Build SES-specific series for interior optima, length 1, and seasonal remainders."""
+    rng = np.random.default_rng(20261227)
+    y_osc_30 = np.array(
+        [15.0 + (6.0 if i % 2 == 0 else -6.0) + 0.15 * i for i in range(30)],
+        dtype=float,
+    )
+    y_noisy_50 = 50.0 + rng.normal(loc=0.0, scale=4.0, size=50)
+    y_rem_0 = np.array([10.0, 20.0, 30.0, 12.0, 24.0, 28.0, 16.0, 22.0, 35.0], dtype=float)
+    y_mix_32 = np.empty(32, dtype=float)
+    y_mix_32[0], y_mix_32[1] = 999.0, -999.0
+    for k in range(10):
+        y_mix_32[2 + 3 * k + 0] = 10.0 + 5.0 * k
+        y_mix_32[2 + 3 * k + 1] = 20.0 + (8.0 if k % 2 == 0 else -8.0)
+        y_mix_32[2 + 3 * k + 2] = 50.0 + rng.normal(loc=0.0, scale=4.0)
+
+    raw_map = {
+        "oscillating_30": y_osc_30,
+        "noisy_50": y_noisy_50,
+        "len_1": np.array([5.0], dtype=float),
+        "seq_1_to_8": np.arange(1.0, 9.0, dtype=float),
+        "seas_m3_r0": y_rem_0,
+        "seas_m3_r1": np.concatenate([np.array([999.0]), y_rem_0]),
+        "seas_m3_r2": np.concatenate([np.array([999.0, -999.0]), y_rem_0]),
+        "seas_mix_32": y_mix_32,
+    }
+    return {
+        name: {
+            "y": arr,
+            "ds": pd.date_range(start="2020-01-01", periods=len(arr), freq="D").tolist(),
+            "q_freq": "1D00:00:00",
+            "kind": "date",
+        }
+        for name, arr in raw_map.items()
+    }
+
+
+def _build_ses_conformal_cases(s144: dict[str, Any]) -> list[dict[str, Any]]:
+    df144 = pd.DataFrame(
+        {
+            "unique_id": ["trend_seasonal_144"] * len(s144["y"]),
+            "ds": s144["ds"],
+            "y": s144["y"],
+        }
+    )
+    cases: list[dict[str, Any]] = []
+    for meth in ("conformal_distribution", "conformal_error"):
+        ci = ConformalIntervals(n_windows=2, h=4, method=meth)
+        sf_ci = StatsForecast(
+            models=[
+                SimpleExponentialSmoothing(alpha=0.3, alias="ses", prediction_intervals=ci),
+                SimpleExponentialSmoothingOptimized(alias="ses_opt", prediction_intervals=ci),
+                SeasonalExponentialSmoothing(
+                    season_length=12, alpha=0.5, alias="seasonal_es", prediction_intervals=ci
+                ),
+                SeasonalExponentialSmoothingOptimized(
+                    season_length=12, alias="seasonal_es_opt", prediction_intervals=ci
+                ),
+            ],
+            freq="MS",
+        )
+        fc_ci = sf_ci.forecast(h=4, df=df144, level=[80, 95])
+        sf_ci2 = StatsForecast(
+            models=[
+                SimpleExponentialSmoothing(alpha=0.3, alias="ses", prediction_intervals=ci),
+                SimpleExponentialSmoothingOptimized(alias="ses_opt", prediction_intervals=ci),
+                SeasonalExponentialSmoothing(
+                    season_length=12, alpha=0.5, alias="seasonal_es", prediction_intervals=ci
+                ),
+                SeasonalExponentialSmoothingOptimized(
+                    season_length=12, alias="seasonal_es_opt", prediction_intervals=ci
+                ),
+            ],
+            freq="MS",
+        )
+        sf_ci2.fit(df=df144)
+        pr_ci = sf_ci2.predict(h=4, level=[80, 95])
+        if not fc_ci.equals(pr_ci):
+            raise AssertionError(f"SES conformal fit+predict mismatch for {meth}")
+        cases.append(
+            {
+                "name": f"trend_seasonal_144_{meth}",
+                "h": 4,
+                "n_windows": 2,
+                "method": meth,
+                "alpha": 0.3,
+                "seas_alpha": 0.5,
+                "season_length": 12,
+                "levels": [80, 95],
+                "q_freq": "month",
+                "kind": "date",
+                "input": _serialize_table(df144, "date"),
+                "forecast": _serialize_any_df(fc_ci, "date"),
+            }
+        )
+    return cases
+
+
+def gen_sf_ses() -> dict[str, Any]:
+    """Generate reference fixtures for Wave S2 (simple exponential smoothing family)."""
+    series_map = _shared_series()
+    all_series = {**series_map, **_ses_extra_series()}
+
+    opt_alpha_cases: list[dict[str, Any]] = []
+    for name in (
+        "trend_seasonal_144",
+        "short_20",
+        "constant_30",
+        "oscillating_30",
+        "noisy_50",
+        "len_1",
+        "len_2",
+        "part_nan_8",
+    ):
+        y = all_series[name]["y"]
+        for lo, hi in ((0.01, 0.99), (0.1, 0.3)):
+            a_star = float(_lib.ses.golden_section_ses(y, lo, hi))
+            opt_alpha_cases.append(
+                {
+                    "name": f"{name}_{lo}_{hi}",
+                    "y": _fmt_vec(y),
+                    "bounds": [lo, hi],
+                    "alpha": _fmt_float(a_star),
+                    "sse": _fmt_float(float(_lib.ses.ses_sse(a_star, y))),
+                }
+            )
+
+    per_series_specs: list[tuple[str, int, int, list[float]]] = [
+        ("trend_seasonal_144", 15, 12, [0.1, 0.3, 0.5, 0.9]),
+        ("short_20", 6, 4, [0.1, 0.5, 0.9]),
+        ("constant_30", 5, 6, [0.1, 0.5, 0.9]),
+        ("oscillating_30", 6, 4, [0.1, 0.5, 0.9]),
+        ("noisy_50", 6, 5, [0.1, 0.5, 0.9]),
+        ("len_1", 3, 3, [0.1, 0.5, 0.9]),
+        ("len_2", 4, 3, [0.1, 0.5, 0.9]),
+        ("seq_1_to_8", 5, 3, [0.1, 0.5, 0.9]),
+        ("seas_m3_r0", 5, 3, [0.1, 0.5, 0.9]),
+        ("seas_m3_r1", 5, 3, [0.1, 0.5, 0.9]),
+        ("seas_m3_r2", 5, 3, [0.1, 0.5, 0.9]),
+        ("seas_mix_32", 6, 3, [0.1, 0.5, 0.9]),
+        ("part_nan_8", 4, 3, [0.1, 0.5, 0.9]),
+    ]
+    series_cases: list[dict[str, Any]] = []
+    for name, h, m_len, alphas in per_series_specs:
+        s = all_series[name]
+        y = s["y"]
+        df = pd.DataFrame({"unique_id": [name] * len(y), "ds": s["ds"], "y": y})
+        can_seas_fit = len(y) >= m_len
+        ses_by_alpha = {
+            str(a): _run_ses_model(
+                model=SimpleExponentialSmoothing(alpha=a, alias=f"ses_{a}"),
+                y=y,
+                h=h,
+                check_fit_predict=True,
+            )
+            for a in alphas
+        }
+        seas_by_alpha = {
+            str(a): _run_ses_model(
+                model=SeasonalExponentialSmoothing(
+                    season_length=m_len, alpha=a, alias=f"seasonal_es_{a}"
+                ),
+                y=y,
+                h=h,
+                check_fit_predict=can_seas_fit,
+            )
+            for a in alphas
+        }
+        series_cases.append(
+            {
+                "name": name,
+                "h": h,
+                "season_length": m_len,
+                "alphas": alphas,
+                "q_freq": s["q_freq"],
+                "kind": s["kind"],
+                "input": _serialize_table(df, s["kind"]),
+                "models": {
+                    "ses": ses_by_alpha,
+                    "ses_opt": _run_ses_model(
+                        model=SimpleExponentialSmoothingOptimized(alias="ses_opt"),
+                        y=y,
+                        h=h,
+                        check_fit_predict=True,
+                    ),
+                    "seasonal_es": seas_by_alpha,
+                    "seasonal_es_opt": _run_ses_model(
+                        model=SeasonalExponentialSmoothingOptimized(
+                            season_length=m_len, alias="seasonal_es_opt"
+                        ),
+                        y=y,
+                        h=h,
+                        check_fit_predict=can_seas_fit,
+                    ),
+                },
+            }
+        )
+
+    panel_df = _build_ragged_panel_df()
+    sf_panel = StatsForecast(
+        models=[
+            SimpleExponentialSmoothing(alpha=0.3, alias="ses"),
+            SimpleExponentialSmoothingOptimized(alias="ses_opt"),
+            SeasonalExponentialSmoothing(season_length=4, alpha=0.3, alias="seasonal_es"),
+            SeasonalExponentialSmoothingOptimized(season_length=4, alias="seasonal_es_opt"),
+        ],
+        freq="D",
+    )
+    panel_fc = sf_panel.forecast(h=6, df=panel_df, fitted=True)
+    panel_fv = sf_panel.forecast_fitted_values()
+
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "opt_alpha_cases": opt_alpha_cases,
+        "series_cases": series_cases,
+        "panel_case": {
+            "h": 6,
+            "season_length": 4,
+            "alpha": 0.3,
+            "q_freq": "1D00:00:00",
+            "kind": "date",
+            "input": _serialize_table(panel_df, "date"),
+            "forecast": _serialize_any_df(panel_fc, "date"),
+            "fitted": _serialize_any_df(panel_fv, "date"),
+        },
+        "conformal_cases": _build_ses_conformal_cases(series_map["trend_seasonal_144"]),
+    }
+    out_path = OUT_DIR / "sf_ses.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_sf_baseline()
+    gen_sf_ses()
 
 
 if __name__ == "__main__":

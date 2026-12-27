@@ -251,6 +251,16 @@ if[.fc.has `.dist.qnorm;
   7.5 7.5f];
 .ex.check["sf.zero"; (.fc.forecast[enlist .sf.zero[()!()]; .ex.tsf7; 2; ()!()])`zero; 0 0f];
 .ex.check["sf.nan"; all null (.fc.forecast[enlist .sf.nan[()!()]; .ex.tsf7; 2; ()!()])`nan; 1b];
+/ qforecast.sf simple exponential smoothing: .sf.ses, .sf.ses_opt, .sf.seasonal_es, .sf.seasonal_es_opt
+.ex.tsf8:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
+.ex.check["sf.ses";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.ses[(enlist `alpha)!enlist 0.5]; .ex.tsf4; 2; ()!()])`ses)-31.25 31.25; 1b];
+.ex.sf_so:.fc.forecast[enlist .sf.ses_opt[()!()]; .ex.tsf8; 2; (enlist `fitted)!enlist 1b];
+.ex.check["sf.ses_opt monotonic"; all 7.9<(.ex.sf_so`forecast)`ses_opt; 1b];
+.ex.check["sf.seasonal_es";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3; 0.5)]; .ex.tsf8; 3; ()!()])`seasonal_es)-4.5 5.5 6.5; 1b];
+.ex.check["sf.seasonal_es_opt";
+  all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; .ex.tsf8; 3; ()!()])`seasonal_es_opt)-4.5 5.5 6.5; 1b];
 if[.fc.has `.dist.qnorm;
   .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
     .ex.t6; 2; `level`fitted!(80 95; 1b)];
