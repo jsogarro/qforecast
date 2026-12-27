@@ -46,7 +46,7 @@ check_val(){
 
 mkdir -p "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/other" "$T/repo"
 for d in "$T/mod/qforecast" "$T/mod sp/qforecast" "$T/repo"; do
-  for f in q sf init.q qpkg.json VERSION test; do
+  for f in q sf hts init.q qpkg.json VERSION test; do
     [ -e "$W/$f" ] && cp -R "$W/$f" "$d/"
   done
 done
@@ -93,6 +93,32 @@ check_exact "use\`qforecast.sf loads quietly, auto-loads core, exports .sf" "$T/
 check_exact "use\`qforecast.sf works with space in QPATH and preserves cwd" "$T/other" "USE SF OK" \
   env QPATH="$T/mod sp" "$PQ" "$T/use_sf_smoke.q"
 
+cat <<'EOF' > "$T/use_hts_smoke.q"
+.t.cwd:system "cd";
+.t.hts:use`qforecast.hts;
+{
+  m:.t.hts;
+  m2:use`qforecast.hts;
+  ht:([] Country:`A`A; State:`S1`S2; ds:2021.01.01 2021.01.01; y:10 20f);
+  hr:.t.hts.aggregate[ht; (enlist `Country; `Country`State); ()!()];
+  ok:all (
+    m~m2;
+    (asc key m)~asc key .hts;
+    `Y`S`tags~key hr;
+    1b~.t.hts.is_strictly_hierarchical[hr`S; hr`tags];
+    (hr`S)~.t.hts.from_dense[.t.hts.smatrix hr`S; (hr`S)`ids];
+    .t.cwd~system "cd"
+  );
+  -1 $[ok;"USE HTS OK";"USE HTS FAIL"];
+  exit $[ok;0;1];
+ }[];
+EOF
+check_exact "use\`qforecast.hts loads quietly, auto-loads core, exports .hts" "$T/other" "USE HTS OK" \
+  env QPATH="$T/mod" "$PQ" "$T/use_hts_smoke.q"
+
+check_exact "use\`qforecast.hts works with space in QPATH and preserves cwd" "$T/other" "USE HTS OK" \
+  env QPATH="$T/mod sp" "$PQ" "$T/use_hts_smoke.q"
+
 if [ -f "$T/mod/qstats/init.q" ]; then
   cat <<'EOF' > "$T/both_use.q"
 .t.qs:use`qstats;
@@ -119,7 +145,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Syntax error must exit non-zero
   mkdir -p "$T/bad_pq"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/bad_pq/"
   printf '(1+2\n' > "$T/bad_pq/test/unit/test_require.q"
   bad_out=$(cd "$T/bad_pq" && "$PQ" test/run_all.q </dev/null 2>&1); bad_rc=$?
   bad_ok="FAIL rc=$bad_rc $(printf '%s\n' "$bad_out" | head -2)"
@@ -128,7 +154,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: skips a listed failing test
   mkdir -p "$T/gap_skip"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_skip/"
   printf '.tst.assert["known_gap_fail";0b];\n' >> "$T/gap_skip/test/unit/test_require.q"
   printf 'known_gap_fail\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_skip/test/peachq-known-gaps.txt"
   check "peachq-known-gaps.txt skips listed failing test on PeachQ" "$T/gap_skip" "0 failed, 1 skipped" \
@@ -136,7 +162,7 @@ if [ -f "$T/repo/test/run_all.q" ]; then
 
   # Known-gaps list: fails when a listed test starts passing (prevents rot)
   mkdir -p "$T/gap_rot"
-  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
+  cp -R "$T/repo/q" "$T/repo/sf" "$T/repo/hts" "$T/repo/qpkg.json" "$T/repo/VERSION" "$T/repo/test" "$T/gap_rot/"
   printf 'validate passes on 1b\thttps://github.com/peachq-org/peachq/issues/0\n' > "$T/gap_rot/test/peachq-known-gaps.txt"
   rot_out=$(cd "$T/gap_rot" && QSTATS_LIB="$T/mod/qstats/src/load.q" "$PQ" test/run_all.q </dev/null 2>&1); rot_rc=$?
   rot_ok="FAIL rc=$rot_rc $(printf '%s\n' "$rot_out" | grep -E 'UNEXPECTED PASS|RESULTS:' | head -2)"
