@@ -1,5 +1,15 @@
 / run_examples.q — Executable verification of every API reference example
-/ Usage: q examples/run_examples.q -q   (or "$PEACHQ_Q" examples/run_examples.q)
+/ Usage: QSTATS_LIB=/path/to/qstats/src/load.q q examples/run_examples.q -q
+/        QSTATS_LIB=/path/to/qstats/src/load.q "$PEACHQ_Q" examples/run_examples.q
+
+{[p]
+  if[0<count p;
+    q0:getenv `QSTATS_QUIET;
+    setenv[`QSTATS_QUIET;enlist "1"];
+    r:@[{system "l ",x;`ok};p;{x}];
+    setenv[`QSTATS_QUIET;q0];
+    if[not r~`ok; -2 "ERROR: failed loading ",p,": ",r; exit 1]];
+ } getenv `QSTATS_LIB;
 
 {[p]
   r:@[{system "l ",x;`ok};p;{x}];
@@ -7,7 +17,9 @@
  } {$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
 
 .ex.ok:1b;
+.ex.cnt:0;
 .ex.check:{[nm;got;want]
+  .ex.cnt+:1;
   if[not got~want;
     .ex.ok:0b;
     -2 "EXAMPLE FAIL [",nm,"]: got=",(-3!got)," want=",-3!want];
@@ -16,8 +28,12 @@
 / .fc.validate
 .ex.check["validate"; .fc.validate[1b; "positive length required"]; 1b];
 
-/ .fc.require
+/ .fc.require, .fc.has, .fc.need, .fc.register
 .ex.check["require"; .fc.require[`qforecast; `.fc.panel`.fc.step]; 1b];
+.ex.check["has"; .fc.has `.fc.validate`.fc.panel; 1b];
+.ex.check["need"; .fc.need[`.fc.panel; "example check"]; 1b];
+.ex.check["register"; .fc.register[`ex; `demo_ctor; `.fc.validate; {[o] o}]; 1b];
+.ex.check["register call"; .ex.demo_ctor[(enlist `k)!enlist 1]; (enlist `k)!enlist 1];
 
 / .fc.step
 .ex.check["step"; .fc.step[2020.01.31; `month; 0 1 2]; 2020.01.31 2020.02.29 2020.03.31];
@@ -51,5 +67,32 @@
   .fc.from_ref_names (`unique_id;`ds;`$"AutoETS-hi-95");
   `id`ds`AutoETS_hi_95];
 
--1 $[.ex.ok; "EXAMPLES OK (11/11)"; "EXAMPLES FAILED"];
+/ .fc.spec, .fc.naive, .fc.seasonal_naive
+.ex.m_cust:.fc.spec[`last_val;
+  {[c;o] enlist[`v]!enlist last c`y};
+  {[f;h;fc;l] enlist[`mean]!enlist h#f`v};
+  ()!()];
+.ex.check["spec"; .ex.m_cust`alias; `last_val];
+.ex.check["naive"; (.fc.naive[()!()])`alias; `naive];
+.ex.check["seasonal_naive"; (.fc.seasonal_naive[(enlist `season_length)!enlist 4])`alias; `seasonal_naive];
+
+/ .fc.fit, .fc.predict, .fc.forecast, .fc.fitted_values
+.ex.t3:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
+.ex.fs:.fc.fit[enlist .fc.naive[()!()]; .ex.t3; ()!()];
+.ex.check["fit"; .ex.fs`ids; `a`b];
+.ex.check["predict"; (.fc.predict[.ex.fs; 2; ()!()])`naive; 3 3 14 14f];
+.ex.check["forecast"; (.fc.forecast[enlist .fc.naive[()!()]; .ex.t3; 2; ()!()])`naive; 3 3 14 14f];
+.ex.check["fitted_values"; (.fc.fitted_values .ex.fs)`naive; 0n 1 2 0n 10 12f];
+
+/ Forecast with analytic intervals and fitted:1b when qstats is loaded
+if[.fc.has `.dist.qnorm;
+  .ex.ms:(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 2]);
+  .ex.res:.fc.forecast[.ex.ms; .ex.t3; 2; `level`fitted!(80 95; 1b)];
+  .ex.check["forecast intervals cols";
+    cols .ex.res`forecast;
+    `id`ds`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
+  .ex.check["forecast fitted accessor"; .fc.fitted_values .ex.res; .ex.res`fitted];
+ ];
+
+-1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];

@@ -6,7 +6,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 
 | Namespace | Entry | Surface |
 |-----------|-------|---------|
-| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names` |
+| `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values` |
 | `.fcm` | `q/load.q`, `init.q` | Forecast metrics namespace |
 
 ## Installation
@@ -61,12 +61,27 @@ p:.fc.panel[t; ()!()]                                    / time-major panel (`id
 
 See [docs/api-reference.md](docs/api-reference.md) for signatures, arguments, return shapes, and error conditions, [docs/user-guide.md](docs/user-guide.md) for usage details, and [examples/run_examples.q](examples/run_examples.q) for the executable examples suite.
 
-## Dependency Checks
+## Model Contract and Many-Series Driver
 
-`.fc.require[dep;names]` verifies that every qualified symbol in `names` is defined before use and signals a descriptive error listing missing names and the pinned version or ref from `qpkg.json` if any are absent:
+Models implement a uniform specification built with `.fc.spec[name;fit;predict;opts]` supporting per-series (`fit`/`predict`), whole-panel (`panel_fit`/`panel_predict`), state-forwarding (`forward`), in-sample (`fitted`), required exogenous columns (`needs`), and interval modes (`analytic`, `conformal`, `none`).
+
+```q
+t:([] id:`a`a`a`b`b`b; ds:(2020.01.01+til 3),2020.01.01+til 3; y:1 2 3 10 12 14f);
+ms:(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 2]);
+fs:.fc.fit[ms; t; ()!()];
+.fc.predict[fs; 2; (enlist `level)!enlist 80 95]          / forecasts with 80%/95% intervals
+.fc.fitted_values fs                                      / in-sample fitted values
+res:.fc.forecast[ms; t; 2; `level`fitted!(80 95; 1b)];   / one-shot forecast + fitted table
+```
+
+## Dependency Checks and Capability Registry
+
+`.fc.require[dep;names]` verifies package-level dependencies, `.fc.has[names]` checks availability without signaling, `.fc.need[names;why]` enforces option-level dependencies at call time, and `.fc.register[pkg;name;needs;ctor]` binds constructors or missing-dependency stubs:
 
 ```q
 .fc.require[`qstats; `.dist.qnorm`.lm.fit]
+.fc.has `.dist.qnorm
+.fc.need[`.dist.qnorm; "analytic intervals"]
 ```
 
 ## Testing

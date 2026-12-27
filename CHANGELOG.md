@@ -6,6 +6,8 @@ All notable changes to qforecast are documented in this file.
 
 ### Added
 
+- Model contract, capability registry, built-in baselines, and many-series driver (`q/model.q`, `q/require.q`): `.fc.spec`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.has`, `.fc.need`, `.fc.register`, and `.fc._ema_panel`.
+- Driver reference fixtures (`test/reference/driver.json`, updated `test/reference/gen_core.py` and `test/reference/requirements.lock`), tie-out tests (`test/tieout/test_driver.q`), and unit/guard tests (`test/unit/test_model.q`).
 - Data contract and time-major panel module (`q/panel.q`): `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, and `.fc.from_ref_names`.
 - Reference fixture generator (`test/reference/gen_core.py`, `test/reference/requirements.lock`, `test/reference/panel.json`), tie-out tests (`test/tieout/test_panel.q`), and unit tests (`test/unit/test_panel.q`).
 - API reference (`docs/api-reference.md`), user guide (`docs/user-guide.md`), and runnable examples (`examples/run_examples.q`).
