@@ -411,5 +411,25 @@ if[.fc.has `.dist.qnorm;
 .ex.check["prophet.predict_trend logistic bounds";
   all (.ex.pl_out>5 6.8) and .ex.pl_out<40 44.5; 1b];
 
+/ qforecast.prophet seasonality, holiday, and regressor features: .prophet.fourier_series,
+/ .prophet.add_seasonality, .prophet.add_regressor
+.ex.pfs:.prophet.fourier_series[2020.01.01+til 5; 7f; 3];
+.ex.check["prophet.fourier_series shape"; (count .ex.pfs; count first .ex.pfs); 5 6];
+.ex.phol:([] holiday:enlist `promo; ds:enlist 2020.01.10; lower_window:enlist -1; upper_window:enlist 1; prior_scale:enlist 5f);
+.ex.pm2:.prophet.model[`holidays`weekly_seasonality!(.ex.phol; 0b)];
+.ex.pm2:.prophet.add_seasonality[.ex.pm2; `monthly; 30.5; 2; `prior_scale`mode`condition_name!(6f; `multiplicative; `active)];
+.ex.pm2:.prophet.add_regressor[.ex.pm2; `x1; `prior_scale`standardize`mode!(4f; `auto; `additive)];
+.ex.pt2:([] ds:2020.01.01+til 20; y:10f+til 20; x1:100f+2f*til 20; active:20#10b);
+.ex.psr2:.prophet._setup[.ex.pm2; .ex.pt2; 1b];
+.ex.pfm2:.prophet._auto_seasonalities[.ex.psr2`model];
+.ex.pfeat:.prophet._features[.ex.pfm2; .ex.psr2`df];
+.ex.check["prophet features cols";
+  .ex.pfeat`cols;
+  `monthly_delim_1`monthly_delim_2`monthly_delim_3`monthly_delim_4,(`$"promo_delim_",/:("+0";"+1";"-1")),`x1];
+.ex.check["prophet features prior_scales"; .ex.pfeat`prior_scales; 6 6 6 6 5 5 5 4f];
+.ex.check["prophet features component_cols names";
+  cols .ex.pfeat`component_cols;
+  `additive_terms`extra_regressors_additive`holidays`monthly`multiplicative_terms`promo`x1];
+
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];

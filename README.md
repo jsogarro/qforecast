@@ -11,7 +11,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name` |
-| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend` |
+| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor` |
 
 ## Installation
 
@@ -242,9 +242,9 @@ r`values                                           / 0n 0n 0n 20 20f
 (.mlf._apply_lag_tfm[.mlf.lookup_lag `p; 1; ctx])`values  / 0n 0n 10 20 30f
 ```
 
-## Prophet Trend and Changepoints (`.prophet`)
+## Prophet Trend, Changepoints, and Features (`.prophet`)
 
-`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling and changepoint selection, and trend evaluation functions (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`):
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, and seasonality/holiday/regressor feature construction (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`):
 
 ```q
 \l prophet/q/load.q
@@ -252,12 +252,16 @@ m:.prophet.model[`growth`scaling`n_changepoints!(`linear; `absmax; 3)];
 .prophet.piecewise_linear[0 0.5 1f; enlist 1f; 2f; 1f; enlist 0.5]            / 1 2 3.5
 .prophet.piecewise_logistic[0 0.5 1f; 10 10 10f; 0#0f; 2f; 0.5; 0#0f]         / saturating logistic curve
 .prophet.flat_trend[0 0.5 1f; 4f]                                             / 4 4 4f
-t:([] ds:2020.01.01+til 10; y:10f+2f*til 10);
+.prophet.fourier_series[2020.01.01+til 5; 7f; 3]                              / 5 x 6 Fourier matrix
+m:.prophet.add_seasonality[m; `monthly; 30.5; 2; `prior_scale`mode!(6f; `multiplicative)];
+m:.prophet.add_regressor[m; `x1; `prior_scale`standardize!(4f; `auto)];
+t:([] ds:2020.01.01+til 10; y:10f+2f*til 10; x1:100f+2f*til 10);
 sr:.prophet._setup[m; t; 1b];
-fm:.prophet._changepoints[sr`model];
+fm:.prophet._changepoints[.prophet._auto_seasonalities[sr`model]];
+feat:.prophet._features[fm; sr`df];                                           / `X`cols`prior_scales`component_cols`modes`model
 ig:.prophet._init_growth[fm; sr`df];
 fm[`params]:`k`m`delta!(ig`k; ig`m; (count fm`changepoints_t)#0f);
-.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12)]                     / 30 32f
+.prophet.predict_trend[fm; ([] ds:2020.01.11 2020.01.12; x1:120 122f)]        / 30 32f
 ```
 
 ## Dependency Checks and Capability Registry
