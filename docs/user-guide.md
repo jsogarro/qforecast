@@ -171,3 +171,40 @@ res:.fc.forecast[ms; t; 3; `level`fitted!(80 95; 1b)];
 ci:.fc.conformal[`n_windows`h`method!(2; 3; `conformal_distribution)];
 .fc.forecast[enlist .sf.window_average[(enlist `window_size)!enlist 6]; t; 3; `level`intervals!(80 95; ci)]
 ```
+
+## Simulation, Scale, and On-Disk Panels
+
+### Path Simulation (`.fc.simulate`)
+
+`.fc.simulate[models;t;h;opts]` generates `n_paths` simulated future trajectories per series for models that implement `sample` (`.fc.naive`, `.fc.seasonal_naive`, and any custom model with a `sample` hook). Output rows follow `(id, sample_id, ds)` order with `sample_id` in `0..n_paths-1`:
+
+- Pass `seed` for reproducible Box-Muller normal (``error_distribution:`normal``, default) or empirical residual bootstrap (``error_distribution:`bootstrap``) draws. The driver derives per-series seeds on the main thread so `threads:1b` matches `threads:0b` identically.
+- Pass `draws` to replay externally generated innovations (matrix for one series, id-keyed dictionary or list for one model, or alias-keyed dictionary for multiple models). Any shape mismatch signals `invalid_arg`.
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
+.fc.simulate[.fc.naive[()!()]; t; 2; `n_paths`draws!(2; (1 2f; -1 -2f))]
+.fc.simulate[(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 3]); t; 4; `n_paths`seed!(100; 42)]
+```
+
+### Chunked `peach` Execution
+
+`.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.cross_validation`, and `.fc.simulate` accept `threads:1b` together with `chunk:<positive long>` to group per-series work into `chunk cut` batches before dispatching across `peach` workers (`q -s N`). Chunking reduces per-task dispatch overhead on large panels while producing results identical to sequential execution.
+
+### Splayed and Partitioned Tables
+
+`.fc.panel[t;opts]` (and every driver call that builds a panel) accepts:
+
+- In-memory unkeyed tables
+- Mapped splayed tables (for example loaded with `get` on a splayed directory) or `hsym` splayed paths (with or without trailing slash)
+- Mapped partitioned tables (table value or symbol name after `\l hdb`)
+
+Pass `id_range:(`lo;`hi)` or `ids:`s1`s2` in `opts` to push `id within` / `id in` predicates into the qSQL select before materializing the panel. Enumerated `id` columns are un-enumerated automatically to `11h`, and virtual partition columns (`date`, `month`, `year`, `int`) are dropped automatically unless selected as `time_col`, `id_col`, or `target_col`.
+
+### Benchmarks and Path Selection
+
+Run `benchmarks/run.q` (kdb+ 4.1 or PeachQ) and `benchmarks/run.py` (Python `statsforecast`) to measure wall-clock seconds across `N = 1,000; 10,000; 100,000` series of 144 points:
+
+- `panel_fit` / `panel_predict` avoids allocating `N` per-series dictionaries and scales cleanly to `N = 100,000` series.
+- Per-series fitted dictionaries hit a higher memory footprint around `N = 100,000` (use `panel_fit` or chunk over `id_range` slices on disk when memory is constrained).
+- For `ema`-based recursions, per-series unpadded `ema` under chunked `peach` is faster than transposing into `.fc._ema_panel` (around 3–10x faster at `N = 1,000..10,000`), so `ema`-based models default to per-series unpadded `ema`.

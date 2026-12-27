@@ -162,17 +162,17 @@ t:([] id:`a`a`b; ds:2020.01.01 2020.01.03 2020.01.02; y:1 3 10f);
 Converts a long-format table into a rectangular time-major panel dictionary.
 
 - **Arguments**:
-  - `t`: non-empty unkeyed table containing `id_col` (symbol), `time_col` (temporal or integer), `target_col` (numeric), and optional numeric exogenous columns
-  - `opts`: dictionary accepting `id_col` (default `` `id ``), `time_col` (default `` `ds ``), `target_col` (default `` `y ``), `freq` (inferred via `.fc.freq_infer` when omitted)
+  - `t`: non-empty unkeyed table, mapped splayed or partitioned table, symbol name of a mapped table, or `hsym` directory path to a splayed table containing `id_col` (symbol or enumerated symbol), `time_col` (temporal or integer), `target_col` (numeric), and optional numeric exogenous columns
+  - `opts`: dictionary accepting `id_col` (default `` `id ``), `time_col` (default `` `ds ``), `target_col` (default `` `y ``), `freq` (inferred via `.fc.freq_infer` when omitted), `id_range` (2-element symbol pair `` `lo`hi `` selecting `id within (lo;hi)` via qSQL), and `ids` (symbol atom or symbol list selecting `id in ids`; mutually exclusive with `id_range`)
 - **Returns**: dictionary with keys `` `ids`ds`freq`Y`n`start`X ``:
-  - `ids`: sorted unique symbol vector of length `N`
+  - `ids`: sorted unique un-enumerated symbol vector of length `N`
   - `ds`: regular common time grid of length `T` from global `min ds` to global `max ds`
   - `freq`: validated or inferred frequency
   - `Y`: list of `T` float `N`-vectors (time-major), `0n`-padded outside each series' observed timestamps
   - `n`: long `N`-vector of each series' grid span (`1 + last_row - first_row`)
   - `start`: long `N`-vector of each series' 0-based first row index in `ds`
-  - `X`: dictionary mapping each exogenous column name to a `T x N` float matrix (`(0#`)!()` when none exist)
-- **Errors**: `invalid_arg` on invalid table, missing/non-numeric target or exogenous column, duplicate `(id, ds)`, off-grid timestamps, uninferable/unsupported `freq`, or unknown options.
+  - `X`: dictionary mapping each exogenous column name to a `T x N` float matrix (empty symbol dictionary when none exist). On partitioned tables, the virtual partition column is omitted automatically unless it is `time_col`, `id_col`, or `target_col`.
+- **Errors**: `invalid_arg` on invalid table or missing splayed path, missing/non-numeric target or exogenous column, invalid or empty `id_range`/`ids`, `id_range` combined with `ids`, duplicate `(id, ds)`, off-grid timestamps, uninferable/unsupported `freq`, or unknown options.
 
 ```q
 t:([] id:`a`a`b; ds:2020.01.01 2020.01.02 2020.01.02; y:1 2 10f);
@@ -244,7 +244,7 @@ Builds a validated model specification dictionary consumed by `.fc.fit` and `.fc
     - `panel_predict`: callable `[state;h;fctx;level]` returning `` `mean`lo`hi `` with `h x N` float matrices
     - `forward`: callable `[fitted;ctx;h;fctx;level]` forecasting from new history without refitting
     - `fitted`: callable `[fitted;level]` returning in-sample `` `fitted `` (and optional `` `lo`hi ``)
-    - `sample`: callable for path simulation
+    - `sample`: callable `[fitted;h;n_paths;fctx;sopts]` returning an `n_paths x h` float matrix of simulated trajectories (`sopts` has keys `` `draws`seed`error_distribution`error_params`pre_u ``)
     - `needs`: symbol atom or symbol list of required exogenous/context columns
     - `intervals`: one of `` `analytic ``, `` `conformal ``, or `` `none ``
 - **Returns**: model specification dictionary with required keys `` `name`alias`fit`predict`opts `` plus supplied optional keys.
@@ -261,7 +261,7 @@ m`alias
 Constructs a Naive model specification (last observed value carried forward, analytic normal intervals with `sigma * sqrt(1..h)`).
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on unknown option keys or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
 
 ```q
@@ -274,7 +274,7 @@ Constructs a Naive model specification (last observed value carried forward, ana
 Constructs a SeasonalNaive model specification (repeats the last `season_length` observations with `0n` for unobserved phases when `n < season_length`, analytic normal intervals with `sigma * sqrt(1 + floor((step - 1) / season_length))`).
 
 - **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_naive ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on missing or non-positive `season_length` or unknown option keys. Requesting fitted intervals (`fitted:1b` with non-empty `level`) on a series with `n <= season_length` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless a `fallback` model is provided.
 
 ```q
@@ -291,7 +291,7 @@ Fits one or more models across every series in long-format table `t`. Uses `pane
 - **Arguments**:
   - `models`: single model spec dictionary or non-empty list of model spec dictionaries (aliases must be unique)
   - `t`: long-format table matching the `.fc.panel` contract
-  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `fallback` (model spec used per series when primary fit signals), `threads` (boolean or positive integer enabling `peach` over series), `intervals` (conformal spec from `.fc.conformal`: validates at least `2h + 1` samples per series, warns below `n_windows * h + 1`, computes conformity scores at fit time, and stores them under `cs` in each fitted model/panel state)
+  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `id_range`, `ids`, `fallback` (model spec used per series when primary fit signals), `threads` (boolean or positive integer enabling `peach` over series), `chunk` (positive integer chunk size for `peach` batches via `chunk cut`), `intervals` (conformal spec from `.fc.conformal`: validates at least `2h + 1` samples per series, warns below `n_windows * h + 1`, computes conformity scores at fit time, and stores them under `cs` in each fitted model/panel state)
 - **Returns**: fitted set dictionary containing `` `models`ids`last_ds`freq`fitted `` and metadata required by `.fc.predict` and `.fc.fitted_values`.
 - **Errors**: `invalid_arg` on invalid/duplicate model specs, unknown keys, missing required exogenous columns (`needs`), or bad options; propagates model fit errors when no `fallback` is given.
 
@@ -309,7 +309,7 @@ Generates `h`-step-ahead forecasts from a fitted set `fs`.
 - **Arguments**:
   - `fs`: fitted set dictionary returned by `.fc.fit`
   - `h`: positive integer forecast horizon
-  - `opts`: dictionary accepting `level` (numeric scalar or list of confidence levels in `(0, 100)`), `X` (future exogenous table covering every `(id, ds)` in the forecast frame), `threads` (boolean or positive integer)
+  - `opts`: dictionary accepting `level` (numeric scalar or list of confidence levels in `(0, 100)`), `X` (future exogenous table covering every `(id, ds)` in the forecast frame), `threads` (boolean or positive integer), `chunk` (positive integer chunk size for `peach` batches)
 - **Returns**: unkeyed table with `id_col`, `time_col`, and for each model `<alias>` plus `<alias>_lo_<level>` and `<alias>_hi_<level>` columns when `level` is non-empty (conformal intervals emit `lo` in descending level order and `hi` in ascending level order; analytic intervals emit both ascending).
 - **Errors**: `invalid_arg` on invalid `fs`, `h < 1`, unknown options (including `intervals`, which belongs to `.fc.fit`), invalid `level`, `h` mismatching the conformal spec's `h`, missing required `X` columns or rows, or requesting `level` on a model with neither analytic intervals nor stored calibration state `cs`.
 
@@ -399,6 +399,7 @@ Runs temporal cross-validation for one or more models over long-format table `t`
     - `fitted`: boolean (default `0b`); when `1b`, collects in-sample fitted values for every window
     - `fallback`: model spec used per series when primary fit signals (must implement `forward` when `refit` is not `1b`)
     - `threads`: boolean or positive integer enabling `peach` (over series, and across windows when `refit:1b`)
+    - `chunk`: positive integer chunk size for chunked `peach` dispatch (`chunk cut`)
     - `intervals`: conformal interval spec from `.fc.conformal` (requires `level` and `h = intervals.h`; checks at least `2 * intervals.h + 1` observations in each series' shortest training window — `2h + 1 + test_size` in end-anchored mode — warns below `n_windows * h + 1 + test_size`, and calibrates each CV window on its own training slice)
 - **Returns**:
   - When `fitted` is `0b` or omitted: unkeyed table sorted by `(id_col, cutoff, time_col)` ascending with columns ``(id_col; time_col; `cutoff; target_col)`` followed by `<alias>` (and `<alias>_lo_<level>`, `<alias>_hi_<level>` when `level` is non-empty) per model.
@@ -425,6 +426,36 @@ t:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
 res:.fc.cross_validation[enlist .fc.naive[()!()]; t; `h`n_windows`step_size`fitted!(2; 2; 2; 1b)];
 count .fc.cv_fitted_values res
 / -> 14
+```
+
+## Simulation
+
+### `.fc.simulate[models;t;h;opts]`
+
+Generates `n_paths` simulated future trajectories per series for every model that implements the `sample` hook (including `.fc.naive` and `.fc.seasonal_naive`).
+
+- **Arguments**:
+  - `models`: single model spec or non-empty list of model specs (aliases must be unique and not `` `sample_id ``; each must define `sample`)
+  - `t`: long-format table (in-memory, splayed, or partitioned) matching the `.fc.panel` contract
+  - `h`: positive integer simulation horizon
+  - `opts`: dictionary accepting `id_col`, `time_col`, `target_col`, `freq`, `id_range`, `ids`, `X` (future exogenous table when required by `needs`), plus:
+    - `n_paths`: positive integer number of sample paths per series (default `1`)
+    - `seed`: optional integer seed for reproducible draws (derives one seed per series on the main thread; `seed:0` is normalized so both kdb+ 4.1 and PeachQ accept it; `threads:1b` produces identical results to `threads:0b` for the same `seed`)
+    - `draws`: optional pre-supplied innovations for deterministic replay:
+      - multi-model: dictionary keyed by model alias mapping to per-series draws
+      - single-model: dictionary keyed by model alias, dictionary keyed by series `id` -> `n_paths x h` numeric matrix, list of `N` matrices in sorted `ids` order, or a single `n_paths x h` matrix when `N = 1`
+    - `error_distribution`: symbol atom, `` `normal `` (default, Box-Muller draws scaled by `sigma`) or `` `bootstrap `` (resampling from non-null in-sample residuals)
+    - `error_params`: optional dictionary of distribution parameters (default `()!()`)
+    - `threads`: boolean or positive integer enabling `peach`
+    - `chunk`: positive integer chunk size for `peach` batches
+- **Returns**: unkeyed table with `N * n_paths * h` rows ordered by `(id_col, sample_id, time_col)` with columns ``(id_col; time_col; `sample_id)`` followed by one float column per model alias (`sample_id` is `0..n_paths-1`).
+- **Errors**: `invalid_arg` on invalid `h`/`n_paths`/`seed`/`chunk`/`error_distribution`/`error_params`, unknown options, wrong-shape or null `draws`, missing required `X`, or alias `` `sample_id ``; `nyi: simulate (<alias>)` when a model defines no `sample` hook.
+
+```q
+t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 12 11 14 13 16f);
+sim:.fc.simulate[.fc.naive[()!()]; t; 2; `n_paths`draws!(2; (1 2f; -1 -2f))];
+sim`naive
+/ -> 17 19 15 13f
 ```
 
 ## Conformal Prediction Intervals
@@ -712,7 +743,7 @@ All constructors below live in the `.sf` namespace loaded by `sf/q/load.q` (afte
 Re-export of `.fc.naive[opts]`. Carries the last observation forward with analytic normal intervals `sigma * sqrt(1..h)` and in-sample fitted values `prev y`.
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `naive ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on unknown options or invalid `alias`. Analytic intervals require `.dist.qnorm` from `qstats`.
 
 ```q
@@ -726,7 +757,7 @@ t:([] id:4#`s0; ds:2020.01.01+til 4; y:10 12 14 16f);
 Re-export of `.fc.seasonal_naive[opts]`. Repeats the last `season_length` observations with analytic normal intervals `sigma * sqrt(1 + floor((step - 1) / season_length))`.
 
 - **Arguments**: `opts` dictionary requiring `season_length` (positive integer) and accepting optional `alias` (default `` `seasonal_naive ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on missing or non-positive `season_length` or unknown options. Requesting fitted intervals with `n <= season_length` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless a `fallback` is given.
 
 ```q
@@ -796,7 +827,7 @@ t:([] id:6#`s0; ds:2020.01.01+til 6; y:10 20 12 22 14 24f);
 Constant model: outputs `constant` for every forecast step, fitted value, and zero-width analytic interval bound (`lo = hi = constant`).
 
 - **Arguments**: `opts` dictionary requiring `constant` (numeric scalar, including `0n`) and accepting optional `alias` (default `` `constant ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``. Per-series `fit` returns `` `model`params`constant`n`fitted`resid`sigma ``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``. Per-series `fit` returns `` `model`params`constant`n`fitted`resid`sigma ``.
 - **Errors**: `invalid_arg` on missing/non-numeric/non-scalar `constant` or unknown options.
 
 ```q
@@ -810,7 +841,7 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 Zero model: specialization of `.sf.constant` with `constant = 0f`.
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `zero ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on unknown options or invalid `alias`.
 
 ```q
@@ -824,7 +855,7 @@ t:([] id:3#`s0; ds:2020.01.01+til 3; y:1 2 3f);
 NaN model: specialization of `.sf.constant` with `constant = 0n`.
 
 - **Arguments**: `opts` dictionary accepting optional `alias` (default `` `nan ``).
-- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, and ``intervals:`analytic``.
+- **Returns**: model spec with `fit`, `predict`, `panel_fit`, `panel_predict`, `forward`, `fitted`, `sample`, and ``intervals:`analytic``.
 - **Errors**: `invalid_arg` on unknown options or invalid `alias`.
 
 ```q
