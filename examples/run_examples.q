@@ -94,5 +94,31 @@ if[.fc.has `.dist.qnorm;
   .ex.check["forecast fitted accessor"; .fc.fitted_values .ex.res; .ex.res`fitted];
  ];
 
+/ .fc.cv_splits, .fc.cross_validation, .fc.cv_fitted_values
+.ex.t4:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
+.ex.p4:.fc.panel[.ex.t4; ()!()];
+.ex.sp_end:.fc.cv_splits[.ex.p4; `h`n_windows`step_size!(2; 3; 2)];
+.ex.check["cv_splits end-anchored"; .ex.sp_end`train_end; 8 10 12];
+.ex.sp_init:.fc.cv_splits[.ex.p4; `h`initial`step_size!(2; 5; 3)];
+.ex.check["cv_splits start-anchored expanding"; (.ex.sp_init`train_end)-.ex.sp_init`train_start; 5 8 11];
+.ex.sp_sl:.fc.cv_splits[.ex.p4; `h`initial`step_size`input_size!(2; 5; 3; 5)];
+.ex.check["cv_splits start-anchored sliding"; .ex.sp_sl`train_start; 0 3 6];
+.ex.cv:.fc.cross_validation[enlist .fc.naive[()!()]; .ex.t4; `h`n_windows`step_size!(2; 3; 2)];
+.ex.check["cross_validation naive"; .ex.cv`naive; 8 8 10 10 12 12f];
+.ex.cv_r2:.fc.cross_validation[enlist .fc.naive[()!()]; .ex.t4; `h`n_windows`step_size`refit!(2; 3; 2; 2)];
+.ex.check["cross_validation refit:2"; .ex.cv_r2`naive; 8 8 10 10 12 12f];
+.ex.t5:([] id:10#`s0; ds:2020.01.01+til 10; y:1f+til 10);
+.ex.cv_f:.fc.cross_validation[enlist .fc.naive[()!()]; .ex.t5; `h`n_windows`step_size`fitted!(2; 2; 2; 1b)];
+.ex.check["cv_fitted_values count"; count .fc.cv_fitted_values .ex.cv_f; 14];
+.ex.check["cv_fitted_values accessor"; .fc.cv_fitted_values .ex.cv_f; .ex.cv_f`fitted];
+if[.fc.has `.dist.qnorm;
+  .ex.cv_lv:.fc.cross_validation[
+    (.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 4]);
+    .ex.t4; `h`n_windows`step_size`level!(2; 2; 2; 80 95)];
+  .ex.check["cross_validation intervals cols";
+    cols .ex.cv_lv;
+    `id`ds`cutoff`y`naive`naive_lo_80`naive_lo_95`naive_hi_80`naive_hi_95`seasonal_naive`seasonal_naive_lo_80`seasonal_naive_lo_95`seasonal_naive_hi_80`seasonal_naive_hi_95];
+ ];
+
 -1 $[.ex.ok; "EXAMPLES OK (",string[.ex.cnt],"/",string[.ex.cnt],")"; "EXAMPLES FAILED"];
 exit $[.ex.ok; 0; 1];

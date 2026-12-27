@@ -16,10 +16,19 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pmdarima
+import sktime
 import statsforecast
 import utilsforecast
 import utilsforecast.preprocessing as uf_pre
 import utilsforecast.processing as uf_proc
+from pmdarima.model_selection import RollingForecastCV, SlidingWindowForecastCV
+from sktime.split import (
+    CutoffSplitter,
+    ExpandingWindowSplitter,
+    SingleWindowSplitter,
+    SlidingWindowSplitter,
+)
 from statsforecast import StatsForecast
 from statsforecast.models import Naive, SeasonalNaive
 
@@ -293,7 +302,7 @@ def _serialize_any_df(df: pd.DataFrame, kind: str) -> dict[str, Any]:
     for c in cols:
         if c == "unique_id":
             data[c] = [str(x) for x in df[c].tolist()]
-        elif c == "ds":
+        elif c in ("ds", "cutoff"):
             data[c] = [_fmt_time(x, kind) for x in df[c].tolist()]
         else:
             data[c] = [_fmt_float(x) for x in df[c].tolist()]
@@ -492,6 +501,364 @@ def gen_driver() -> dict[str, Any]:
     return data
 
 
+def _build_cv_ragged_df() -> pd.DataFrame:
+    """Build 4 ragged series with varied start/end dates (lengths 36, 28, 24, 18)."""
+    base_grid = pd.date_range(start="2020-01-01", periods=36, freq="D").tolist()
+    specs = [
+        ("s0", 0, 36, 20.0, 1.2),
+        ("s1", 4, 28, 50.0, 0.9),
+        ("s2", 12, 24, 15.0, 1.5),
+        ("s3", 8, 18, 35.0, 0.7),
+    ]
+    rows: list[dict[str, Any]] = []
+    for s_idx, (uid, start_off, length, base, amp) in enumerate(specs):
+        for j in range(length):
+            t = start_off + j
+            val = (
+                base
+                + 0.15 * j
+                + amp * math.sin(2.0 * math.pi * j / 4.0 + 0.4 * s_idx)
+                + 0.3 * math.cos(2.0 * math.pi * j / 7.0 + 0.2 * s_idx)
+            )
+            rows.append({"unique_id": uid, "ds": base_grid[t], "y": float(val)})
+    df = pd.DataFrame(rows)
+    df["ds"] = pd.to_datetime(df["ds"])
+    return df
+
+
+@dataclass(frozen=True)
+class _CvCaseSpec:
+    name: str
+    h: int
+    n_windows: int | None
+    step_size: int
+    test_size: int | None
+    input_size: int | None
+    refit: bool | int
+    level: list[int] | None
+    fitted: bool
+
+
+def _cv_splits_from_backtest(
+    df: pd.DataFrame,
+    n_windows: int,
+    h: int,
+    step_size: int,
+    input_size: int | None,
+) -> dict[str, list[Any]]:
+    """Extract per-(id, window) split indices from utilsforecast.backtest_splits."""
+    per_id_dates = {
+        uid: grp["ds"].tolist() for uid, grp in df.groupby("unique_id", sort=True)
+    }
+    raw_rows: list[dict[str, Any]] = []
+    splits = uf_proc.backtest_splits(
+        df=df,
+        n_windows=n_windows,
+        h=h,
+        id_col="unique_id",
+        time_col="ds",
+        freq="D",
+        step_size=step_size,
+        input_size=input_size,
+    )
+    for w_idx, (cutoffs, train_df, valid_df) in enumerate(splits):
+        co_col = "ds" if "ds" in cutoffs else "cutoff"
+        co_map = dict(
+            zip(cutoffs["unique_id"].tolist(), cutoffs[co_col].tolist(), strict=True)
+        )
+        tr_grp = {uid: grp["ds"].tolist() for uid, grp in train_df.groupby("unique_id", sort=True)}
+        va_grp = {uid: grp["ds"].tolist() for uid, grp in valid_df.groupby("unique_id", sort=True)}
+        for uid in sorted(per_id_dates):
+            ds_all = per_id_dates[uid]
+            tr_ds = tr_grp[uid]
+            va_ds = va_grp[uid]
+            tr_start = ds_all.index(tr_ds[0])
+            tr_end = ds_all.index(tr_ds[-1]) + 1
+            va_start = ds_all.index(va_ds[0])
+            va_end = ds_all.index(va_ds[-1]) + 1
+            co_idx = ds_all.index(co_map[uid])
+            if co_idx != tr_end - 1 or va_start != tr_end or va_end - va_start != h:
+                raise AssertionError(f"Split invariant failed for {uid} window {w_idx}")
+            raw_rows.append(
+                {
+                    "id": uid,
+                    "window": w_idx,
+                    "train_start": tr_start,
+                    "train_end": tr_end,
+                    "test_start": va_start,
+                    "test_end": va_end,
+                    "cutoff_idx": co_idx,
+                    "cutoff": _fmt_time(co_map[uid], "date"),
+                }
+            )
+    raw_rows.sort(key=lambda r: (r["id"], r["window"]))
+    cols = ["id", "window", "train_start", "train_end", "test_start", "test_end", "cutoff_idx", "cutoff"]
+    return {c: [r[c] for r in raw_rows] for c in cols}
+
+
+def _cv_case(df: pd.DataFrame, season_length: int, spec: _CvCaseSpec) -> dict[str, Any]:
+    sf = StatsForecast(
+        models=[Naive(), SeasonalNaive(season_length=season_length)],
+        freq="D",
+    )
+    cv_kwargs: dict[str, Any] = {
+        "h": spec.h,
+        "df": df,
+        "step_size": spec.step_size,
+        "input_size": spec.input_size,
+        "level": spec.level,
+        "fitted": spec.fitted,
+        "refit": spec.refit,
+    }
+    if spec.test_size is not None:
+        cv_kwargs["test_size"] = spec.test_size
+        eff_n_windows = 1 + (spec.test_size - spec.h) // spec.step_size
+    else:
+        if spec.n_windows is None:
+            raise ValueError(f"n_windows required when test_size is None ({spec.name})")
+        cv_kwargs["n_windows"] = spec.n_windows
+        eff_n_windows = spec.n_windows
+
+    cv_df = sf.cross_validation(**cv_kwargs)
+    splits = _cv_splits_from_backtest(
+        df=df,
+        n_windows=eff_n_windows,
+        h=spec.h,
+        step_size=spec.step_size,
+        input_size=spec.input_size,
+    )
+    # Cross-check cutoffs against cv_df
+    cv_cutoffs = (
+        cv_df[["unique_id", "cutoff"]]
+        .drop_duplicates()
+        .sort_values(["unique_id", "cutoff"])
+    )
+    if [_fmt_time(x, "date") for x in cv_cutoffs["cutoff"].tolist()] != splits["cutoff"]:
+        raise AssertionError(f"backtest_splits cutoff mismatch for {spec.name}")
+
+    out: dict[str, Any] = {
+        "name": spec.name,
+        "h": spec.h,
+        "n_windows": spec.n_windows,
+        "step_size": spec.step_size,
+        "test_size": spec.test_size,
+        "input_size": spec.input_size,
+        "refit": spec.refit,
+        "level": spec.level,
+        "fitted": spec.fitted,
+        "splits": splits,
+        "cv": _serialize_any_df(cv_df, "date"),
+    }
+    if spec.fitted:
+        fv_df = sf.cross_validation_fitted_values()
+        out["fitted_values"] = _serialize_any_df(fv_df, "date")
+    return out
+
+
+@dataclass(frozen=True)
+class _StartCaseSpec:
+    name: str
+    n_obs: int
+    h: int
+    step_size: int
+    initial: int | None
+    input_size: int | None
+    n_windows: int | None
+
+
+def _start_anchored_case(
+    spec: _StartCaseSpec,
+    ref_splits: list[tuple[np.ndarray, np.ndarray]],
+    sktime_splits: list[tuple[np.ndarray, np.ndarray]],
+) -> dict[str, Any]:
+    if len(ref_splits) != len(sktime_splits):
+        raise AssertionError(f"Split count mismatch for {spec.name}")
+    for (r_tr, r_te), (s_tr, s_te) in zip(ref_splits, sktime_splits, strict=True):
+        if not (np.array_equal(r_tr, s_tr) and np.array_equal(r_te, s_te)):
+            raise AssertionError(f"pmdarima/sktime mismatch for {spec.name}")
+
+    dates = pd.date_range(start="2020-01-01", periods=spec.n_obs, freq="D").tolist()
+    df = pd.DataFrame(
+        {
+            "unique_id": ["s0"] * spec.n_obs,
+            "ds": dates,
+            "y": [float(i + 1) for i in range(spec.n_obs)],
+        }
+    )
+    rows = []
+    for w_idx, (tr, te) in enumerate(ref_splits):
+        tr_start = int(tr[0])
+        tr_end = int(tr[-1]) + 1
+        te_start = int(te[0])
+        te_end = int(te[-1]) + 1
+        co_idx = tr_end - 1
+        rows.append(
+            {
+                "id": "s0",
+                "window": w_idx,
+                "train_start": tr_start,
+                "train_end": tr_end,
+                "test_start": te_start,
+                "test_end": te_end,
+                "cutoff_idx": co_idx,
+                "cutoff": _fmt_time(dates[co_idx], "date"),
+            }
+        )
+    cols = ["id", "window", "train_start", "train_end", "test_start", "test_end", "cutoff_idx", "cutoff"]
+    return {
+        "name": spec.name,
+        "n": spec.n_obs,
+        "h": spec.h,
+        "step_size": spec.step_size,
+        "initial": spec.initial,
+        "input_size": spec.input_size,
+        "n_windows": spec.n_windows,
+        "kind": "date",
+        "input": _serialize_table(df, "date"),
+        "splits": {c: [r[c] for r in rows] for c in cols},
+    }
+
+
+def gen_cv() -> dict[str, Any]:
+    """Generate reference fixtures for Wave C4 (temporal CV and backtesting)."""
+    season_length = 4
+    df = _build_cv_ragged_df()
+
+    grid_specs = [
+        _CvCaseSpec("single_expanding", h=1, n_windows=1, step_size=1, test_size=None, input_size=None, refit=True, level=[80, 95], fitted=True),
+        _CvCaseSpec("overlap_expanding", h=2, n_windows=3, step_size=1, test_size=None, input_size=None, refit=True, level=[80, 95], fitted=True),
+        _CvCaseSpec("contiguous_expanding", h=3, n_windows=3, step_size=3, test_size=None, input_size=None, refit=True, level=None, fitted=True),
+        _CvCaseSpec("gapped_step_gt_h", h=2, n_windows=3, step_size=4, test_size=None, input_size=None, refit=True, level=[80], fitted=False),
+        _CvCaseSpec("sliding_8", h=2, n_windows=3, step_size=2, test_size=None, input_size=8, refit=True, level=[80, 95], fitted=True),
+        _CvCaseSpec("sliding_10_h3", h=3, n_windows=4, step_size=2, test_size=None, input_size=10, refit=True, level=None, fitted=True),
+        _CvCaseSpec("sliding_clamped_14", h=2, n_windows=3, step_size=2, test_size=None, input_size=14, refit=True, level=None, fitted=True),
+        _CvCaseSpec("test_size_expanding", h=2, n_windows=None, step_size=2, test_size=6, input_size=None, refit=True, level=[80, 95], fitted=False),
+        _CvCaseSpec("test_size_sliding", h=3, n_windows=None, step_size=3, test_size=9, input_size=8, refit=True, level=None, fitted=False),
+        _CvCaseSpec("refit_false", h=2, n_windows=4, step_size=2, test_size=None, input_size=None, refit=False, level=[80, 95], fitted=True),
+        _CvCaseSpec("refit_2_five_windows", h=2, n_windows=5, step_size=2, test_size=None, input_size=None, refit=2, level=[80], fitted=True),
+        _CvCaseSpec("refit_2_sliding_8", h=2, n_windows=4, step_size=2, test_size=None, input_size=8, refit=2, level=None, fitted=True),
+    ]
+    grid_cases = [_cv_case(df, season_length, spec) for spec in grid_specs]
+
+    y14 = np.arange(14, dtype=float)
+    y19 = np.arange(19, dtype=float)
+    start_cases = [
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="pmd_rolling_n14",
+                n_obs=14,
+                h=2,
+                step_size=3,
+                initial=5,
+                input_size=None,
+                n_windows=None,
+            ),
+            ref_splits=list(RollingForecastCV(h=2, step=3, initial=5).split(y=y14)),
+            sktime_splits=list(
+                ExpandingWindowSplitter(fh=[1, 2], initial_window=5, step_length=3).split(y=y14)
+            ),
+        ),
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="pmd_sliding_n14",
+                n_obs=14,
+                h=2,
+                step_size=3,
+                initial=5,
+                input_size=5,
+                n_windows=None,
+            ),
+            ref_splits=list(SlidingWindowForecastCV(h=2, step=3, window_size=5).split(y=y14)),
+            sktime_splits=list(
+                SlidingWindowSplitter(fh=[1, 2], window_length=5, step_length=3).split(y=y14)
+            ),
+        ),
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="pmd_rolling_n19_rem",
+                n_obs=19,
+                h=3,
+                step_size=4,
+                initial=6,
+                input_size=None,
+                n_windows=None,
+            ),
+            ref_splits=list(RollingForecastCV(h=3, step=4, initial=6).split(y=y19)),
+            sktime_splits=list(
+                ExpandingWindowSplitter(fh=[1, 2, 3], initial_window=6, step_length=4).split(y=y19)
+            ),
+        ),
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="pmd_sliding_n19_rem",
+                n_obs=19,
+                h=3,
+                step_size=4,
+                initial=6,
+                input_size=6,
+                n_windows=None,
+            ),
+            ref_splits=list(SlidingWindowForecastCV(h=3, step=4, window_size=6).split(y=y19)),
+            sktime_splits=list(
+                SlidingWindowSplitter(fh=[1, 2, 3], window_length=6, step_length=4).split(y=y19)
+            ),
+        ),
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="sktime_single_window",
+                n_obs=14,
+                h=2,
+                step_size=1,
+                initial=None,
+                input_size=5,
+                n_windows=1,
+            ),
+            ref_splits=list(SingleWindowSplitter(fh=[1, 2], window_length=5).split(y=y14)),
+            sktime_splits=list(SingleWindowSplitter(fh=[1, 2], window_length=5).split(y=y14)),
+        ),
+        _start_anchored_case(
+            spec=_StartCaseSpec(
+                name="sktime_cutoff_splitter",
+                n_obs=14,
+                h=2,
+                step_size=3,
+                initial=5,
+                input_size=5,
+                n_windows=None,
+            ),
+            ref_splits=list(
+                CutoffSplitter(cutoffs=np.array([4, 7, 10]), fh=[1, 2], window_length=5).split(y=y14)
+            ),
+            sktime_splits=list(
+                SlidingWindowSplitter(fh=[1, 2], window_length=5, step_length=3).split(y=y14)
+            ),
+        ),
+    ]
+
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pmdarima_version": pmdarima.__version__,
+        "sktime_version": sktime.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "panel": {
+            "season_length": season_length,
+            "q_freq": "1D00:00:00",
+            "kind": "date",
+            "input": _serialize_table(df, "date"),
+        },
+        "grid_cases": grid_cases,
+        "start_anchored_cases": start_cases,
+    }
+    out_path = OUT_DIR / "cv.json"
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 if __name__ == "__main__":
     gen_panel()
     gen_driver()
+    gen_cv()

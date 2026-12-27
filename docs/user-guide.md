@@ -67,3 +67,27 @@ res`fitted     / in-sample fitted values and fitted intervals
 ```
 
 Pass ``fallback: .fc.naive[()!()]`` to replace only failing series with a fallback model while preserving the primary model's alias, and ``threads: 1b`` to evaluate per-series work with `peach`. For `.fc.seasonal_naive`, series with `n <= season_length` have zero residual degrees of freedom (`sigma = 0f`): forecast intervals with `fitted:0b` collapse to the point forecast, whereas `fitted:1b` with `level` signals `nyi: fitted intervals (seasonal_naive, n <= season_length)` unless `fallback` is set.
+
+## Temporal Cross-Validation and Backtesting
+
+`.fc.cv_splits[P;opts]` generates cutoffs and series-local `[train_start; train_end)` and `[test_start; test_end)` bounds without mutating or copying series data. Two anchoring modes are supported:
+
+- **End-anchored** (default, matching `statsforecast` and `utilsforecast`): specify `h`, `step_size` (default `1`), and either `n_windows` (default `1`) or `test_size` (with `(test_size - h) mod step_size = 0`). Every series must have length strictly greater than `test_size`.
+- **Start-anchored** (matching `pmdarima` and `sktime`): specify `h`, `initial`, and `step_size` (mutually exclusive with `n_windows` and `test_size`). Training ends at `initial, initial + step_size, ...` while at least `h` observations remain; ragged series naturally yield as many windows as fit.
+
+In either mode, omitting `input_size` (or setting `0N`) yields expanding windows starting at index `0`, while setting a positive `input_size` yields sliding windows starting at `0 | train_end - input_size`.
+
+`.fc.cross_validation[models;t;opts]` evaluates models across all generated windows:
+
+- `refit:1b` (default) refits every window independently (enabling `panel_fit`/`panel_predict` and `peach` parallelism across windows).
+- `refit:0b` (or `0`) fits once at window `0` and calls `forward` on every window; positive integer `refit:k` fits at zero-based windows `0, k, 2k, ...` and calls `forward` on every window carrying the most recent fitted state. Both require every model (and any `fallback`) to implement `forward`.
+- `fitted:1b` returns `` `cv`fitted ``, where `.fc.cv_fitted_values` extracts the in-sample predictions ordered by `(window, id, ds)`.
+- Exogenous columns declared in `needs` are sliced automatically per window from `t` into `ctx`X` (training) and `fctx`X` (test).
+
+```q
+t:([] id:14#`s0; ds:2020.01.01+til 14; y:1f+til 14);
+ms:(.fc.naive[()!()]; .fc.seasonal_naive[(enlist `season_length)!enlist 4]);
+res:.fc.cross_validation[ms; t; `h`n_windows`step_size`refit`fitted!(2; 3; 2; 2; 1b)];
+res`cv                      / cross-validation forecasts with cutoff and actual y
+.fc.cv_fitted_values res    / in-sample fitted values across all windows
+```
