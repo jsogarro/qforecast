@@ -26,7 +26,7 @@
     setenv[`QSTATS_QUIET;q0]];
  } getenv `QSTATS_LIB;
 
-/ Load qforecast (QFORECAST_LIB overrides default q/load.q)
+/ Load qforecast core (QFORECAST_LIB overrides default q/load.q)
 .tst._load_file {$[count x;x;"q/load.q"]} getenv `QFORECAST_LIB;
 
 / Engine detection and known PeachQ gaps
@@ -132,6 +132,13 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/unit/test_cv.q";
   "test/tieout/test_conformal.q";
   "test/unit/test_conformal.q");
+
+/ Load qforecast.sf after core-only tests (keeps test_conformal_core_only strict)
+.tst._load_file {$[count x;x;"sf/q/load.q"]} getenv `QFORECAST_SF_LIB;
+
+.tst._load_file each (
+  "test/tieout/test_sf_baseline.q";
+  "test/unit/test_sf_baseline.q");
 
 if[0<count jpath:getenv `JUNIT_XML; .tst._write_junit jpath];
 
