@@ -318,7 +318,9 @@ if[not .fc.has `.dist.qnorm;
 .ex.volatility:{[m]
   f:m[`fit][(enlist `y)!enlist .ex.returns`y;m`opts];
   r:m[`predict][f;2;()!();()];
-  (all 0f<r`sigma2) and .ex.approx[r`mean;1 -1f*sqrt r`sigma2;1e-10]
+  expected:$[m[`name]~`garch;.ex.approx[r`sigma2;0.6407148 0.6014493;1e-6];
+    .ex.approx[r`mean;1.067697 -1.067697;1e-6]];
+  expected and (all 0f<r`sigma2) and .ex.approx[r`mean;1 -1f*sqrt r`sigma2;1e-10]
  };
 .ex.check["sf.garch";@[{.ex.volatility .sf.garch x};(enlist `draws)!enlist .ex.shocks;{x}];1b];
 .ex.check["sf.arch";@[{.ex.volatility .sf.arch x};(enlist `draws)!enlist .ex.shocks;{x}];1b];
