@@ -87,6 +87,7 @@
   df:sr`df;
   nt:count df;
   tc:m2`changepoints_t;
+  m2[`history_dates]:asc distinct t`ds;
   ns:count tc;
   nk:count fr`cols;
   ti:(`linear`logistic`flat)?m2`growth;
@@ -136,7 +137,11 @@
 
 .prophet.logpost:{[data;par]
   d:.prophet._validate_data data;
-  p:.prophet._validate_par[par; d`S; d`K];
+  .prophet._lp[d; .prophet._validate_par[par; d`S; d`K]]
+ };
+
+/ Core objective on data and parameters already returned by _validate_data and _validate_par.
+.prophet._lp:{[d;p]
   nt:d`T; ns:d`S; ti:d`trend_indicator;
   kf:p`k; mf:p`m; dv:p`delta; sig:p`sigma_obs; bv:p`beta;
   tv:d`t; tc:d`t_change; amat:d`A;
@@ -156,7 +161,11 @@
 
 .prophet.logpost_grad:{[data;par]
   d:.prophet._validate_data data;
-  p:.prophet._validate_par[par; d`S; d`K];
+  .prophet._lp_grad[d; .prophet._validate_par[par; d`S; d`K]]
+ };
+
+/ Core gradient on data and parameters already returned by _validate_data and _validate_par.
+.prophet._lp_grad:{[d;p]
   nt:d`T; ns:d`S; ti:d`trend_indicator;
   kf:p`k; mf:p`m; dv:p`delta; sig:p`sigma_obs; bv:p`beta;
   tv:d`t; tc:d`t_change; amat:d`A; tauf:d`tau; sg:d`sigmas;

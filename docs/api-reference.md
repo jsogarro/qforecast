@@ -2026,7 +2026,7 @@ pp:.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)];
 
 ## Prophet (`.prophet`, preview)
 
-The package supports model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. It does not fit models or predict observations. `.prophet.predict_trend` evaluates only the trend with supplied parameters.
+The package supports model specification, trend evaluation, seasonality, holiday and regressor features, the log posterior with its analytic gradient, MAP fitting, and deterministic prediction. Prediction returns the point forecast and its components; interval columns (`yhat_lower`, `yhat_upper`) are not produced yet, whatever `uncertainty_samples` is. Fitting needs qstats (`.opt.lbfgs`, `.opt.newton`).
 
 All functions below live in the `.prophet` namespace loaded by `prophet/q/load.q` (after `q/load.q`) or ``use`qforecast.prophet``. When building logistic input tables with a `floor` column, use `` flip `ds`y`cap`floor!(...) `` or functional update `` ![t; (); 0b; (enlist `floor)!enlist ...] `` because `floor` is a q keyword.
 
@@ -2210,4 +2210,62 @@ p:.prophet._init_par[d`model; d];
 g:.prophet.logpost_grad[d; p];
 (key g; g`sigma_obs)
 / -> (`k`m`delta`sigma_obs`beta; -14f)
+```
+
+### `.prophet.fit[m;t;opts]`
+
+Fits a model by maximum a posteriori estimation of the Stan objective that `.prophet.logpost` evaluates, and returns the model dictionary with the fitted state.
+
+- **Arguments**:
+  - `m`: unfitted model from `.prophet.model` (with any `add_seasonality` / `add_regressor` calls applied).
+  - `t`: unkeyed table with `ds` and numeric `y` (plus `cap` for logistic growth, optional `floor`, and every regressor and condition column the model uses). Rows with null `y` are kept for prediction dates only; at least 2 non-null `y` are required.
+  - `opts`: dictionary with optional keys `algorithm` (`` `LBFGS `` or `` `Newton ``; default `` `Newton `` under 100 non-null rows and `` `LBFGS `` otherwise, as Prophet's Stan backend chooses), `iter` (positive integer iteration cap, default `10000`), and `init` (dictionary of any of `k`, `m`, `delta`, `sigma_obs`, `beta` that replaces Prophet's initial values, for example a previous fit's `params` as a warm start).
+- **Returns**: the model dictionary with `params` (`k`, `m`, `delta`, `sigma_obs`, `beta` on the natural scale), `lp` (log posterior at `params`), `opt` (dictionary `algorithm`, `iterations`, `gradient_norm`, `reason`), `history` (the non-null rows, scaled), `history_dates` (every `ds` of `t`, ascending), `y_scale`, and the other fields `.prophet.model` lists.
+- **Behaviour**: the optimiser minimises the negative log posterior over `k`, `m`, `delta`, `log sigma_obs`, `beta`. The Laplace prior on `delta` is smoothed as `sqrt(delta^2 + e^2)` for `e` from `1e-1` down to `1e-9`, each level starting at the previous solution; `lp` is evaluated on the exact objective, and the fit never returns a point with a lower `lp` than its start. The `gradient_norm` entry of `opt` is the largest absolute gradient of the smoothed objective at the stage where the optimiser stopped. `iter` caps the total iterations over all stages. `opt.reason` is `converged` when the last smoothing level converged, `maximum iterations reached at smoothing stage K of 5` when the cap ended the fit at stage `K` (the fit is then an intermediate point of the continuation, not an optimum), `solver failed: ...` when the optimiser reported a failure or the objective was not finite, and `constant series` when the optimiser was skipped. A series with constant `y` and `` `linear `` or `` `flat `` growth skips the optimiser and returns the initial parameters with `sigma_obs = 1e-9`; with no changepoints the placeholder `delta` stays `0`. On the reference fixture series (`test/reference/prophet_fit.json`) the fit is compared with Prophet's fit in `test/tieout/test_prophet_fit.q`; that test states the tolerances and the cases that exceed them.
+- **Errors**: `invalid_arg` on unknown options, an unknown `algorithm`, a non-positive `iter`, invalid `init` keys or values (`sigma_obs <= 0`, wrong `delta` or `beta` length), or fewer than 2 non-null `y`. Without qstats loaded it raises `qforecast needs qstats names: ...` followed by the missing names.
+
+```q
+t:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f);
+fm:.prophet.fit[.prophet.model[`uncertainty_samples`n_changepoints!(0;2)]; t; ()!()];
+(fm`opt)`algorithm
+/ -> `Newton
+```
+
+### `.prophet.make_future[fm;n;opts]`
+
+Builds the table of dates to forecast, matching `Prophet.make_future_dataframe`.
+
+- **Arguments**: `fm` a fitted model; `n` non-negative integer number of periods; `opts` with optional keys `freq` (positive timespan step, default `1D00:00:00`, whole days when `ds` are dates; or `` `month `` for month starts, keeping any time of day) and `include_history` (boolean, default `1b`; history dates include rows whose `y` was null).
+- **Returns**: unkeyed table with column `ds` of the history type: the history dates when `include_history` is true followed by `n` dates after the last one.
+- **Errors**: `invalid_arg` when the model is not fitted, `n` is negative, `freq` is not a positive timespan or `` `month ``, or a date model gets a step that is not whole days.
+
+```q
+.prophet.make_future[fm; 2; `freq`include_history!(2D00:00:00; 0b)]
+/ -> ([] ds:2021.01.14 2021.01.16)
+```
+
+### `.prophet.predict[fm;df;opts]`
+
+Evaluates the fitted model on the dates in `df`, matching `Prophet.predict` with `uncertainty_samples` 0.
+
+- **Arguments**: `fm` a fitted model; `df` an unkeyed table with `ds` (plus `cap`, optional `floor`, regressors and condition columns the model uses); `opts` is reserved and must be empty.
+- **Returns**: unkeyed table in ascending `ds` order with columns `ds`, `trend`, `cap` (when `df` has it), `floor` (for logistic models with a floor), one column per seasonal, holiday and regressor component (including `additive_terms` and `multiplicative_terms`) and `yhat = trend * (1 + multiplicative_terms) + additive_terms`.
+- **Errors**: `invalid_arg` when the model is not fitted, `df` is empty or lacks a required column, or `opts` has keys.
+
+```q
+fut:.prophet.make_future[fm; 3; ()!()];
+fc:.prophet.predict[fm; fut; ()!()];
+(count fc; cols fc)
+/ -> (15; `ds`trend`additive_terms`multiplicative_terms`yhat)
+```
+
+### `.prophet.predict_components[fm;df]`
+
+Returns only the component columns of `.prophet.predict` (`additive_terms`, `multiplicative_terms`, and every seasonal, holiday and regressor component), one row per `df` row in ascending `ds` order.
+
+- **Arguments and errors**: as `.prophet.predict` without `opts`.
+
+```q
+cols .prophet.predict_components[fm; fut]
+/ -> `additive_terms`multiplicative_terms
 ```

@@ -229,7 +229,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_prophet_features.q";
   "test/unit/test_prophet_features.q";
   "test/tieout/test_prophet_logpost.q";
-  "test/unit/test_prophet_logpost.q");
+  "test/unit/test_prophet_logpost.q";
+  "test/tieout/test_prophet_fit.q";
+  "test/unit/test_prophet_fit.q");
 
 / Fail on stale peachq-known-gaps.txt entries that did not match any test
 if[.tst.is_peachq and 0<count .tst.known_gaps;

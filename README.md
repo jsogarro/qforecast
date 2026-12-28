@@ -71,7 +71,7 @@ See [Testing](#testing) for the packaging checks.
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`, `.sf.croston`, `.sf.croston_opt`, `.sf.croston_sba`, `.sf.adida`, `.sf.imapa`, `.sf.tsb`, `.sf.garch`, `.sf.arch` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.aggregate_temporal`, `.hts.future_frame`, `.hts.cross_temporal_tags`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.min_trace`, `.hts.optimal_combination`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
-| `.prophet` **(preview)** | `prophet/q/load.q`, `prophet/init.q` | Model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. No model fitting or prediction. |
+| `.prophet` **(preview)** | `prophet/q/load.q`, `prophet/init.q` | Model specification, trend evaluation, seasonality, holiday and regressor features, the log posterior with its analytic gradient, MAP fitting (`.prophet.fit`), and deterministic prediction (`.prophet.predict`, `.prophet.predict_components`, `.prophet.make_future`). No interval columns yet. |
 
 ## Installation
 
@@ -370,11 +370,11 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 .mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)]
 ```
 
-## Prophet Trend, Features, and Log Posterior (`.prophet`, preview)
+## Prophet (`.prophet`, preview)
 
-The package does not fit models or predict observations. `.prophet.predict_trend` evaluates only the trend with supplied parameters.
+The package fits a model by maximum a posteriori estimation and predicts deterministically. Forecasts carry `trend`, the seasonal, holiday and regressor components, and `yhat`; interval columns (`yhat_lower`, `yhat_upper`) are not produced yet. Fitting needs qstats.
 
-`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`):
+`qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`) and fits and predicts with them (`.prophet.fit`, `.prophet.make_future`, `.prophet.predict`, `.prophet.predict_components`):
 
 ```q
 \l q/load.q
@@ -397,6 +397,10 @@ dat:.prophet._data[.prophet.model[(enlist `n_changepoints)!enlist 3]; ([] ds:202
 par:.prophet._init_par[dat`model; dat];
 .prophet.logpost[dat; par]                                                    / -2.010816 (Stan lp__)
 (.prophet.logpost_grad[dat; par])`sigma_obs                                   / -14f (natural-scale grad)
+t2:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f);
+fm2:.prophet.fit[.prophet.model[`uncertainty_samples`n_changepoints!(0;2)]; t2; ()!()];
+fc2:.prophet.predict[fm2; .prophet.make_future[fm2; 3; ()!()]; ()!()];
+(count fc2; cols fc2)                                                         / (15; `ds`trend`additive_terms`multiplicative_terms`yhat)
 ```
 
 ## Dependency Checks and Capability Registry

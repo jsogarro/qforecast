@@ -570,6 +570,22 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
+/ qforecast.prophet MAP fit and deterministic prediction: .prophet.fit, .prophet.make_future,
+/ .prophet.predict, .prophet.predict_components
+.ex.pft:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f);
+.ex.pfit:.prophet.fit[.prophet.model[`uncertainty_samples`n_changepoints!(0;2)]; .ex.pft; ()!()];
+.ex.pfut:.prophet.make_future[.ex.pfit; 3; ()!()];
+.ex.pfc:.prophet.predict[.ex.pfit; .ex.pfut; ()!()];
+.ex.check["prophet.fit algorithm"; (.ex.pfit`opt)`algorithm; `Newton];
+.ex.check["prophet.make_future steps";
+  .prophet.make_future[.ex.pfit; 2; `freq`include_history!(2D00:00:00; 0b)]; ([] ds:2021.01.14 2021.01.16)];
+.ex.check["prophet.predict shape";
+  (count .ex.pfc; cols .ex.pfc); (15; `ds`trend`additive_terms`multiplicative_terms`yhat)];
+.ex.check["prophet.predict yhat extrapolates the fitted trend";
+  .ex.approx[-3#.ex.pfc`yhat; 15.21159 16.02621 16.84082; 1e-4]; 1b];
+.ex.check["prophet.predict_components columns";
+  cols .prophet.predict_components[.ex.pfit; .ex.pfut]; `additive_terms`multiplicative_terms];
+
 / README quick start
 .ex.sales:([] shop:4#`A; item:`tea`coffee`tea`coffee; ds:1 1 2 2; y:3 6 4 8f);
 .ex.tree:.hts.aggregate[.ex.sales;(enlist `shop;`shop`item);()!()];
@@ -579,7 +595,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.result:.hts.reconcile[.ex.adjusted;.ex.tree`S;.ex.tree`tags;.hts.bottom_up[];()!()];
 .ex.check["shop reconciliation";.ex.result`naive_bottom_up;12 8 4f];
 
-.ex.expected:183;
+.ex.expected:188;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];
