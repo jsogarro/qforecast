@@ -44,7 +44,7 @@
 / Damped Newton steps until a step gains no more than Stan's 1e-8 on the objective.
 .prophet._newton:{[fobj;gobj;x0;iter]
   hf:.prophet._fd_hess[gobj;];
-  st:`x`fval`iterations`message`failed!(x0; fobj x0; 0; "maximum iterations reached"; 0b);
+  st:`x`fval`iterations`message`converged`failed!(x0; fobj x0; 0; "maximum iterations reached"; 0b; 0b);
   if[not .dist._is_finite_scalar st`fval; st[`message]:"solver failed: non-finite objective at the start"; st[`failed]:1b; :st];
   while[st[`iterations]<iter;
     r:.opt.newton[fobj; gobj; hf; st`x; `maxiter`tol!(1; 1e-10)];
@@ -52,15 +52,17 @@
     gain:st[`fval]-r`fval;
     st[`iterations]+:1;
     if[gain>0f; st[`x]:r`x; st[`fval]:r`fval];
-    if[gain<=.prophet._NEWTON_GAIN; st[`message]:"converged"; :st]];
+    if[gain<=.prophet._NEWTON_GAIN; st[`message]:"converged"; st[`converged]:1b; :st]];
   st
  };
 
 / Minimises the smoothed objective for each smoothing level in turn, each stage starting at the last.
 .prophet._solve:{[d;ns;fb;free;alg;iter;x0]
-  st:`x`iterations`message!(x0 free; 0; "converged");
+  st:`x`iterations`message`stage!(x0 free; 0; ""; 0);
+  n:count .prophet._SMOOTHING;
   i:0;
-  while[(i<count .prophet._SMOOTHING) and st[`iterations]<iter;
+  conv:0b;
+  while[(i<n) and st[`iterations]<iter;
     eps2:.prophet._SMOOTHING i;
     fo:{[d;ns;e2;fb;xf] .prophet._obj[d;ns;e2;fb xf]}[d;ns;eps2;fb];
     go:{[d;ns;e2;fr;fb;xf] (.prophet._obj_grad[d;ns;e2;fb xf]) fr}[d;ns;eps2;free;fb];
@@ -68,13 +70,17 @@
     r:$[alg~`Newton;
       .prophet._newton[fo; go; st`x; left];
       .opt.lbfgs[fo; go; st`x; `maxiter`m`pgtol`factr!(left; 10; 1e-8; 1e3)]];
+    st[`stage]:i;
     if[$[alg~`Newton; r`failed; .prophet._failed r];
       st[`message]:$[alg~`Newton; r`message; "solver failed: ",r`message];
       :st];
     st[`x]:r`x;
     st[`iterations]+:`long$r`iterations;
-    st[`message]:r`message;
+    conv:r`converged;
     i+:1];
+  / Converging at an early smoothing stage, or running out of budget, leaves the continuation unfinished.
+  st[`message]:$[conv and st[`stage]=n-1; "converged";
+    "maximum iterations reached at smoothing stage ",string[1+st`stage]," of ",string n];
   st
  };
 
@@ -84,7 +90,7 @@
   init
  };
 
-.prophet._grad_norm:{[d;ns;free;x] max abs (.prophet._obj_grad[d;ns;last .prophet._SMOOTHING;x]) free};
+.prophet._grad_norm:{[d;ns;free;stage;x] max abs (.prophet._obj_grad[d;ns;.prophet._SMOOTHING stage;x]) free};
 
 .prophet.fit:{[m;t;opts]
   .fc.require[`qstats; `.opt.lbfgs`.opt.newton];
@@ -116,7 +122,7 @@
   alg:$[(::)~alg; $[100>d`T; `Newton; `LBFGS]; alg];
   fb:{[x0;fr;xf] x:x0; x[fr]:xf; x}[x0;free];
   res:$[skip;
-    `x`iterations`message!(x0 free; 0; "constant series");
+    `x`iterations`message`stage!(x0 free; 0; "constant series"; -1+count .prophet._SMOOTHING);
     .prophet._solve[d;ns;fb;free;alg;`long$iter;x0]];
   xf:fb res`x;
   if[(not skip) and (.prophet._lp[d; .prophet._unpack[ns;x0]])>.prophet._lp[d; .prophet._unpack[ns;xf]]; xf:x0];
@@ -124,7 +130,7 @@
   fm[`params]:p;
   fm[`lp]:.prophet._lp[d; p];
   fm[`opt]:`algorithm`iterations`gradient_norm`reason!(
-    $[skip; `none; alg]; res`iterations; .prophet._grad_norm[d;ns;free;xf]; res`message);
+    $[skip; `none; alg]; res`iterations; .prophet._grad_norm[d;ns;free;res`stage;xf]; res`message);
   fm
  };
 

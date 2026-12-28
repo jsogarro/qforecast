@@ -159,5 +159,17 @@
   all ((st[`message] like "solver failed*"); (st[`message] like "*line search*"); 0=st[`iterations])
  }; ::];
 
+.tfit._stage:{[alg;iter;t]
+  m:.prophet.model[`uncertainty_samples`n_changepoints!(0;2)];
+  fm:.prophet.fit[m;t;`algorithm`iter!(alg;iter)];
+  d:.prophet._validate_data .prophet._data[m;t];
+  ns:d`S;
+  rs:" " vs fm[`opt;`reason];
+  k:"I"$rs 6;
+  g:max abs (.prophet._obj_grad[d;ns;.prophet._SMOOTHING k-1;.prophet._pack fm`params]) til 3+ns+d`K;
+  all ((fm[`opt;`reason] like "maximum iterations reached at smoothing stage*"); k within 1,count .prophet._SMOOTHING; .tst._approx_ok[fm[`opt;`gradient_norm]; g; 1e-12])
+ };
+{.tfit._check["unfinished smoothing continuation reports its active stage ",string x 0; {.tfit._stage[x 0;x 1;.tfit.t]}; x]} each (`Newton,12; `LBFGS,3);
+
 .opt.newton:.tfit.newton;
 .opt.lbfgs:.tfit.lbfgs;
