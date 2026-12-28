@@ -31,10 +31,8 @@
 
 / Central difference of the analytic gradient, symmetrised.
 .prophet._fd_hess:{[gf;x]
-  n:count x;
-  h:1e-6*1f|abs x;
-  rows:{[gf;x;h;i] e:@[(count x)#0f;i;:;h i]; ((gf x+e)-gf x-e)%2f*h i}[gf;x;h] each til n;
-  0.5*rows+flip rows
+  j:.opt.approx_fprime[gf; x; `epsilon`centered!(2f*1e-6*1f|abs x; 1b)];
+  0.5*j+flip j
  };
 
 .prophet._NEWTON_GAIN:1e-8;
