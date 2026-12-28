@@ -32,6 +32,17 @@
   .tst._approx_ok[a;b;1e-9]
  };.tput.t];
 
+.tput.check["minimal JSON recovers regressor coefficients";{[r]
+  (.prophet.regressor_coefficients .prophet.from_json r`model)~.prophet.regressor_coefficients .prophet.from_json r`minimal
+ };.tpu.ref];
+.tput.check["minimal JSON survives re-export without history";{[r]
+  fm:.prophet.from_json r`minimal;
+  s:.prophet.to_json fm;
+  g:.prophet.from_json s;
+  all (0n~(.j.k s)`history_dates; (::)~g`history; fm[`params]~g`params;
+    (.prophet.regressor_coefficients fm)~.prophet.regressor_coefficients g)
+ };.tpu.ref];
+
 .tput.check["Python export of a q fit";{[t]
   t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
   m:.prophet.add_regressor[.tput.m;`temp;()!()];

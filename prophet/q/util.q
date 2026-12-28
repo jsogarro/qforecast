@@ -56,7 +56,7 @@
   d[`t_scale]:.prophet._t_scale_f[fm]%1e9;
   d[`changepoints_t]:fm`changepoints_t;
   d[`changepoints]:.prophet._series_json[`ds;fm`changepoints];
-  d[`history_dates]:.prophet._series_json[`ds;fm`history_dates];
+  d[`history_dates]:$[`history_dates in key fm; .prophet._series_json[`ds;fm`history_dates]; (::)];
   d[`train_holiday_names]:.prophet._series_json[(::);fm`train_holiday_names];
   d[`holidays]:.prophet._frame_json fm`holidays;
   d[`history]:.prophet._frame_json fm`history;
@@ -140,6 +140,14 @@
   o
  };
 
+/ Feature names and component membership only need one row, even without history.
+.prophet._restore_components:{[m]
+  regs:key m`extra_regressors;
+  flags:.prophet._conditions m;
+  vals:(enlist m`start),((count regs)#0f),(count flags)#0b;
+  (.prophet._features[m;enlist (`ds,regs,flags)!vals])`model
+ };
+
 .prophet._read_model:{[d]
   .fc.validate[99h=type d; "expected Prophet JSON object"];
   if[`country_holidays in key d;
@@ -167,7 +175,8 @@
     cc:.prophet._read_frame d`train_component_cols;
     m[`train_component_cols]:cc;
     m[`component_cols]:cc];
-  if[`component_modes in key d; m[`component_modes]:{`$x} each d`component_modes];
+  m:.prophet._restore_components m;
+  if[99h=type d`component_modes; m[`component_modes]:{`$x} each d`component_modes];
   p:d`params;
   .fc.validate[all .prophet._PAR_REQ_KEYS in key p; "missing MAP parameters"];
   vals:{[p;k]
