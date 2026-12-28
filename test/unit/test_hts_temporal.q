@@ -18,6 +18,8 @@
   {.hts.aggregate_temporal[.th6.t;`a`a!2 1;()!()]};"*unique*"];
 .tst.assert_throws_like["hts6 nonpositive factor";
   {.hts.aggregate_temporal[.th6.t;`a`b!0 1;()!()]};"*positive*"];
+.tst.assert_throws_like["hts6 infinite factor";
+  {.hts.aggregate_temporal[.th6.t;`a`b!0W 1;()!()]};"*positive*"];
 .tst.assert_throws_like["hts6 unknown aggregation_type";
   {.hts.aggregate_temporal[.th6.t;`a`b!2 1;(enlist `aggregation_type)!enlist `bad]};
   "*aggregation_type*"];

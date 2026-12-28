@@ -10,7 +10,7 @@
     "temporal levels must be non-empty symbols"];
   .fc.validate[(count levels)=count distinct levels;"temporal levels must be unique"];
   .fc.validate[(type sizes) in 5 6 7h;"temporal factors must be integers"];
-  .fc.validate[all sizes>0;"temporal factors must be positive"];
+  .fc.validate[all (sizes>0) and not sizes in (0Wh;0Wi;0W);"temporal factors must be positive and finite"];
   .fc.validate[(count sizes)=count distinct sizes;"temporal factors must be unique"];
   .fc.validate[1=last sizes;"last temporal factor must be 1"];
  };
