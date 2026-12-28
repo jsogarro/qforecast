@@ -116,7 +116,7 @@
   s:.hts._validate_s_reconcile s;
   .hts._norm_tags[s; tags];
   recs:.hts._norm_reconcilers reconcilers;
-  o:.fc._opts[opts;`fitted`level`intervals_method`temporal`id_col`time_col`target_col`models];
+  o:.fc._opts[opts;`fitted`level`intervals_method`temporal`id_col`time_col`id_time_col`target_col`models];
   ic:$[`id_col in key o; o`id_col; `id];
   tc:$[`time_col in key o; o`time_col; `ds];
   yc:$[`target_col in key o; o`target_col; `y];
@@ -128,19 +128,27 @@
     im:o`intervals_method;
     .fc.validate[(-11h=type im) and im in .hts._INTERVAL_METHODS;
       "unknown intervals_method: ",-3!im]];
-  if[`temporal in key o;
-    .fc.validate[-1h=type o`temporal; "temporal must be a boolean atom"];
-    if[o`temporal; '"nyi: temporal reconciliation"]];
+  temporal:$[`temporal in key o;o`temporal;0b];
+  .fc.validate[-1h=type temporal; "temporal must be a boolean atom"];
+  needs_fit:any {[r] ((.hts._RECONCILERS r`method)`insample)[r`opts]} each recs;
+  has_fit:(`fitted in key o) and not (::)~o`fitted;
+  if[temporal;
+    .fc.validate[not has_fit;"temporal reconciliation does not accept fitted"];
+    .fc.validate[not needs_fit;"temporal reconciliation requires methods without history"];
+    if[`intervals_method in key o;
+      .fc.validate[im~`normality;"intervals_method requires history for temporal reconciliation"]]];
   if[`level in key o;
     lv:o`level;
     if[not (::)~lv;
       lvls:.fc._norm_levels lv;
       if[0<count lvls; '"nyi: probabilistic reconciliation intervals"]]];
 
-  al:.hts._align_yhat[yhat; s`ids; ic; tc];
+  pc:$[`id_time_col in key o;o`id_time_col;`temporal_id];
+  al:$[temporal;.hts._align_temporal[yhat;s;ic;tc;pc];.hts._align_yhat[yhat; s`ids; ic; tc]];
   aligned:al`tbl;
   h:al`h;
   resv:ic,tc,yc;
+  if[temporal;resv,:pc];
 
   mnames:$[`models in key o;
     [ms:.fc._norm_syms[o`models; "models"];
@@ -166,8 +174,6 @@
     .fc.validate[.hts.is_strictly_hierarchical[s; tags];
       "strictly hierarchical structure required for selected reconciler"]];
 
-  needs_fit:any {[r] ((.hts._RECONCILERS r`method)`insample)[r`opts]} each recs;
-  has_fit:(`fitted in key o) and not (::)~o`fitted;
   if[needs_fit;
     .fc.validate[has_fit; "fitted table is required for selected reconcilers"]];
   yi:$[needs_fit; .hts._pivot_fitted[o`fitted; s`ids; ic; tc; yc]; ::];

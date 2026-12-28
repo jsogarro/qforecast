@@ -489,6 +489,18 @@ if[not .fc.has `.dist.qnorm;
   .ex.approx[.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions;
     .hts._sum_up[.ex.hts_r`S; 3_.ex.hts_rec`naive_middle_out_Country_Region_forecast_proportions]; 1e-9]; 1b];
 
+.ex.monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+.ex.check["hts.future_frame";.hts.future_frame[.ex.monthly;`month;2]`ds;2024.04.01 2024.05.01];
+.ex.te:.hts.aggregate_temporal[.ex.monthly;`quarter`month!3 1;()!()];
+.ex.check["hts.aggregate_temporal";(.ex.te`Y)`y;10 2 3 5f];
+.ex.cs:(enlist `store)!enlist enlist `A;
+.ex.ct:.hts.cross_temporal_tags[.ex.te`Y;.ex.cs;.ex.te`tags];
+.ex.check["hts.cross_temporal_tags";first (.ex.ct`Y)`cross_temporal_id;`$"A//quarter-1"];
+.ex.pred:.fc.forecast[enlist .fc.naive[()!()];.ex.monthly;3;(enlist `freq)!enlist `month];
+.ex.blocks:.hts.aggregate_temporal[.ex.pred;`quarter`month!3 1;(enlist `target_cols)!enlist `naive];
+.ex.tr:.hts.reconcile[.ex.blocks`Y;.ex.blocks`S;.ex.blocks`tags;.hts.bottom_up[];(enlist `temporal)!enlist 1b];
+.ex.check["hts.reconcile temporal";.ex.tr`naive_bottom_up;15 5 5 5f];
+
 / qforecast.prophet scaling, changepoints, and trend functions: .prophet.model,
 / .prophet.piecewise_linear, .prophet.piecewise_logistic, .prophet.flat_trend, .prophet.predict_trend
 .ex.pm:.prophet.model[`growth`scaling`n_changepoints!(`linear; `minmax; 10)];
@@ -545,7 +557,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
-.ex.expected:175;
+.ex.expected:179;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];

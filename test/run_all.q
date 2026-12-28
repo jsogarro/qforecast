@@ -201,7 +201,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_hts_single.q";
   "test/unit/test_hts_single.q";
   "test/tieout/test_hts_mintrace.q";
-  "test/unit/test_hts_mintrace.q");
+  "test/unit/test_hts_mintrace.q";
+  "test/tieout/test_hts_temporal.q";
+  "test/unit/test_hts_temporal.q");
 
 / Snapshot .fc keys and function values before loading qforecast.mlf (for test_mlf_uses_core_transforms)
 .tst._fc_keys_before_mlf:asc key .fc;

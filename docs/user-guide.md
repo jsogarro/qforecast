@@ -228,7 +228,7 @@ Once base forecasts are produced for every series in ``S`ids`` (for example from
 - **`.hts.top_down[opts]`**: disaggregates top-level forecasts down a strictly hierarchical tree using `method` in `` `forecast_proportions `` (level-by-level ratios of base forecasts, falling back to equal splits when `abs sum v <= 1e-8 * max abs v` across sibling forecasts `v`; no `fitted` needed), `` `average_proportions `` (mean of period-by-period `y_bottom / y_top`; needs `fitted`), or `` `proportion_averages `` (`avg(y_bottom) / avg(y_top)`; needs `fitted`). Historical proportion rules average each leaf over its non-null periods matching `hierarchicalforecast` 1.5.3 (`y_tilde = S y_tilde_bottom` always holds; exact root preservation requires complete historical coverage across leaves).
 - **`.hts.middle_out[opts]`**: anchors base forecasts at `middle_level`, sums upward by Bottom-Up, and disaggregates each middle-level subtree downward by Top-Down (`top_down_method`). Requires a strictly hierarchical structure and `middle_level in key tags`.
 
-`.hts.reconcile` requires every series in `yhat` to share the identical forecast timestamp grid and `tags` to partition ``S`ids``. It aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
+Cross-sectional reconciliation requires every series in `yhat` to share the identical forecast timestamp grid and `tags` to partition ``S`ids``. It aligns output rows to (``S`ids`` order, `time_col` ascending), preserves base and interval (`_lo_`/`_hi_`) columns untouched, and appends `<model>_<reconciler>` float columns satisfying `y_tilde = S y_tilde_bottom`.
 
 ```q
 yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
@@ -258,6 +258,24 @@ Use `ols` to give all series equal weight or `wls_struct` to scale by the number
 - `mint_shrink` scales off-diagonal covariances toward zero. If the reduced system is ill-conditioned, increase `mint_shr_ridge` to raise the minimum diagonal variance.
 
 At 5,000 series, one dense covariance matrix takes about 200 MB before temporary allocations. Use `wls_var` above that size to keep the weights in a vector.
+
+### Temporal and cross-temporal reconciliation
+
+For monthly data, `` `year`quarter`month!12 3 1 `` groups the first twelve observations into a year and each consecutive three into a quarter. A series starting in February has a first quarter ending in April. The last block keeps any remaining observations. For calendar quarters, start with a January, April, July or October observation and fill gaps before aggregating.
+
+Use ``.hts.future_frame[t;`month;12]`` to build the next twelve dates for each series. Passing this two-column grid to `.hts.aggregate_temporal` gives the period labels, end dates, summing structure and tags for joining forecasts made independently at each frequency.
+
+To reconcile across stores and time, first reconcile the monthly forecasts with the store hierarchy. Pass the resulting model column in `target_cols` to build the temporal hierarchy. Supply its `S` and `tags` to `.hts.reconcile` with `temporal` set to `1b`. Bottom-Up sums the reconciled monthly values, so store totals remain coherent at each frequency.
+
+```q
+monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+pred:.fc.forecast[enlist .fc.naive[()!()];monthly;3;(enlist `freq)!enlist `month];
+blocks:.hts.aggregate_temporal[pred;`quarter`month!3 1;(enlist `target_cols)!enlist `naive];
+tr:.hts.reconcile[blocks`Y;blocks`S;blocks`tags;.hts.bottom_up[];(enlist `temporal)!enlist 1b];
+tr`naive_bottom_up                      / 15 5 5 5f
+```
+
+Use `.hts.cross_temporal_tags` to label rows for reporting. It pairs the original hierarchy tags with the temporal tags. For example, the first quarter for store A has identifier `A//quarter-1`.
 
 ## Simulation, Scale, and On-Disk Panels
 
