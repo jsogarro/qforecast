@@ -12,6 +12,16 @@
   .prophet.from_json .j.j d
  };"*country_holidays*"];
 
+.tst.assert_throws_like["prophet minmax JSON requires y_min";{
+  m:.prophet.model .tput.o,(enlist `scaling)!enlist `minmax;
+  d:.j.k .prophet.to_json .prophet.fit[m;.tput.t;()!()];
+  .prophet.from_json .j.j (enlist `y_min) _ d
+ };"*y_min*"];
+.tput.check["legacy absmax JSON defaults y_min to zero";{[fm]
+  d:.j.k .prophet.to_json fm;
+  0f~(.prophet.from_json .j.j (enlist `y_min) _ d)`y_min
+ };.tput.fm];
+
 .tput.check["Python export of a q fit";{[t]
   t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
   m:.prophet.add_regressor[.tput.m;`temp;()!()];

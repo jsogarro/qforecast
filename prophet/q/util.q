@@ -146,6 +146,7 @@
     .fc.validate[0n~d`country_holidays; "country_holidays is not supported"]];
   .fc.validate[all `params`start`t_scale`y_scale`changepoints_t in key d; "missing fitted model fields"];
   m:.prophet._read_features[.prophet.model .prophet._read_opts d;d];
+  if[`minmax~m`scaling; .fc.validate[.prophet._is_num_atom d`y_min; "minmax scaling requires y_min"]];
   m[`start]:`timestamp$`long$1e9*d[`start]-946684800f;
   m[`t_scale]:`timespan$`long$1e9*d`t_scale;
   m[`y_min]:$[`y_min in key d; `float$d`y_min; 0f];
