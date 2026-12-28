@@ -192,7 +192,9 @@
 
 .prophet._driver_frame:{[m;ctx]
   d:((enlist `ds)!enlist ctx`ds),ctx`X;
-  if[`y in key ctx; d[`y]:ctx`y];
+  if[`y in key ctx;
+    d[`y]:ctx`y;
+    d:flip (flip d) where not null ctx`y];
   flip {[d;c]
     .fc.validate[all (d c) in 0 1f; "seasonality condition must be binary"];
     d[c]:`boolean$d c;
@@ -200,11 +202,16 @@
    }/[d;.prophet._conditions m]
  };
 
+.prophet._driver_fitted:{[fm;t;ds]
+  pred:.prophet.predict[fm;t;()!()];
+  pred[`yhat] pred[`ds]?ds
+ };
+
 .prophet._driver_fit:{[ctx;o]
   m:o`model;
   t:.prophet._driver_frame[m;ctx];
   fm:.prophet.fit[m;t;()!()];
-  fm[`fitted]:(.prophet.predict[fm;t;()!()])`yhat;
+  fm[`fitted]:.prophet._driver_fitted[fm;t;ctx`ds];
   fm
  };
 
@@ -216,7 +223,7 @@
 .prophet._driver_forward:{[fm;ctx;h;fctx;level]
   r:.prophet._driver_predict[fm;h;fctx;level];
   t:.prophet._driver_frame[fm;ctx];
-  r[`fitted]:(.prophet.predict[fm;t;()!()])`yhat;
+  r[`fitted]:.prophet._driver_fitted[fm;t;ctx`ds];
   r
  };
 

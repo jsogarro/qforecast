@@ -121,6 +121,23 @@
   (spec[`needs]~enlist `temp) and a[`prophet]~(.prophet.predict[fm;fut;()!()])`yhat
  };.tput.t];
 
+.tput.check["driver scores only observed rows with a regressor gap";{[t]
+  t[`id]:12#`a;
+  t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
+  t:t (til count t) except 4;
+  fut:([] id:2#`a;ds:2021.01.13 2021.01.14;temp:18 11f);
+  m:.prophet.add_regressor[.tput.m;`temp;()!()];
+  fm:.prophet.fit[m;t;()!()];
+  expected:(.prophet.predict[fm;t;()!()])`yhat;
+  spec:.prophet.spec (enlist `model)!enlist m;
+  a:.fc.forecast[spec;t;2;`X`fitted!(fut;1b)];
+  fv:a[`fitted]`prophet;
+  cv:.fc.cross_validation[spec;t;`h`n_windows`step_size`refit`fitted!(2;2;2;0b;1b)];
+  all ((a[`forecast]`prophet)~(.prophet.predict[fm;fut;()!()])`yhat;
+    4 12~where null cv[`fitted]`prophet;
+    (where null fv)~enlist 4; expected~fv where not null fv)
+ };.tput.t];
+
 .tput.check["driver forwards the first fit without refitting";{[t]
   t[`id]:12#`a;
   spec:.prophet.spec .tput.o;
