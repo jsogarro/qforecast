@@ -278,7 +278,7 @@ EOF
 .t.mlf:use`qforecast.mlf;
 .t.p:use`qforecast.prophet;
 ok:all (
-  1b~.t.fc.fc.require[`qstats;`.dist.qnorm`.lm.fit];
+  1b~.t.fc.fc.require[`qstats;`.dist.qnorm`.lm.fit`.opt.lbfgs];
   `rwd~(.t.sf.rwd[()!()])`alias;
   `bottom_up~(.t.hts.bottom_up[])`name;
   `lag1~.t.mlf.feature_name[.t.mlf.lag[]; 1];
@@ -299,7 +299,7 @@ echo "== manifest and version"
 cat <<'EOF' > "$T/check_ver.q"
 v:first read0 `:VERSION;
 m:.j.k "\n" sv read0 `:qpkg.json;
-ok:(v~m`version) and (0<count v);
+ok:(v~m`version) and (0<count v) and m[`dependencies;`qstats;`ref]~"ae92a6c431d9659e579ecf6ed3643fe5c7055f67";
 -1 $[ok;"VER OK";"VER FAIL ",-3!(v;m`version)];
 exit $[ok;0;1];
 EOF

@@ -36,7 +36,7 @@
   "dependencies": {
     "qstats": {
       "git": "https://github.com/jsogarro/qstats",
-      "ref": "4b7dd603ef1bc6b9751b14e5624ab0f53c066ea5"
+      "ref": "ae92a6c431d9659e579ecf6ed3643fe5c7055f67"
     }
   }
 }

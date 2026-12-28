@@ -202,6 +202,24 @@ ms:(.sf.croston[()!()]; .sf.croston_opt[()!()]; .sf.croston_sba[()!()];
 
 Use `.fc.fitted_values` after `.fc.fit` for one-step predictions. The first value is `0n`. Optimised models repeat the search on each available history, which can make long series expensive. For prediction intervals, supply `.fc.conformal` through `prediction_intervals` on the model or `intervals` on the driver.
 
+## Volatility of returns (`qforecast.sf`)
+
+Start with one return per period. Load qstats before `qforecast.sf`. Both models fit a Gaussian likelihood with bounded L-BFGS. Coefficients start at 0.1 and have a lower bound of `1e-8`. The lag weights must sum to less than one. The intercept is separate.
+
+`.sf.arch` uses the most recent `p` squared returns. `.sf.garch` also uses the most recent `q` conditional variances. For each forecast step, the model multiplies a standard normal draw by the conditional standard deviation. That simulated return enters the next variance calculation, so different draws can change later variances.
+
+```q
+t:([] id:8#`asset;ds:2020.01.01+til 8;y:1 -2 0.5 1 -1 0.2 -0.4 1.2);
+d:`fitted`forecast!(7#0f;1 -1f);
+m:.sf.garch[(enlist `draws)!enlist d];
+a:.sf.arch[(enlist `draws)!enlist d];
+.fc.forecast[(m;a);t;2;()!()]
+```
+
+The example fixes the fitted shocks at zero and applies a positive shock followed by a negative one. For fresh paths, omit `draws`. Fixed draws must match each fit window and forecast horizon, so omit them for varying history lengths.
+
+The `mean` field holds one simulated path. To inspect its volatility, take the square root of `sigma2` from the [prediction callback](api-reference.md#volatility-models). Following statsforecast 2.1.1, analytic forecast intervals multiply the normal quantile by the variance itself. Fitted intervals use the residual standard error.
+
 ## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)
 
 Load `qforecast.hts` via `\l hts/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``hts:use`qforecast.hts`` on PeachQ/KDB-X (which automatically loads `qforecast` core).

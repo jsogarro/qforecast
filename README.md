@@ -8,7 +8,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 |-----------|-------|---------|
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.evaluate`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`, `.fc.simulate` |
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
-| `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`, `.sf.croston`, `.sf.croston_opt`, `.sf.croston_sba`, `.sf.adida`, `.sf.imapa`, `.sf.tsb` |
+| `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`, `.sf.croston`, `.sf.croston_opt`, `.sf.croston_sba`, `.sf.adida`, `.sf.imapa`, `.sf.tsb`, `.sf.garch`, `.sf.arch` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.aggregate_temporal`, `.hts.future_frame`, `.hts.cross_temporal_tags`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.min_trace`, `.hts.optimal_combination`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
 | `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad` |
@@ -20,7 +20,7 @@ qforecast provides two entry points that define the same global namespaces (`.fc
 - `q/load.q` loads the core modules from its own directory via `\l` on kdb+ 4.1 and PeachQ.
 - `init.q` is the KDB-X / PeachQ module entry (``use`qforecast``), exporting `.fc` and `.fcm`.
 
-Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `4b7dd603ef1bc6b9751b14e5624ab0f53c066ea5`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
+Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `ae92a6c431d9659e579ecf6ed3643fe5c7055f67`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
 
 ### Module path (PeachQ >= 0.94 / KDB-X)
 
@@ -32,7 +32,7 @@ export QPATH="$HOME/q/mod"
 ```
 
 ```q
-qs:use`qstats             / analytic intervals, MinTrace and OptimalCombination
+qs:use`qstats             / analytic intervals, GARCH, ARCH, MinTrace and OptimalCombination
 fc:use`qforecast          / exports `fc`fcm!(.fc;.fcm) -> call fc.fc.forecast, fc.fcm.mae
 sf:use`qforecast.sf       / exports .sf directly -> call sf.rwd
 hts:use`qforecast.hts     / exports .hts directly -> call hts.reconcile
@@ -224,6 +224,20 @@ ms:(.sf.croston[()!()]; .sf.croston_opt[()!()]; .sf.croston_sba[()!()];
     .sf.adida[()!()]; .sf.imapa[()!()]; .sf.tsb[`alpha_d`alpha_p!0.2 0.3]);
 .fc.forecast[ms;t;2;()!()]
 ```
+
+## Volatility (`.sf`)
+
+Load qstats before `qforecast.sf`. Use `.sf.garch` for returns whose variance depends on past squared returns and past variances. Use `.sf.arch` for squared returns alone. Both simulate a path. Supply standard normal innovations to reproduce it.
+
+```q
+t:([] id:8#`asset;ds:2020.01.01+til 8;y:1 -2 0.5 1 -1 0.2 -0.4 1.2);
+d:`fitted`forecast!(7#0f;1 -1f);
+m:.sf.garch[(enlist `draws)!enlist d];
+a:.sf.arch[(enlist `draws)!enlist d];
+.fc.forecast[(m;a);t;2;()!()]
+```
+
+The driver returns a column of simulated returns for each model. For conditional variances, read `` `sigma2 `` from the [model prediction](docs/api-reference.md#volatility-models).
 
 ## Hierarchical Aggregation and Reconciliation (`.hts`)
 

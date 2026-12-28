@@ -995,6 +995,46 @@ t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
 / Both periods forecast approximately 0.9476208.
 ```
 
+## Volatility models
+
+Load qstats (`.opt.lbfgs`) and the core before `sf/q/load.q`. Both constructors return per-series model specs with `name`, `alias`, `opts`, `fit`, `predict`, `fitted` and `intervals`. Pass a dictionary of options, or `()!()` for defaults.
+
+- `p` is a positive integer, default 1. Each model uses the last `p` squared returns.
+- `alias` is a symbol naming the driver output column. `prediction_intervals` accepts a `.fc.conformal` spec. The default intervals are analytic.
+- `draws` optionally supplies a dictionary of finite numeric vectors keyed by `` `fitted`forecast ``. Provide `n-p` independent standard normal innovations for fitting and `h` for prediction. Without this option each call draws fresh innovations.
+
+`fit[ctx;opts]` uses `n` finite returns from `` ctx`y ``. It returns `model`, `params`, `n`, `fitted`, `resid`, `sigma` and `draws`. The first `p` fitted values are null. In `params`, `coeff` lists the intercept, then `p` return weights and `q` variance weights, most recent lag first. The state also stores `p`, `q`, `y_vals` and `sigma2_vals`.
+
+`predict[f;h;fctx;level]` returns length-`h` float vectors `mean` and `sigma2` plus `lo` and `hi`, each a list of vectors in ascending level order. The lists are empty for `level=()`. The driver exposes `mean` and the requested intervals. The model callback also exposes the variance path.
+
+Unknown options, invalid orders, malformed draws, mismatched draw lengths, nonfinite returns and fewer than `p+q+2` observations signal `invalid_arg`. A missing optimizer signals a qstats dependency error.
+
+### `.sf.garch[opts]`
+
+`q` is the non-negative number of lagged conditional variances, default 1. The default alias is `` `garch ``.
+
+```q
+t:([] id:8#`asset;ds:2020.01.01+til 8;y:1 -2 0.5 1 -1 0.2 -0.4 1.2);
+d:`fitted`forecast!(7#0f;1 -1f);
+m:.sf.garch[(enlist `draws)!enlist d];
+f:m[`fit][(enlist `y)!enlist t`y;m`opts];
+m[`predict][f;2;()!();()]`sigma2
+/ 0.6407148 0.6014493
+```
+
+### `.sf.arch[opts]`
+
+ARCH fixes `q` at zero. Supplying a `q` option signals `invalid_arg`. The default alias is `` `arch ``.
+
+```q
+t:([] id:8#`asset;ds:2020.01.01+til 8;y:1 -2 0.5 1 -1 0.2 -0.4 1.2);
+d:`fitted`forecast!(7#0f;1 -1f);
+a:.sf.arch[(enlist `draws)!enlist d];
+f:a[`fit][(enlist `y)!enlist t`y;a`opts];
+a[`predict][f;2;()!();()]`mean
+/ 1.067697 -1.067697
+```
+
 ## Forecast Metrics (`.fcm`) and Evaluation (`.fc.evaluate`)
 
 All 25 `.fcm.*` functions accept either non-empty numeric vectors (returning a float scalar) or `T x N` time-major numeric panel matrices (returning a float `N`-vector, one score per series, ignoring `0n` front-padding). Conventions follow `utilsforecast` 0.2.17: `bias` and `cfe` use `yhat - y`, `mape` drops zero actuals, `smape` is scaled to `[0, 1]` with `0/0 -> 0f`, `scaled_crps` scales by `(sum abs y) + 2.220446049250313e-16`, and `mase`/`msse`/`rmsse`/`spis` return `0w` (or `0n` for `0/0`) when the training scale is zero.
