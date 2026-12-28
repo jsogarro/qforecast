@@ -69,7 +69,7 @@
 
 .sf._garch_fit:{[ctx;o]
   y:ctx`y; p:o`p; q:o`q;
-  .fc.validate[count[y]>=p+q+2;"need at least p+q+2 observations"];
+  .fc.validate[p<=((count y)-2)-q;"need at least p+q+2 observations"];
   .fc.validate[.sf._garch_finite y;"returns must be finite"];
   y:`float$y;
   opts:`bounds`factr`pgtol!(1e-8 0w;100f;1e-7);

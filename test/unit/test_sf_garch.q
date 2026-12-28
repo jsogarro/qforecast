@@ -45,6 +45,11 @@
 .tst.assert_throws_like["GARCH n below p+q+2";{
   .tsg.fit .sf.garch[`p`q!4 2]
  };"invalid_arg: need at least p+q+2 observations"];
+/ The null stops a broken length guard before it tries to allocate coefficients.
+.tst.assert_throws_like["ARCH oversized order fails the length guard";{
+  m:.sf.arch[(enlist `p)!enlist 9223372036854775806];
+  m[`fit][(enlist `y)!enlist 1 2 3 0n;m`opts]
+ };"invalid_arg: need at least p+q+2 observations"];
 .tst.assert_throws_like["GARCH wrong fitted draws";{
   .tsg.fit .tsg.garch `fitted`forecast!(5#0f;2#0f)
  };"invalid_arg: fitted draws must have length n-p"];
