@@ -406,7 +406,9 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 .fc.evaluate[t; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(tr; 80; `mean)]
 ```
 
-## Prophet Trend, Scaling, and Changepoints
+## Prophet (preview)
+
+`.prophet` supports model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. It does not fit models or predict observations. Use `.prophet.predict_trend` to evaluate only the trend from supplied parameters.
 
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) mirrors `prophet` 1.6.0's data preparation, changepoint placement, and growth curves:
 

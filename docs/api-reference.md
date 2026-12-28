@@ -6,7 +6,7 @@ This reference documents all six namespaces in qforecast:
 - `.sf`: statsforecast-compatible baseline models (`sf/q/load.q` or ``sf:use`qforecast.sf``, exporting `.sf` directly as `sf.*`)
 - `.hts`: hierarchical aggregation and reconciliation (`hts/q/load.q` or ``hts:use`qforecast.hts``, exporting `.hts` directly as `hts.*`)
 - `.mlf`: lags, lag transforms, preprocessing, and fixed target transforms (`mlf/q/load.q` or ``mlf:use`qforecast.mlf``, exporting `.mlf` directly as `mlf.*`)
-- `.prophet`: Prophet model specification, scaling, changepoints, and trend curves (`prophet/q/load.q` or ``p:use`qforecast.prophet``, exporting `.prophet` directly as `p.*`)
+- `.prophet` (preview) provides Prophet model components (`prophet/q/load.q` or ``p:use`qforecast.prophet``, exporting `.prophet` directly as `p.*`).
 
 Every trailing `opts` parameter signals `invalid_arg` on unknown keys and accepts `()!()` unless specific keys are documented as required (such as `season_length`, `window_size`, `constant`, `method`, or `middle_level`).
 
@@ -2023,7 +2023,9 @@ pp:.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)];
 / -> (`id`ds`y`st`lag1`rolling_mean_lag1_window_size2`dayofweek`daysinmonth; 4 5f; 3 4f)
 ```
 
-## Prophet Trend, Scaling, and Changepoints (`.prophet`)
+## Prophet (`.prophet`, preview)
+
+The package supports model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. It does not fit models or predict observations. `.prophet.predict_trend` evaluates only the trend with supplied parameters.
 
 All functions below live in the `.prophet` namespace loaded by `prophet/q/load.q` (after `q/load.q`) or ``use`qforecast.prophet``. When building logistic input tables with a `floor` column, use `` flip `ds`y`cap`floor!(...) `` or functional update `` ![t; (); 0b; (enlist `floor)!enlist ...] `` because `floor` is a q keyword.
 

@@ -568,7 +568,16 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
-.ex.expected:181;
+/ README quick start
+.ex.sales:([] shop:4#`A; item:`tea`coffee`tea`coffee; ds:1 1 2 2; y:3 6 4 8f);
+.ex.tree:.hts.aggregate[.ex.sales;(enlist `shop;`shop`item);()!()];
+.ex.base:.fc.forecast[enlist .sf.naive[()!()];.ex.tree`Y;1;()!()];
+.ex.check["shop forecast";.ex.base`naive;12 8 4f];
+.ex.adjusted:update naive:15f from .ex.base where id=`A;
+.ex.result:.hts.reconcile[.ex.adjusted;.ex.tree`S;.ex.tree`tags;.hts.bottom_up[];()!()];
+.ex.check["shop reconciliation";.ex.result`naive_bottom_up;12 8 4f];
+
+.ex.expected:183;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];
