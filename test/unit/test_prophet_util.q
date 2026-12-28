@@ -43,6 +43,22 @@
     (.prophet.regressor_coefficients fm)~.prophet.regressor_coefficients g)
  };.tpu.ref];
 
+.tst.assert_throws_like["prophet JSON checks beta against feature count";{
+  d:.j.k .prophet.to_json .tput.fm;
+  d[`params;`beta]:enlist 1 2 3f;
+  .prophet.from_json .j.j d
+ };"*beta*"];
+.tst.assert_throws_like["prophet JSON rejects multiple values in a scalar draw";{
+  d:.j.k .prophet.to_json .tput.fm;
+  d[`params;`k]:enlist 1 2f;
+  .prophet.from_json .j.j d
+ };"*k must*"];
+.tst.assert_throws_like["prophet JSON rejects multiple MAP draws";{
+  d:.j.k .prophet.to_json .tput.fm;
+  d[`params;`k]:enlist each 1 2f;
+  .prophet.from_json .j.j d
+ };"*MAP draw*"];
+
 .tput.check["Python export of a q fit";{[t]
   t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
   m:.prophet.add_regressor[.tput.m;`temp;()!()];

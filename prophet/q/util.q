@@ -180,11 +180,14 @@
   p:d`params;
   .fc.validate[all .prophet._PAR_REQ_KEYS in key p; "missing MAP parameters"];
   vals:{[p;k]
-    v:raze p k;
-    $[k in `delta`beta; (),v; first v]
+    .fc.validate[1=count p k; (string k)," must have exactly one MAP draw"];
+    v:first p k;
+    if[k in `delta`beta; :(),v];
+    .fc.validate[1=count v; (string k)," must be scalar"];
+    first v
    }[p] each .prophet._PAR_REQ_KEYS;
   par:.prophet._PAR_REQ_KEYS!vals;
-  m[`params]:.prophet._validate_par[par;count m`changepoints_t;count par`beta];
+  m[`params]:.prophet._validate_par[par;count m`changepoints_t;count m`component_cols];
   m
  };
 
