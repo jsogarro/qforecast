@@ -92,6 +92,12 @@ cat <<'EOF' > "$T/use_sf_smoke.q"
     `ses_opt~(.t.sf.ses_opt[()!()])`alias;
     `seasonal_es~(.t.sf.seasonal_es[`season_length`alpha!(3;0.5)])`alias;
     `seasonal_es_opt~(.t.sf.seasonal_es_opt[(enlist `season_length)!enlist 3])`alias;
+    `croston~(.t.sf.croston[()!()])`alias;
+    `croston_opt~(.t.sf.croston_opt[()!()])`alias;
+    `croston_sba~(.t.sf.croston_sba[()!()])`alias;
+    `adida~(.t.sf.adida[()!()])`alias;
+    `imapa~(.t.sf.imapa[()!()])`alias;
+    `tsb~(.t.sf.tsb[`alpha_d`alpha_p!0.2 0.3])`alias;
     all 1e-12>abs ((.fc.forecast[enlist .t.sf.seasonal_es[`season_length`alpha!(3;0.5)];
       ([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8); 3; ()!()])`seasonal_es)-4.5 5.5 6.5;
     .t.cwd~system "cd"

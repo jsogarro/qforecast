@@ -188,7 +188,9 @@ if[.tst.is_peachq and -11h=type key .tst._gaps_file;
   "test/tieout/test_sf_baseline.q";
   "test/unit/test_sf_baseline.q";
   "test/tieout/test_sf_ses.q";
-  "test/unit/test_sf_ses.q");
+  "test/unit/test_sf_ses.q";
+  "test/unit/test_sf_intermittent.q";
+  "test/tieout/test_sf_intermittent.q");
 
 / Load qforecast.hts
 .tst._load_file {$[count x;x;"hts/q/load.q"]} getenv `QFORECAST_HTS_LIB;

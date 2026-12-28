@@ -185,6 +185,23 @@ ms:(.sf.rwd[()!()]; .sf.window_average[`window_size`prediction_intervals!(6; ci)
 .fc.forecast[(.sf.window_average[(enlist `window_size)!enlist 6]; .sf.ses_opt[()!()]; .sf.seasonal_es_opt[(enlist `season_length)!enlist 4]); t; 3; `level`intervals!(80 95; ci)]
 ```
 
+## Intermittent demand (`qforecast.sf`)
+
+Include one row per period, including periods with zero sales. Each series gets a constant forecast in units per original period. A negative value counts as an occurrence for timing and probability. Only positive values enter the smoothed size. Aggregation uses the signed totals.
+
+- `.sf.croston` divides smoothed size by smoothed time between occurrences. The first gap includes the first occurrence. `.sf.croston_sba` scales the result by 0.95. `.sf.croston_opt` selects the smoothing rate for each component separately.
+- `.sf.tsb` updates the occurrence probability every period. A run of zeros lowers the forecast even when the last observed size stays the same.
+- `.sf.adida` aggregates at the rounded mean interval. `.sf.imapa` averages forecasts from every level up to that interval. Both align complete groups to the latest observation, smooth the totals, and divide by group size. Forecasts round ties to even. For in-sample IMAPA values, ties round up.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+ms:(.sf.croston[()!()]; .sf.croston_opt[()!()]; .sf.croston_sba[()!()];
+    .sf.adida[()!()]; .sf.imapa[()!()]; .sf.tsb[`alpha_d`alpha_p!0.2 0.3]);
+.fc.forecast[ms;t;2;()!()]
+```
+
+Use `.fc.fitted_values` after `.fc.fit` for one-step predictions. The first value is `0n`. Optimised models repeat the search on each available history, which can make long series expensive. For prediction intervals, supply `.fc.conformal` through `prediction_intervals` on the model or `intervals` on the driver.
+
 ## Hierarchical Aggregation and Summing Structure (`qforecast.hts`)
 
 Load `qforecast.hts` via `\l hts/q/load.q` (after `q/load.q`) on kdb+ 4.1 or ``hts:use`qforecast.hts`` on PeachQ/KDB-X (which automatically loads `qforecast` core).

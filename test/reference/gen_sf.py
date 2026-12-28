@@ -19,7 +19,13 @@ import statsforecast
 import utilsforecast
 from statsforecast import StatsForecast, _lib
 from statsforecast.models import (
+    ADIDA,
+    IMAPA,
+    TSB,
     ConstantModel,
+    CrostonClassic,
+    CrostonOptimized,
+    CrostonSBA,
     HistoricAverage,
     Naive,
     NaNModel,
@@ -32,6 +38,10 @@ from statsforecast.models import (
     SimpleExponentialSmoothingOptimized,
     WindowAverage,
     ZeroModel,
+    _chunk_sums,
+    _demand,
+    _intervals,
+    _optimized_ses_forecast,
 )
 from statsforecast.utils import ConformalIntervals
 
@@ -789,9 +799,82 @@ def gen_sf_ses() -> dict[str, Any]:
     return data
 
 
+def _intermittent_components(y: np.ndarray) -> list[dict[str, Any]]:
+    gaps = _intervals(x=y)
+    inputs = {"demand": _demand(x=y), "intervals": gaps}
+    for k in range(1, round(gaps.mean()) + 1):
+        inputs[f"level_{k}"] = _chunk_sums(array=y[len(y) % k :], chunk_size=k)
+    components = []
+    for name, x in inputs.items():
+        _, fitted, alpha = _optimized_ses_forecast(x=x)
+        sse = np.square(x[1:] - fitted[1:]).sum()
+        components.append({"name": name, "alpha": float(alpha), "sse": float(sse)})
+    return components
+
+
+def gen_sf_intermittent() -> dict[str, Any]:
+    """Generate intermittent demand means, fitted values and Croston intervals."""
+    sparse = np.zeros(60)
+    sparse[[2, 7, 13, 14, 20, 27, 33, 40, 43, 49, 55]] = [4, 2, 7, 1, 8, 5, 6, 3, 1, 9, 4]
+    series = {
+        "intermittent_60": sparse,
+        "dense": np.array([3, 7, 2, 4, 2, 9, 8, 6, 5, 11, 3, 6], dtype=float),
+        "single": np.array([0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0], dtype=float),
+        "negative": np.array([0, 0, -2, 0, 4, 0, 0, 8, 0, 0], dtype=float),
+    }
+    h = 4
+    cases = []
+    for name, y in series.items():
+        opts = {"alpha_d": 0.2, "alpha_p": 0.2 if name == "intermittent_60" else 0.3}
+        models = {
+            "croston": CrostonClassic(),
+            "croston_opt": CrostonOptimized(),
+            "croston_sba": CrostonSBA(),
+            "adida": ADIDA(),
+            "imapa": IMAPA(),
+            "tsb": TSB(**opts),
+        }
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Computing fitted values.*")
+            results = {key: _run_ses_model(model=model, y=y, h=h) for key, model in models.items()}
+        cases.append({
+            "name": name, "y": _fmt_vec(y), "h": h, "tsb": opts,
+            "models": results, "components": _intermittent_components(y),
+        })
+
+    df = pd.DataFrame({
+        "unique_id": "sparse", "ds": pd.date_range("2020-01-01", periods=len(sparse)), "y": sparse
+    })
+    conformal = []
+    for method in ("conformal_distribution", "conformal_error"):
+        ci = ConformalIntervals(n_windows=2, h=h, method=method)
+        sf = StatsForecast(models=[CrostonClassic(alias="croston", prediction_intervals=ci)], freq="D")
+        fc = sf.forecast(h=h, df=df, level=[80, 95])
+        sf.fit(df=df)
+        if not fc.equals(sf.predict(h=h, level=[80, 95])):
+            raise AssertionError(f"Croston fit+predict mismatch for {method}")
+        conformal.append({
+            "method": method, "h": h, "n_windows": 2, "levels": [80, 95],
+            "input": _serialize_table(df, "date"), "forecast": _serialize_any_df(fc, "date"),
+        })
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "series_cases": cases,
+        "conformal_cases": conformal,
+    }
+    with (OUT_DIR / "sf_intermittent.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_sf_baseline()
     gen_sf_ses()
+    gen_sf_intermittent()
 
 
 if __name__ == "__main__":
