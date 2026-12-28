@@ -281,7 +281,7 @@ if [ -n "${QSTATS_DIR:-}" ] && [ -f "$QSTATS_DIR/src/load.q" ]; then
   cat <<EOF > "$T/req_present.q"
 \l $QSTATS_DIR/src/load.q
 \l q/load.q
-r1:.fc.require[\`qstats;\`.dist.qnorm\`.lm.fit];
+r1:.fc.require[\`qstats;\`.dist.qnorm\`.lm.fit\`.opt.lbfgs];
 r2:@[{.fc.require[\`qstats;\`.dist.qnorm\`.ts.ets];"OK"};::;{x}];
 ok:(r1~1b) and (r2 like "qforecast needs qstats names: .ts.ets (found qstats without them; install qstats >= *)");
 -1 \$[ok;"PRESENT OK";"PRESENT FAIL ",-3!(r1;r2)];
@@ -299,7 +299,7 @@ if [ -f "$T/repo/VERSION" ] && [ -f "$T/repo/qpkg.json" ]; then
   cat <<'EOF' > "$T/check_ver.q"
 v:first read0 `:VERSION;
 m:.j.k "\n" sv read0 `:qpkg.json;
-ok:(v~m`version) and (0<count v);
+ok:(v~m`version) and (0<count v) and m[`dependencies;`qstats;`ref]~"ae92a6c431d9659e579ecf6ed3643fe5c7055f67";
 -1 $[ok;"VER OK";"VER FAIL ",-3!(v;m`version)];
 exit $[ok;0;1];
 EOF

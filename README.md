@@ -20,7 +20,7 @@ qforecast provides two entry points that define the same global namespaces (`.fc
 - `q/load.q` loads the core modules from its own directory via `\l` on kdb+ 4.1 and PeachQ.
 - `init.q` is the KDB-X / PeachQ module entry (``use`qforecast``), exporting `.fc` and `.fcm`.
 
-Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `4b7dd603ef1bc6b9751b14e5624ab0f53c066ea5`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
+Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `ae92a6c431d9659e579ecf6ed3643fe5c7055f67`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
 
 ### Module path (PeachQ >= 0.94 / KDB-X)
 
