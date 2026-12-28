@@ -19,6 +19,10 @@
 .tsg.check["registry";{
   all {[nm] .fc._registry[nm;`available] and (enlist `.opt.lbfgs)~.fc._registry[nm;`needs]} each x
  };`.sf.garch`.sf.arch];
+.tsg.check["manifest requires qstats";{
+  manifest:.j.k raze read0 x;
+  "qstats" in manifest[`packages;`qforecast.sf;`requires]
+ };`:qpkg.json];
 .tsg.check["conformal and alias";{
   m:.sf.garch[`alias`prediction_intervals!(`returns;.fc.conformal x)];
   (`returns~m`alias) and `conformal~m`intervals

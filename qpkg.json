@@ -15,7 +15,7 @@
     "qforecast.sf": {
       "path": "sf",
       "namespace": [".sf"],
-      "requires": ["qforecast"]
+      "requires": ["qforecast", "qstats"]
     },
     "qforecast.hts": {
       "path": "hts",
