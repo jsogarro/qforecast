@@ -37,6 +37,17 @@ jobs:
           [ -s junit.xml ]
           grep 'RESULTS:' test-output.log >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Score the q model with Python Prophet
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/prophet"
+          "$RUNNER_TEMP/prophet/bin/python" -m pip install -c test/reference/requirements.lock prophet
+          "$RUNNER_TEMP/prophet/bin/python" test/reference/check_prophet_json.py test-output.log
+
       - name: Run examples suite on PeachQ
         env:
           QPATH: ${{ github.workspace }}/_mod

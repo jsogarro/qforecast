@@ -47,6 +47,8 @@
 
 .tst.assert_throws["prophet predict rejects options";
   {.prophet.predict[.tfit._fit; .tfit.t; (enlist `seed)!enlist 1]}];
+.tst.assert_throws["prophet predict rejects a vector of uncertainty samples";
+  {.prophet.predict[.tfit._fit; .tfit.t; (enlist `uncertainty_samples)!enlist 0 1]}];
 .tst.assert_throws["prophet make_future rejects negative periods";
   {.prophet.make_future[.tfit._fit; -1; ()!()]}];
 .tst.assert_throws["prophet make_future rejects date steps shorter than a day";

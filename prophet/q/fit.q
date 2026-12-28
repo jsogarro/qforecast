@@ -157,7 +157,10 @@
  };
 
 .prophet.predict:{[fm;df;opts]
-  .fc._opts[opts;0#`];
+  o:.fc._opts[opts;enlist `uncertainty_samples];
+  if[`uncertainty_samples in key o;
+    us:o`uncertainty_samples;
+    .fc.validate[$[(type us) in -1 -5 -6 -7h; 0=us; 0b]; "only uncertainty_samples=0 is supported"]];
   r:.prophet._parts[fm;df];
   d:r`df; cp:r`comps;
   out:`ds`trend!(d`ds; r`trend);
