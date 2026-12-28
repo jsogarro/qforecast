@@ -1493,12 +1493,56 @@ oc:.hts.optimal_combination[(enlist `method)!enlist `wls_struct];
 oc`name  / `optimal_combination_wls_struct
 ```
 
+### `.hts.aggregate_temporal[t;spec;opts]`
+
+Groups each series into consecutive blocks and assigns each block its last observed timestamp.
+
+- **Arguments**. `t` is a non-empty unkeyed table with symbol ids, temporal or integer times and numeric targets. A grid containing only ids and times needs no target. `spec` maps level symbols to distinct positive integer block sizes in output order. The last size is 1.
+- **Options**. `id_col`, `time_col` and `id_time_col` default to `` `id`ds`temporal_id ``. `target_cols` selects one or more columns to sum, defaulting to `y`. `exog_vars` accepts the same column-to-aggregation dictionary as `.hts.aggregate`. `aggregation_type` defaults to `` `local `` for independent counts per series. `` `global `` counts distinct times in first-seen order after sorting by id and time.
+- **Returns**. A `` `Y`S`tags `` dictionary. `Y` contains the temporal id, series id, block end, summed targets and exogenous aggregates, ordered by level, series and time. `S` contains `` `ids`bottom`idx `` with zero-based bottom positions. `tags` maps each level to its ordered temporal ids. Partial blocks remain in the output.
+- **Errors**. `invalid_arg` for invalid levels or sizes, missing columns, null inputs, nonnumeric targets, duplicate output columns or invalid options.
+
+```q
+monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+te:.hts.aggregate_temporal[monthly;`quarter`month!3 1;()!()];
+(te`Y)`y                         / 10 2 3 5f
+```
+
+### `.hts.future_frame[t;freq;h]`
+
+Builds the future grid for temporal aggregation.
+
+- **Arguments**. `t` contains symbol `id` and temporal or integer `ds`. `freq` is a positive long step, positive timespan or calendar symbol from `` `month`quarter`year ``. `h` is a positive integer.
+- **Returns**. An unkeyed `` `id`ds `` table sorted by id, with `h` timestamps after each series’ latest observation, using `.fc.step`.
+- **Errors**. `invalid_arg` for empty or invalid input, missing or null keys, incompatible frequency or invalid horizon.
+
+```q
+monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+.hts.future_frame[monthly;`month;2]`ds    / 2024.04.01 2024.05.01
+```
+
+### `.hts.cross_temporal_tags[t;tags_cs;tags_te]`
+
+Combines cross-sectional and temporal identifiers using `//`.
+
+- **Arguments**. `t` is an unkeyed table with symbol columns `id` and `temporal_id`. `tags_cs` and `tags_te` map level symbols to vectors of series and temporal ids respectively.
+- **Returns**. A `` `Y`tags `` dictionary. `Y` preserves the input rows and adds `cross_temporal_id`. Each entry of `tags` contains the Cartesian product for one level pair, with temporal ids varying fastest.
+- **Errors**. `invalid_arg` for missing, null or nonsymbol id columns, empty tags or invalid tag types.
+
+```q
+monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+te:.hts.aggregate_temporal[monthly;`quarter`month!3 1;()!()];
+cs:(enlist `store)!enlist enlist `A;
+ct:.hts.cross_temporal_tags[te`Y;cs;te`tags];
+first (ct`Y)`cross_temporal_id             / A//quarter-1
+```
+
 ### `.hts.reconcile[yhat;S;tags;reconcilers;opts]`
 
 Applies one or more reconciler specifications to every base model column in `yhat`, matching `hierarchicalforecast.core.HierarchicalReconciliation.reconcile`.
 
 - **Arguments**:
-  - `yhat`: non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null finite model column (plus optional `_lo_`/`_hi_`/`_median` interval columns, which are preserved untouched). Every series in ``S`ids`` must be present with the identical forecast timestamp grid (`h > 0`) and no duplicate `(id, ds)` rows.
+  - `yhat` is a non-empty unkeyed base-forecast table with `id_col` (default `` `id ``), `time_col` (default `` `ds ``), and at least one numeric non-null finite model column. Optional `_lo_`/`_hi_`/`_median` interval columns are preserved. Cross-sectional reconciliation requires every series in ``S`ids`` with the identical forecast timestamp grid (`h > 0`) and no duplicate `(id, ds)` rows.
   - `S`: valid summing structure `` `ids`bottom`idx `` whose bottom ``count S`bottom`` rows form the identity matrix.
   - `tags`: non-empty level-to-ids dictionary partitioning ``S`ids`` (every series id in ``S`ids`` appears in `tags`, with no unknown ids).
   - `reconcilers`: single reconciler spec dictionary or non-empty list of reconciler specs with distinct `name` values.
@@ -1508,8 +1552,8 @@ Applies one or more reconciler specifications to every base model column in `yha
     - `id_col`, `time_col`, `target_col`: custom column names (defaults `` `id`ds`y ``)
     - `intervals_method`: one of `` `normality`bootstrap`permbu`conformal ``
     - `level`: confidence levels (signals `nyi: probabilistic reconciliation intervals` when non-empty)
-    - `temporal`: boolean atom (signals `nyi: temporal reconciliation` when `1b`)
-- **Returns**: unkeyed table aligned by `(S`ids` order, `time_col` ascending) containing all original columns of `yhat` followed by one float column `<model>_<reconciler>` per reconciler and model. Every reconciled column satisfies the coherence invariant `y_tilde = S y_tilde_bottom` to `1e-9`.
+    - `temporal` defaults to `0b`. With `1b`, supply the temporal `S` and `tags` and one row for each series and temporal id. `id_time_col` defaults to `` `temporal_id ``. Each series reconciles independently. A short horizon, `fitted`, history-dependent methods and interval methods requiring history signal `invalid_arg`.
+- **Returns**. An unkeyed table in ``S`ids`` order, then ascending time for cross-sectional reconciliation or ascending series id for temporal reconciliation. Original columns precede one float column `<model>_<reconciler>` per reconciler and model. Every reconciled column satisfies `y_tilde = S y_tilde_bottom` to `1e-9`.
 - **Errors**: `invalid_arg` on invalid `yhat`/`S`/`tags`/`reconcilers`/`opts`, missing or non-numeric/null model columns, series mismatch or unequal horizons, duplicate `(id, ds)`, non-strict hierarchy for `top_down`/`middle_out`, missing `fitted` when required, zero historical totals for historical proportion rules, `middle_level` not in `tags`, non-finite reconciled forecasts, or column name collisions.
 
 ```q
@@ -1521,6 +1565,16 @@ recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportio
 rec:.hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y];
 (first rec`naive_bottom_up; first rec`naive_middle_out_Country_Region_forecast_proportions)
 / -> 120 130f
+```
+
+Temporal reconciliation of three monthly forecasts gives a quarterly total of 15.
+
+```q
+monthly:([] id:3#`A;ds:2024.01.01 2024.02.01 2024.03.01;y:2 3 5f);
+pred:.fc.forecast[enlist .fc.naive[()!()];monthly;3;(enlist `freq)!enlist `month];
+blocks:.hts.aggregate_temporal[pred;`quarter`month!3 1;(enlist `target_cols)!enlist `naive];
+tr:.hts.reconcile[blocks`Y;blocks`S;blocks`tags;.hts.bottom_up[];(enlist `temporal)!enlist 1b];
+tr`naive_bottom_up                        / 15 5 5 5f
 ```
 
 ## Lags and Lag Transforms (`.mlf`)

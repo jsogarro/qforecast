@@ -282,11 +282,11 @@
 .tst.assert_throws["reconcile rejects invalid intervals_method";
   {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `intervals_method)!enlist `bogus]}];
 
-/ level and temporal:1b signal nyi until Waves H5/H6
 .thts2u.msg_lvl:.tst._throws_msg {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `level)!enlist 80 90]};
 .tst.assert["reconcile level signals nyi"; .thts2u.msg_lvl like "nyi:*"];
-.thts2u.msg_tmp:.tst._throws_msg {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `temporal)!enlist 1b]};
-.tst.assert["reconcile temporal:1b signals nyi"; .thts2u.msg_tmp like "nyi:*"];
+.tst.assert_throws_like["hts6 temporal requires temporal_id";
+  {.hts.reconcile[.thts2u.yhat; .thts2u.S; .thts2u.tags; .thts2u.bu; (enlist `temporal)!enlist 1b]};
+  "*temporal_id*"];
 
 / ---------------------------------------------------------------------------
 / 7. Custom columns, models subset, 1-level / 1x1 hierarchies, and multi-root forest

@@ -126,6 +126,12 @@
   idx_list:value g;
   uids:klist`k;
   uds:klist`d;
+  ecols:$[0=count ex_specs; 0#`; ex_specs[;0]];
+  out:flip (ic,tc,tcols,ecols)!(uids;uds),.hts._group_values[t;idx_list;tcols;ex_specs];
+  (ic,tc) xasc out
+ };
+
+.hts._group_values:{[t;idx_list;tcols;ex_specs]
   tvals:{[t;idx_list;c]
     v:t c;
     {[v;ix] .hts._sum_vec v ix}[v] each idx_list
@@ -137,9 +143,20 @@
       v:$[es[2] in `count`sum; t es 1; `float$t es 1];
       {[fn;v;ix] fn v ix}[fn;v] each idx_list
      }[t;idx_list] each ex_specs];
-  ecols:$[0=count ex_specs; 0#`; ex_specs[;0]];
-  out:flip (ic,tc,tcols,ecols)!(uids;uds),tvals,evals;
-  (ic,tc) xasc out
+  tvals,evals
+ };
+
+.hts._target_cols:{[t;o]
+  tcols:$[`target_cols in key o;
+    .fc._norm_syms[o`target_cols; "target_cols"];
+    enlist `y];
+  .fc.validate[(0<count tcols) and (count tcols)=count distinct tcols; "target_cols must be non-empty unique symbols"];
+  .fc.validate[not any null tcols; "target_cols contains null"];
+  {[t;c]
+    .fc.validate[c in cols t; "missing target column: ",string c];
+    .fc.validate[(type t c) in 5 6 7 8 9h; "target column must be numeric: ",string c];
+   }[t] each tcols;
+  tcols
  };
 
 .hts.aggregate:{[t;spec;opts]
@@ -151,15 +168,7 @@
   .fc.validate[$[-11h=type tc; not null tc; 0b]; "time_col must be a symbol atom"];
   .fc.validate[tc in cols t; "missing time_col: ",string tc];
   .fc.validate[(type t tc) in .fc._TIME_TYPES; "time_col must be temporal or integer"];
-  tcols:$[`target_cols in key o;
-    .fc._norm_syms[o`target_cols; "target_cols"];
-    enlist `y];
-  .fc.validate[(0<count tcols) and (count tcols)=count distinct tcols; "target_cols must be non-empty unique symbols"];
-  .fc.validate[not any null tcols; "target_cols contains null"];
-  {[t;c]
-    .fc.validate[c in cols t; "missing target column: ",string c];
-    .fc.validate[(type t c) in 5 6 7 8 9h; "target column must be numeric: ",string c];
-   }[t] each tcols;
+  tcols:.hts._target_cols[t;o];
   sp:.hts._norm_spec spec;
   all_kcols:distinct raze sp;
   .hts._check_key_col[t] each all_kcols;

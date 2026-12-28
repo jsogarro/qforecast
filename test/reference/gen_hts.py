@@ -29,7 +29,13 @@ from hierarchicalforecast.methods import (
     TopDown,
     TopDownSparse,
 )
-from hierarchicalforecast.utils import aggregate, is_strictly_hierarchical
+from hierarchicalforecast.utils import (
+    aggregate,
+    aggregate_temporal,
+    get_cross_temporal_tags,
+    is_strictly_hierarchical,
+    make_future_dataframe,
+)
 from scipy.sparse import csr_matrix
 from statsforecast import StatsForecast
 from statsforecast.models import AutoETS, Naive
@@ -860,10 +866,81 @@ def gen_hts_mintrace() -> dict[str, Any]:
     return data
 
 
+def _temporal_frame(frame: pd.DataFrame) -> dict[str, Any]:
+    return _serialize_df(
+        frame.rename(columns={"unique_id": "id"}),
+        {"id", "temporal_id", "cross_temporal_id"},
+        {"ds"},
+    )
+
+
+def _temporal_case(frame: pd.DataFrame, spec: dict[str, int], **kwargs: Any) -> dict[str, Any]:
+    values, summing, tags = aggregate_temporal(df=frame, spec=spec, **kwargs)
+    return {
+        "input": _temporal_frame(frame),
+        "Y": _temporal_frame(values),
+        "S": _extract_s_struct(summing.rename(columns={"temporal_id": "unique_id"})),
+        "tags": {key: ids.tolist() for key, ids in tags.items()},
+    }
+
+
+def gen_hts_temporal() -> dict[str, Any]:
+    bottom, levels = _make_strict_3level(n_periods=60)
+    history, spatial, spatial_tags = aggregate(df=bottom, spec=levels)
+    spec = {"year": 12, "quarter": 3, "month": 1}
+    future = make_future_dataframe(df=history, freq="MS", h=12)
+    base = StatsForecast(models=[Naive(alias="naive")], freq="MS").forecast(df=history, h=12)
+    pipeline = HierarchicalReconciliation(reconcilers=[BottomUp()]).reconcile(
+        Y_hat_df=base, S_df=spatial, tags=spatial_tags
+    ).rename(columns={"naive/BottomUp": "naive_bottom_up"})
+    forecasts, summing, tags = aggregate_temporal(
+        df=pipeline, spec=spec, target_cols=["naive_bottom_up"]
+    )
+    # An independent aggregate forecast makes the projection observable.
+    forecasts["adjusted"] = forecasts["naive_bottom_up"] + np.where(
+        forecasts["temporal_id"].str.startswith("month-"), 0.0, 7.0
+    )
+    reconciled = HierarchicalReconciliation(
+        reconcilers=[BottomUp(), MinTrace(method="ols")]
+    ).reconcile(Y_hat_df=forecasts, S_df=summing, tags=tags, temporal=True)
+    reconciled.columns = [
+        name.replace("/BottomUp", "_bottom_up").replace("/MinTrace_method-ols", "_min_trace_ols")
+        for name in reconciled.columns
+    ]
+    cross, cross_tags = get_cross_temporal_tags(
+        df=reconciled, tags_cs=spatial_tags, tags_te=tags
+    )
+    monthly = history.iloc[:24].copy()
+    partial = monthly.iloc[1:15].copy()
+    partial["price"] = np.arange(len(partial), dtype=float)
+    ragged = pd.concat([monthly, history.iloc[62:79]], ignore_index=True)
+    data = {
+        "hierarchicalforecast_version": hierarchicalforecast.__version__,
+        "statsforecast_version": statsforecast.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "spec": spec,
+        "monthly": _temporal_case(monthly, spec),
+        "partial": _temporal_case(partial, spec, exog_vars={"price": ["mean", "last"]}),
+        "global": _temporal_case(ragged, spec, aggregation_type="global"),
+        "future": _temporal_case(future, spec),
+        "pipeline": _temporal_frame(pipeline),
+        "forecasts": _temporal_frame(forecasts),
+        "reconciled": _temporal_frame(reconciled),
+        "cross_ids": cross["cross_temporal_id"].tolist(),
+        "cross_tags": cross_tags,
+    }
+    with (OUT_DIR / "hts_temporal.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, allow_nan=False, indent=2)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_hts_aggregate()
     gen_hts_single()
     gen_hts_mintrace()
+    gen_hts_temporal()
 
 
 if __name__ == "__main__":
