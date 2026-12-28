@@ -89,6 +89,16 @@
   (not "constant series"~fm[`opt;`reason]) and 0<fm[`opt;`iterations]
  }; ([] ds:2021.01.01+til 12; y:1e14+0.1*0 1 0 1 0 1 0 1 0 1 0 1f)];
 
+.tfit._check["zero changepoints fold a warm-start delta into the slope"; {[t]
+  m:.prophet.model[`uncertainty_samples`n_changepoints!(0;0)];
+  a:.prophet.fit[m;t;()!()];
+  p:a`params;
+  p[`k]:p[`k]-1f;
+  p[`delta]:enlist 1f;
+  w:.prophet.fit[m;t;(enlist `init)!enlist p];
+  (w[`lp]>=a[`lp]-1e-6) and ((enlist 0f)~w[`params;`delta]) and .tst._approx_ok[w[`params;`k]; a[`params;`k]; 1e-6]
+ }; .tfit.t];
+
 / Count both entry points so a shortcut cannot hide an optimiser call behind diagnostics.
 .tfit.newton:.opt.newton;
 .tfit.lbfgs:.opt.lbfgs;

@@ -95,6 +95,8 @@
   p0:.prophet._init_par[fm; d];
   init:$[`init in ok; .prophet._check_init o`init; ()!()];
   p1:.prophet._validate_par[p0,init; ns; nk];
+  / The dummy changepoint sits at t=0, so its delta is slope; free would keep it frozen.
+  if[0=count fm`changepoints; p1[`k]+:sum p1`delta; p1[`delta]:ns#0f];
   yh:(fm`history)`y;
   / q `=` is tolerant, so a tiny range on a huge level would compare equal.
   const:not 0f<(max yh)-min yh;
