@@ -239,6 +239,26 @@ recs:(.hts.bottom_up[];
 .hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
 ```
 
+### MinTrace and OptimalCombination
+
+Load qstats before the hierarchy package. Both constructors work with strict trees and grouped series. They use forecasts from every level. With the preceding `yhat` and `r`, the two estimates of the total are about 122.86 and 123.33.
+
+```q
+mt:.hts.min_trace[(enlist `method)!enlist `ols];
+oc:.hts.optimal_combination[(enlist `method)!enlist `wls_struct];
+out:.hts.reconcile[yhat;r`S;r`tags;(mt;oc);()!()];
+first out`naive_min_trace_ols
+first out`naive_optimal_combination_wls_struct
+```
+
+Use `ols` to give all series equal weight or `wls_struct` to scale by the number of bottom members. OptimalCombination supports these two choices. MinTrace offers three more when you supply `fitted` with actuals and the matching in-sample prediction columns. The driver aligns dates and series ids before subtracting each prediction from the actual.
+
+- `wls_var` sums squared non-null residuals and divides by the full date count, then adds `2e-8`.
+- `mint_cov` uses sample covariance on each pair’s shared dates. Pairs with fewer than two observations contribute zero. A singular covariance is valid if the aggregate constraints still yield a solvable system.
+- `mint_shrink` scales off-diagonal covariances toward zero. If the reduced system is ill-conditioned, increase `mint_shr_ridge` to raise the minimum diagonal variance.
+
+At 5,000 series, one dense covariance matrix takes about 200 MB before temporary allocations. Use `wls_var` above that size to keep the weights in a vector.
+
 ## Simulation, Scale, and On-Disk Panels
 
 ### Path Simulation (`.fc.simulate`)

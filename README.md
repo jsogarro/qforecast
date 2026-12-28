@@ -9,7 +9,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.fc` | `q/load.q`, `init.q` | `.fc.validate`, `.fc.require`, `.fc.has`, `.fc.need`, `.fc.register`, `.fc.panel`, `.fc.unpanel`, `.fc.fill_gaps`, `.fc.id_time_grid`, `.fc.future_frame`, `.fc.freq_infer`, `.fc.step`, `.fc.to_ref_names`, `.fc.from_ref_names`, `.fc.evaluate`, `.fc.spec`, `.fc.naive`, `.fc.seasonal_naive`, `.fc.fit`, `.fc.predict`, `.fc.forecast`, `.fc.fitted_values`, `.fc.cv_splits`, `.fc.cross_validation`, `.fc.cv_fitted_values`, `.fc.conformal`, `.fc.log`, `.fc.diff`, `.fc.standard`, `.fc.minmax`, `.fc.robust`, `.fc.global`, `.fc.tfm_fit_transform`, `.fc.tfm_inverse`, `.fc.tfm_update`, `.fc.pipeline`, `.fc.fourier`, `.fc.trend`, `.fc.time_features`, `.fc.future_exog_to_historic`, `.fc.features`, `.fc.simulate` |
 | `.fcm` | `q/load.q`, `init.q` | `.fcm.mae`, `.fcm.mse`, `.fcm.rmse`, `.fcm.bias`, `.fcm.cfe`, `.fcm.pis`, `.fcm.spis`, `.fcm.linex`, `.fcm.mape`, `.fcm.smape`, `.fcm.nd`, `.fcm.wape`, `.fcm.mase`, `.fcm.rmae`, `.fcm.msse`, `.fcm.rmsse`, `.fcm.quantile_loss`, `.fcm.scaled_quantile_loss`, `.fcm.mqloss`, `.fcm.scaled_mqloss`, `.fcm.scaled_crps`, `.fcm.coverage`, `.fcm.calibration`, `.fcm.winkler`, `.fcm.tweedie_deviance` |
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`, `.sf.croston`, `.sf.croston_opt`, `.sf.croston_sba`, `.sf.adida`, `.sf.imapa`, `.sf.tsb` |
-| `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.reconcile` |
+| `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.min_trace`, `.hts.optimal_combination`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
 | `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad` |
 
@@ -20,7 +20,7 @@ qforecast provides two entry points that define the same global namespaces (`.fc
 - `q/load.q` loads the core modules from its own directory via `\l` on kdb+ 4.1 and PeachQ.
 - `init.q` is the KDB-X / PeachQ module entry (``use`qforecast``), exporting `.fc` and `.fcm`.
 
-Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `86b1179726d78f419f4a670bae05e3a879db701c`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
+Dependencies are declared in `qpkg.json` (currently pinning `qstats` at commit `4b7dd603ef1bc6b9751b14e5624ab0f53c066ea5`). `qpkg.json` is a repository-local manifest read by `scripts/install.sh` and `q/load.q`.
 
 ### Module path (PeachQ >= 0.94 / KDB-X)
 
@@ -32,7 +32,7 @@ export QPATH="$HOME/q/mod"
 ```
 
 ```q
-qs:use`qstats             / required for analytic prediction intervals (.dist.qnorm)
+qs:use`qstats             / analytic intervals, MinTrace and OptimalCombination
 fc:use`qforecast          / exports `fc`fcm!(.fc;.fcm) -> call fc.fc.forecast, fc.fcm.mae
 sf:use`qforecast.sf       / exports .sf directly -> call sf.rwd
 hts:use`qforecast.hts     / exports .hts directly -> call hts.reconcile
@@ -227,9 +227,10 @@ ms:(.sf.croston[()!()]; .sf.croston_opt[()!()]; .sf.croston_sba[()!()];
 
 ## Hierarchical Aggregation and Reconciliation (`.hts`)
 
-`qforecast.hts` (`hts/q/load.q` or ``use`qforecast.hts``) aggregates bottom-level series across hierarchical or grouped specifications, builds the compact child-index summing structure `S` (`` `ids`bottom`idx ``), materialises or reads dense 0/1 summing matrices, tests strict hierarchy structure, and reconciles base forecasts with single-level methods (`.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`) via `.hts.reconcile`:
+`qforecast.hts` aggregates bottom-level series into a hierarchy or grouping. Pass the summing structure `S` and level tags to `.hts.reconcile` to reconcile base forecasts. Load qstats first for MinTrace and OptimalCombination.
 
 ```q
+\l lib/qstats/src/load.q
 \l q/load.q
 \l hts/q/load.q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
@@ -244,7 +245,14 @@ yhat:([] id:(r`S)`ids; ds:7#2021.02.01; naive:120 40 90 15 25 35 45f);
 recs:(.hts.bottom_up[]; .hts.top_down[(enlist `method)!enlist `average_proportions];
   .hts.middle_out[`middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions)]);
 .hts.reconcile[yhat; r`S; r`tags; recs; (enlist `fitted)!enlist r`Y]
+mt:.hts.min_trace[(enlist `method)!enlist `ols];
+oc:.hts.optimal_combination[(enlist `method)!enlist `wls_struct];
+out:.hts.reconcile[yhat;r`S;r`tags;(mt;oc);()!()];
+first out`naive_min_trace_ols                   / 122.8571
+first out`naive_optimal_combination_wls_struct  / 123.3333
 ```
+
+MinTrace also accepts `wls_var`, `mint_cov` and `mint_shrink`. Supply actuals and each model’s in-sample predictions in `fitted` for these methods.
 
 ## Lag Transforms, Preprocessing, and Target Transforms (`.mlf`)
 
