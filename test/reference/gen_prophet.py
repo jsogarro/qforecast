@@ -12,6 +12,7 @@ import dataclasses
 import json
 import logging
 import math
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ import numpy as np
 import pandas as pd
 import prophet
 from prophet import Prophet
+from prophet.serialize import model_to_json
+from prophet.utilities import regressor_coefficients, warm_start_params
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -1654,11 +1657,47 @@ def gen_prophet_fit() -> dict[str, Any]:
     return data
 
 
+def gen_prophet_util() -> dict[str, Any]:
+    """Score a saved model across a holiday with both kinds of regressor."""
+    df, holidays = _make_holiday_730_with_features()
+    m = Prophet(holidays=holidays, n_changepoints=3, uncertainty_samples=100)
+    m.add_seasonality(name="cycle", period=30.5, fourier_order=2)
+    m.add_regressor(name="reg1", mode="additive")
+    m.add_regressor(name="reg2", mode="multiplicative")
+    m.fit(df=df.iloc[:68].copy(), seed=71)
+    saved = model_to_json(model=m)
+    warm = warm_start_params(m=m)
+    bits = {
+        key: [struct.pack(">d", x).hex() for x in np.atleast_1d(value)]
+        for key, value in warm.items()
+    }
+    minimal = json.loads(saved)
+    for key in ("history", "history_dates", "changepoints", "train_component_cols",
+                "train_holiday_names", "fit_kwargs", "component_modes", "scaling",
+                "y_min", "holidays_mode", "__prophet_version"):
+        del minimal[key]
+    m.uncertainty_samples = 0
+    future = df.iloc[68:82].drop(columns="y")
+    data = {
+        "prophet_version": prophet.__version__,
+        "model": saved,
+        "minimal": json.dumps(minimal, allow_nan=False),
+        "bits": bits,
+        "coefficients": regressor_coefficients(m=m).to_dict(orient="list"),
+        "future": _serialize_df_input(future, "date"),
+        "forecast": _serialize_df_input(m.predict(df=future), "date"),
+    }
+    with (OUT_DIR / "prophet_util.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate Prophet reference fixtures.")
     parser.add_argument(
         "--only",
-        choices=("trend", "features", "logpost", "fit"),
+        choices=("trend", "features", "logpost", "fit", "util"),
         default=None,
         help="Generate only the selected fixture file.",
     )
@@ -1671,6 +1710,8 @@ def main() -> None:
         gen_prophet_logpost()
     if args.only is None or args.only == "fit":
         gen_prophet_fit()
+    if args.only is None or args.only == "util":
+        gen_prophet_util()
 
 
 if __name__ == "__main__":

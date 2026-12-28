@@ -1,0 +1,104 @@
+-1 "\nunit: Prophet utilities and driver";
+
+.tput.check:.tpu.check;
+.tput.o:`n_changepoints`uncertainty_samples!(0;0);
+.tput.m:.prophet.model .tput.o;
+.tput.t:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f);
+.tput.fm:.prophet.fit[.tput.m;.tput.t;()!()];
+
+.tput.check["Python export of a q fit";{[t]
+  t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
+  m:.prophet.add_regressor[.tput.m;`temp;()!()];
+  fm:.prophet.fit[m;t;()!()];
+  s:.prophet.to_json fm;
+  fut:([] ds:2021.01.13 2021.01.14;temp:18 11f);
+  fc:.prophet.predict[fm;fut;()!()];
+  case:`model`bits`future`forecast!(s;.tpu.hex each fm`params;flip fut;.tpu.hex each (enlist `ds) _ flip fc);
+  -1 "PROPHET_EXPORT ",.j.j case;
+  0<count s
+ };.tput.t];
+
+.tput.check["q JSON bit-exact parameters, dates and precision";{[fm]
+  before:system "P";
+  s:.prophet.to_json fm;
+  g:.prophet.from_json s;
+  all (before~system "P"; (-8!fm`params)~(-8!g`params);
+    fm[`history_dates]~g`history_dates; 0=count g`changepoints;
+    (.prophet.predict[fm;.tput.t;()!()])~.prophet.predict[g;.tput.t;()!()])
+ };.tput.fm];
+
+.tput.check["warm start is accepted by fit";{[fm]
+  p:.prophet.warm_start_params fm;
+  w:.prophet.fit[.tput.m;.tput.t;(enlist `init)!enlist p];
+  (p~fm`params) and w[`lp]>=fm[`lp]-1e-8
+ };.tput.fm];
+
+.tput.check["timestamp and conditional regressor round trip";{[t]
+  t[`ds]:2021.01.01D03:15:00+0D02:00:00*til count t;
+  t[`active]:12#101b;
+  t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
+  m:.prophet.add_regressor[.tput.m;`temp;()!()];
+  m:.prophet.add_seasonality[m;`cycle;1f;1;(enlist `condition_name)!enlist `active];
+  fm:.prophet.fit[m;t;()!()];
+  g:.prophet.from_json .prophet.to_json fm;
+  all ((-8!fm`params)~(-8!g`params); fm[`history_dates]~g`history_dates;
+    (fm[`history]`active)~g[`history]`active;
+    (.prophet.predict[fm;t;()!()])~.prophet.predict[g;t;()!()];
+    (.prophet.regressor_coefficients fm)~.prophet.regressor_coefficients g)
+ };.tput.t];
+
+.tst.assert_throws["prophet coefficients require regressors";{.prophet.regressor_coefficients .tput.fm}];
+.tst.assert_throws["prophet warm start requires fitted model";{.prophet.warm_start_params .tput.m}];
+.tst.assert_throws["prophet JSON requires fitted model";{.prophet.to_json .tput.m}];
+.tst.assert_throws["prophet JSON requires parameters";{.prophet.from_json "{}"}];
+.tst.assert_throws["prophet JSON rejects malformed input";{.prophet.from_json "{"}];
+.tst.assert_throws["prophet spec validates options";{.prophet.spec (enlist `bogus)!enlist 1}];
+.tput.check["explicit deterministic scoring matches the default";{[fm]
+  (.prophet.predict[fm;.tput.t;()!()])~.prophet.predict[fm;.tput.t;(enlist `uncertainty_samples)!enlist 0]
+ };.tput.fm];
+
+.tput.one:{[t]
+  fm:.prophet.fit[.tput.m;t;()!()];
+  fut:.prophet.make_future[fm;2;(enlist `include_history)!enlist 0b];
+  (.prophet.predict[fm;fut;()!()])`yhat
+ };
+
+.tput.check["50 threaded series match individual predictions exactly";{[t]
+  spec:.prophet.spec .tput.o;
+  ids:asc `$("series",/:string til 50);
+  ts:{[t;i] ([] id:(count t)#i; ds:t`ds; y:t[`y]+0.2*"J"$6_string i)}[t] each ids;
+  a:.fc.forecast[spec;raze ts;2;(enlist `threads)!enlist 1b];
+  e:raze .tput.one each ts;
+  all (a[`id]~raze 2#/:ids; a[`ds]~100#2021.01.13 2021.01.14;
+    (-8!a`prophet)~(-8!e); `.prophet.spec in key .fc._registry)
+ };.tput.t];
+
+.tput.check["driver alias, fitted values and refit cross-validation";{[t]
+  spec:.prophet.spec .tput.o,(enlist `alias)!enlist `custom;
+  t[`id]:12#`a;
+  a:.fc.forecast[spec;t;2;(enlist `fitted)!enlist 1b];
+  cv:.fc.cross_validation[spec;t;`h`n_windows`step_size!(2;2;2)];
+  fm:.prophet.fit[.tput.m;t;()!()];
+  all ((a[`forecast]`custom)~.tput.one t;
+    (a[`fitted]`custom)~(.prophet.predict[fm;t;()!()])`yhat;
+    cv[`custom]~raze .tput.one each (8#t;10#t))
+ };.tput.t];
+
+.tput.check["driver uses aligned future regressors";{[t]
+  t[`id]:12#`a;
+  t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
+  fut:([] id:2#`a;ds:2021.01.13 2021.01.14;temp:18 11f);
+  m:.prophet.add_regressor[.tput.m;`temp;()!()];
+  spec:.prophet.spec (enlist `model)!enlist m;
+  a:.fc.forecast[spec;t;2;(enlist `X)!enlist reverse fut];
+  fm:.prophet.fit[m;t;()!()];
+  (spec[`needs]~enlist `temp) and a[`prophet]~(.prophet.predict[fm;fut;()!()])`yhat
+ };.tput.t];
+
+.tput.check["driver forwards the first fit without refitting";{[t]
+  t[`id]:12#`a;
+  spec:.prophet.spec .tput.o;
+  cv:.fc.cross_validation[spec;t;`h`n_windows`step_size`refit!(2;2;2;0b)];
+  fm:.prophet.fit[.tput.m;8#t;()!()];
+  cv[`prophet]~(.prophet.predict[fm;8_t;()!()])`yhat
+ };.tput.t];
