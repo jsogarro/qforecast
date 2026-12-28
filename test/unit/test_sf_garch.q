@@ -27,6 +27,8 @@
 .tst.assert_throws["GARCH rejects p=0";{.sf.garch[`p`q!0 1]}];
 .tst.assert_throws["GARCH rejects negative q";{.sf.garch[`p`q!1 -1]}];
 .tst.assert_throws["GARCH rejects fractional q";{.sf.garch[`p`q!(1;1.5)]}];
+.tst.assert_throws["ARCH rejects infinite p";{.sf.arch[(enlist `p)!enlist 0W]}];
+.tst.assert_throws["GARCH rejects infinite q";{.sf.garch[`p`q!1 0Wi]}];
 .tst.assert_throws["ARCH rejects q";{.sf.arch[`p`q!1 1]}];
 .tst.assert_throws_like["GARCH n below p+q+2";{
   .tsg.fit .sf.garch[`p`q!4 2]
@@ -39,6 +41,12 @@
   m[`predict][.tsg.fit m;2;()!();()]
  };"invalid_arg: forecast draws must have length h"];
 .tst.assert_throws["GARCH rejects incomplete draws";{.tsg.garch (enlist `fitted)!enlist 6#0f}];
+.tst.assert_throws["GARCH rejects duplicate draw keys";{
+  .tsg.garch `fitted`forecast`forecast!(6#0f;2#0f;2#1f)
+ }];
+.tst.assert_throws["GARCH rejects infinite integer innovations";{
+  .tsg.garch `fitted`forecast!(6#0f;1 0W)
+ }];
 .tst.assert_throws["GARCH rejects null innovations";{
   .tsg.fit .tsg.garch `fitted`forecast!(6#0n;2#0f)
  }];
