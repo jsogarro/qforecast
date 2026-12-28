@@ -27,8 +27,17 @@
 .th6.ex:(enlist `price)!enlist `mean`last;
 .th6.check["incomplete first period and exogenous values";
   .th6.aggregation[`partial;(enlist `exog_vars)!enlist .th6.ex;]];
-.th6.check["global ragged series";
-  .th6.aggregation[`global;(enlist `aggregation_type)!enlist `global;]];
+.th6.global:(enlist `aggregation_type)!enlist `global;
+.th6.grid_error:"invalid_arg: put all series on a common date grid or use local aggregation";
+.tst.assert_throws_like["hts6 global rejects ragged series";{
+  t:.th6.frame .th6.ref[`global;`input];
+  .hts.aggregate_temporal[reverse t;.th6.spec;.th6.global]
+ };.th6.grid_error];
+.tst.assert_throws_like["hts6 global rejects equal counts on different dates";{
+  t:([] id:`a`a`b`b;ds:1 2 1 3;y:1 2 3 4f);
+  .hts.aggregate_temporal[t;`pair`step!2 1;.th6.global]
+ };.th6.grid_error];
+.th6.check["global common grid";.th6.aggregation[`future;.th6.global;]];
 .th6.check["future grid without targets";.th6.aggregation[`future;()!();]];
 
 .th6.strict:first .thts.ref`cases;

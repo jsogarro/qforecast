@@ -2,6 +2,66 @@
 
 Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261210`).
 
+## Quick start
+
+Use Git and either kdb+ 4.1 or PeachQ. Run these commands in a directory where you want both repositories. Here `q` is the executable for your engine.
+
+```bash
+git clone https://github.com/jsogarro/qforecast.git
+git clone https://github.com/jsogarro/qstats.git
+git -C qstats switch --detach ae92a6c431d9659e579ecf6ed3643fe5c7055f67
+export QPATH="$PWD"
+export QSTATS_LIB="$PWD/qstats/src/load.q"
+cd qforecast
+q -q
+```
+
+Choose one loading method. On **kdb+ 4.1 or PeachQ**, load the scripts from the qforecast directory.
+
+```q
+\l ../qstats/src/load.q
+\l q/load.q
+\l sf/q/load.q
+\l hts/q/load.q
+```
+
+On **PeachQ**, you can instead load the modules from the parent directory on `QPATH`. Both methods define the same global namespaces.
+
+```q
+qs:use`qstats
+fc:use`qforecast
+sf:use`qforecast.sf
+hts:use`qforecast.hts
+```
+
+### Forecast sales and reconcile the shop total
+
+The table records sales of two items over two days. Aggregate by shop and item, then use the StatsForecast naive model to repeat the last observation for day 3.
+
+```q
+sales:([] shop:4#`A; item:`tea`coffee`tea`coffee; ds:1 1 2 2; y:3 6 4 8f);
+tree:.hts.aggregate[sales;(enlist `shop;`shop`item);()!()];
+base:.fc.forecast[enlist .sf.naive[()!()];tree`Y;1;()!()];
+base
+```
+
+Coffee sells 8 units and tea sells 4, for a shop forecast of 12. Suppose a separate estimate puts shop sales at 15. Bottom-up reconciliation keeps the item forecasts and replaces the shop estimate with their sum. Compare `naive` and `naive_bottom_up` in the result.
+
+```q
+adjusted:update naive:15f from base where id=`A;
+result:.hts.reconcile[adjusted;tree`S;tree`tags;.hts.bottom_up[];()!()];
+result
+```
+
+Exit q with `\\` and run the tests and examples in the same shell.
+
+```bash
+q test/run_all.q -q
+q examples/run_examples.q -q
+```
+
+See [Testing](#testing) for the packaging checks.
+
 ## Namespaces
 
 | Namespace | Entry | Surface |
@@ -11,7 +71,7 @@ Native q time-series forecasting library for kdb+ 4.1 and PeachQ (`>= 0.94.20261
 | `.sf` | `sf/q/load.q`, `sf/init.q` | `.sf.naive`, `.sf.seasonal_naive`, `.sf.rwd`, `.sf.historic_average`, `.sf.window_average`, `.sf.seasonal_window_average`, `.sf.constant`, `.sf.zero`, `.sf.nan`, `.sf.ses`, `.sf.ses_opt`, `.sf.seasonal_es`, `.sf.seasonal_es_opt`, `.sf.croston`, `.sf.croston_opt`, `.sf.croston_sba`, `.sf.adida`, `.sf.imapa`, `.sf.tsb`, `.sf.garch`, `.sf.arch` |
 | `.hts` | `hts/q/load.q`, `hts/init.q` | `.hts.aggregate`, `.hts.aggregate_temporal`, `.hts.future_frame`, `.hts.cross_temporal_tags`, `.hts.smatrix`, `.hts.from_dense`, `.hts.is_strictly_hierarchical`, `.hts.bottom_up`, `.hts.top_down`, `.hts.middle_out`, `.hts.min_trace`, `.hts.optimal_combination`, `.hts.reconcile` |
 | `.mlf` | `mlf/q/load.q`, `mlf/init.q` | `.mlf.lag`, `.mlf.rolling_mean`, `.mlf.rolling_std`, `.mlf.rolling_min`, `.mlf.rolling_max`, `.mlf.rolling_quantile`, `.mlf.seasonal_rolling_mean`, `.mlf.seasonal_rolling_std`, `.mlf.seasonal_rolling_min`, `.mlf.seasonal_rolling_max`, `.mlf.seasonal_rolling_quantile`, `.mlf.expanding_mean`, `.mlf.expanding_std`, `.mlf.expanding_min`, `.mlf.expanding_max`, `.mlf.expanding_quantile`, `.mlf.ewm`, `.mlf.offset`, `.mlf.combine`, `.mlf.lookup_lag`, `.mlf.feature_name`, `.mlf.differences`, `.mlf.local_standard`, `.mlf.local_minmax`, `.mlf.local_robust`, `.mlf.global_transform`, `.mlf.forecaster`, `.mlf.preprocess` |
-| `.prophet` | `prophet/q/load.q`, `prophet/init.q` | `.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad` |
+| `.prophet` **(preview)** | `prophet/q/load.q`, `prophet/init.q` | Model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. No model fitting or prediction. |
 
 ## Installation
 
@@ -42,15 +102,15 @@ p:use`qforecast.prophet   / exports .prophet directly -> call p.model
 
 ### Plain `\l` (kdb+ 4.1 and PeachQ)
 
-Vendor the repository (for example as a git submodule) alongside `qstats`:
+From the qforecast checkout with qstats alongside it, load all packages with these commands.
 
 ```q
-\l lib/qstats/src/load.q
-\l lib/qforecast/q/load.q
-\l lib/qforecast/sf/q/load.q
-\l lib/qforecast/hts/q/load.q
-\l lib/qforecast/mlf/q/load.q
-\l lib/qforecast/prophet/q/load.q
+\l ../qstats/src/load.q
+\l q/load.q
+\l sf/q/load.q
+\l hts/q/load.q
+\l mlf/q/load.q
+\l prophet/q/load.q
 ```
 
 Set `QSTATS_QUIET=1` in the environment to suppress the `qstats` load banner when loading via `src/load.q`.
@@ -201,7 +261,7 @@ Default path selection: `naive` and `seasonal_naive` default to `panel_fit` / `p
 - Simple exponential smoothing built on native `ema` with in-sample fitted values and conformal-only intervals: `.sf.ses`, `.sf.ses_opt` (golden-section SSE optimisation on `(0.01, 0.99)`), `.sf.seasonal_es`, `.sf.seasonal_es_opt`.
 
 ```q
-\l lib/qstats/src/load.q
+\l ../qstats/src/load.q
 \l q/load.q
 \l sf/q/load.q
 t:([] id:12#`s0; ds:2020.01.01+til 12; y:10f+(1.5*til 12)+sin til 12);
@@ -244,7 +304,7 @@ The driver returns a column of simulated returns for each model. For conditional
 `qforecast.hts` aggregates bottom-level series into a hierarchy or grouping. Pass the summing structure `S` and level tags to `.hts.reconcile` to reconcile base forecasts. Load qstats first for MinTrace and OptimalCombination.
 
 ```q
-\l lib/qstats/src/load.q
+\l ../qstats/src/load.q
 \l q/load.q
 \l hts/q/load.q
 t:([] Country:`US`US`US`US; Region:`East`East`West`West; City:`BOS`NYC`LAX`SFO; ds:4#2021.01.01; y:10 20 30 40f);
@@ -310,7 +370,9 @@ fc:.mlf.forecaster[(); `freq`lags`date_features`target_transforms!(1D00:00:00; e
 .mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)]
 ```
 
-## Prophet Trend, Features, and Log Posterior (`.prophet`)
+## Prophet Trend, Features, and Log Posterior (`.prophet`, preview)
+
+The package does not fit models or predict observations. `.prophet.predict_trend` evaluates only the trend with supplied parameters.
 
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) implements Prophet's model specification, scaling, changepoint selection, trend evaluation, seasonality/holiday/regressor feature construction, and Stan log posterior with analytic gradient (`.prophet.model`, `.prophet.piecewise_linear`, `.prophet.piecewise_logistic`, `.prophet.flat_trend`, `.prophet.predict_trend`, `.prophet.fourier_series`, `.prophet.add_seasonality`, `.prophet.add_regressor`, `.prophet.logpost`, `.prophet.logpost_grad`):
 

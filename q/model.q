@@ -800,6 +800,10 @@
       m};
     fit_ms:strip_pi each ms_in;
     if[has_fb_in; fit_o[`fallback]:strip_pi fb_in]];
+  if[not want_f;
+    fit_ms:{[m]
+      if[`fc_forecast_fit in key m`opts; m[`fit]:m[`opts;`fc_forecast_fit]];
+      m} each fit_ms];
   pred_o:(`id_col`time_col`target_col`freq`id_range`ids`fallback`intervals`fitted) _ o;
   fs:.fc.fit[fit_ms;t;fit_o];
   if[not want_f; :.fc.predict[fs;h;pred_o]];

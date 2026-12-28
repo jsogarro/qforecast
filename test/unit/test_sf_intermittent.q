@@ -55,6 +55,24 @@
   .tst._approx_ok[r`parts;2#0.9476208;1e-10]
  };0 4 0 0 8 0 0f];
 
+.tsi.check["aggregate models propagate missing demand";{
+  r:.fc.forecast[(.sf.adida[()!()];.sf.imapa[()!()]);.tsi.table x;1;(enlist `fitted)!enlist 1b];
+  all {[r;m] (0n 1 0n~r[`fitted;m]) and (enlist 0n)~r[`forecast;m]}[r] each `adida`imapa
+ };1 0n 2f];
+.tsi.check["ADIDA ignores a missing value only in the dropped remainder";{
+  r:.fc.forecast[(.sf.adida[()!()];.sf.imapa[()!()]);.tsi.table x;1;()!()];
+  (all null r`imapa) and .tst._approx_ok[r`adida;enlist 0.5;1e-9]
+ };0n 0 0 5 0f];
+
+.tsi.saved_level:.sf._chunk_level;
+.tsi.calls:0;
+.sf._chunk_level:{[y;k] .tsi.calls+:1;.tsi.saved_level[y;k]};
+.tsi.check["IMAPA point forecast computes only the final aggregation levels";{
+  r:.fc.forecast[enlist .sf.imapa[()!()];.tsi.table x;1;()!()];
+  (not null first r`imapa) and 4=.tsi.calls
+ };0 0 0 8 0 0 0f];
+.sf._chunk_level:.tsi.saved_level;
+
 .tsi.bad_tsb:{[opts]
   msg:@[{.sf.tsb x;""};opts;{x}];
   $[msg like "invalid_arg:*";1b;msg]

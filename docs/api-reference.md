@@ -6,7 +6,7 @@ This reference documents all six namespaces in qforecast:
 - `.sf`: statsforecast-compatible baseline models (`sf/q/load.q` or ``sf:use`qforecast.sf``, exporting `.sf` directly as `sf.*`)
 - `.hts`: hierarchical aggregation and reconciliation (`hts/q/load.q` or ``hts:use`qforecast.hts``, exporting `.hts` directly as `hts.*`)
 - `.mlf`: lags, lag transforms, preprocessing, and fixed target transforms (`mlf/q/load.q` or ``mlf:use`qforecast.mlf``, exporting `.mlf` directly as `mlf.*`)
-- `.prophet`: Prophet model specification, scaling, changepoints, and trend curves (`prophet/q/load.q` or ``p:use`qforecast.prophet``, exporting `.prophet` directly as `p.*`)
+- `.prophet` (preview) provides Prophet model components (`prophet/q/load.q` or ``p:use`qforecast.prophet``, exporting `.prophet` directly as `p.*`).
 
 Every trailing `opts` parameter signals `invalid_arg` on unknown keys and accepts `()!()` unless specific keys are documented as required (such as `season_length`, `window_size`, `constant`, `method`, or `middle_level`).
 
@@ -1538,8 +1538,9 @@ oc`name  / `optimal_combination_wls_struct
 Groups each series into consecutive blocks and assigns each block its last observed timestamp.
 
 - **Arguments**. `t` is a non-empty unkeyed table with symbol ids, temporal or integer times and numeric targets. A grid containing only ids and times needs no target. `spec` maps level symbols to distinct positive integer block sizes in output order. The last size is 1.
-- **Options**. `id_col`, `time_col` and `id_time_col` default to `` `id`ds`temporal_id ``. `target_cols` selects one or more columns to sum, defaulting to `y`. `exog_vars` accepts the same column-to-aggregation dictionary as `.hts.aggregate`. `aggregation_type` defaults to `` `local `` for independent counts per series. `` `global `` counts distinct times in first-seen order after sorting by id and time.
+- **Options**. `id_col`, `time_col` and `id_time_col` default to `` `id`ds`temporal_id ``. `target_cols` selects one or more columns to sum, defaulting to `y`. `exog_vars` accepts the same column-to-aggregation dictionary as `.hts.aggregate`. `aggregation_type` defaults to `` `local `` for independent counts per series. `` `global `` counts distinct times on a common date grid.
 - **Returns**. A `` `Y`S`tags `` dictionary. `Y` contains the temporal id, series id, block end, summed targets and exogenous aggregates, ordered by level, series and time. `S` contains `` `ids`bottom`idx `` with zero-based bottom positions. `tags` maps each level to its ordered temporal ids. Partial blocks remain in the output.
+- **Global grids**. After sorting, every series must have identical timestamps. Different grids can make the totals computed with `S` disagree with `Y`. The function then signals `invalid_arg: put all series on a common date grid or use local aggregation`.
 - **Errors**. `invalid_arg` for invalid levels or sizes, missing columns, null inputs, nonnumeric targets, duplicate output columns or invalid options.
 
 ```q
@@ -2023,7 +2024,9 @@ pp:.mlf.preprocess[fc; t; `static_features`dropna!(enlist `st; 1b)];
 / -> (`id`ds`y`st`lag1`rolling_mean_lag1_window_size2`dayofweek`daysinmonth; 4 5f; 3 4f)
 ```
 
-## Prophet Trend, Scaling, and Changepoints (`.prophet`)
+## Prophet (`.prophet`, preview)
+
+The package supports model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. It does not fit models or predict observations. `.prophet.predict_trend` evaluates only the trend with supplied parameters.
 
 All functions below live in the `.prophet` namespace loaded by `prophet/q/load.q` (after `q/load.q`) or ``use`qforecast.prophet``. When building logistic input tables with a `floor` column, use `` flip `ds`y`cap`floor!(...) `` or functional update `` ![t; (); 0b; (enlist `floor)!enlist ...] `` because `floor` is a q keyword.
 

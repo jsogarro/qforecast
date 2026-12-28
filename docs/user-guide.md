@@ -281,6 +281,8 @@ At 5,000 series, one dense covariance matrix takes about 200 MB before temporary
 
 For monthly data, `` `year`quarter`month!12 3 1 `` groups the first twelve observations into a year and each consecutive three into a quarter. A series starting in February has a first quarter ending in April. The last block keeps any remaining observations. For calendar quarters, start with a January, April, July or October observation and fill gaps before aggregating.
 
+Global aggregation requires every series to cover the same dates. With different dates, the summing structure can assign observations to the wrong blocks and produce totals that disagree with the aggregated table. In that case, `.hts.aggregate_temporal` signals `invalid_arg: put all series on a common date grid or use local aggregation`. Use `local` to count periods independently for each series.
+
 Use ``.hts.future_frame[t;`month;12]`` to build the next twelve dates for each series. Passing this two-column grid to `.hts.aggregate_temporal` gives the period labels, end dates, summing structure and tags for joining forecasts made independently at each frequency.
 
 To reconcile across stores and time, first reconcile the monthly forecasts with the store hierarchy. Pass the resulting model column in `target_cols` to build the temporal hierarchy. Supply its `S` and `tags` to `.hts.reconcile` with `temporal` set to `1b`. Bottom-Up sums the reconciled monthly values, so store totals remain coherent at each frequency.
@@ -406,7 +408,9 @@ tr:([] id:`a`a`a`b`b`b; ds:-2 -1 0 -2 -1 0; y:6 8 9 15 18 19f);
 .fc.evaluate[t; (`mae; `name`seasonality!(`mase; 1); `coverage; `winkler); `train`level`agg!(tr; 80; `mean)]
 ```
 
-## Prophet Trend, Scaling, and Changepoints
+## Prophet (preview)
+
+`.prophet` supports model specification, trend evaluation, seasonality, holiday and regressor features, and the log posterior with its analytic gradient. It does not fit models or predict observations. Use `.prophet.predict_trend` to evaluate only the trend from supplied parameters.
 
 `qforecast.prophet` (`prophet/q/load.q` or ``use`qforecast.prophet``) mirrors `prophet` 1.6.0's data preparation, changepoint placement, and growth curves:
 

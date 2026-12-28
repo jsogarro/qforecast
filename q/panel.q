@@ -284,6 +284,13 @@
   .fc._unenum_id[mt; ic]
  };
 
+/ A plain float cast turns integer infinities into finite observations.
+.fc._float_values:{[v]
+  if[8h<=type v; :`float$v];
+  ix:where abs[v] in (0Wh;0Wi;0W);
+  @[`float$v;ix;:;0w*signum v ix]
+ };
+
 .fc.panel:{[t;opts]
   o:.fc._opts[opts;`id_col`time_col`target_col`freq`id_range`ids];
   ic:$[`id_col in key o; o`id_col; `id];
@@ -293,7 +300,7 @@
   .fc._check_table[mt;ic;tc];
   .fc.validate[(-11h=type yc) and yc in cols mt; "missing target_col: ",string yc];
   .fc.validate[(type mt yc) in 5 6 7 8 9h; "target column must be numeric"];
-  ids:mt ic; ds:mt tc; yv:`float$mt yc;
+  ids:mt ic; ds:mt tc; yv:.fc._float_values mt yc;
   .fc._check_no_dups[ids;ds];
   freq:$[`freq in key o; o`freq; .fc.freq_infer ds];
   .fc._check_time_compat[type ds;freq];

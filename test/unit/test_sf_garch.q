@@ -19,6 +19,10 @@
 .tsg.check["registry";{
   all {[nm] .fc._registry[nm;`available] and (enlist `.opt.lbfgs)~.fc._registry[nm;`needs]} each x
  };`.sf.garch`.sf.arch];
+.tsg.check["manifest requires qstats";{
+  manifest:.j.k raze read0 x;
+  "qstats" in manifest[`packages;`qforecast.sf;`requires]
+ };`:qpkg.json];
 .tsg.check["conformal and alias";{
   m:.sf.garch[`alias`prediction_intervals!(`returns;.fc.conformal x)];
   (`returns~m`alias) and `conformal~m`intervals
@@ -27,9 +31,24 @@
 .tst.assert_throws["GARCH rejects p=0";{.sf.garch[`p`q!0 1]}];
 .tst.assert_throws["GARCH rejects negative q";{.sf.garch[`p`q!1 -1]}];
 .tst.assert_throws["GARCH rejects fractional q";{.sf.garch[`p`q!(1;1.5)]}];
+.tst.assert_throws["ARCH rejects infinite p";{.sf.arch[(enlist `p)!enlist 0W]}];
+.tst.assert_throws["GARCH rejects infinite q";{.sf.garch[`p`q!1 0Wi]}];
 .tst.assert_throws["ARCH rejects q";{.sf.arch[`p`q!1 1]}];
+.tst.assert_throws_like["ARCH rejects infinite integer returns";{
+  m:.sf.arch[()!()];
+  m[`fit][(enlist `y)!enlist 1 2 3 0W;m`opts]
+ };"invalid_arg: returns must be finite"];
+.tst.assert_throws_like["ARCH driver rejects infinite returns";{
+  t:([] id:4#`a;ds:1 2 3 4;y:1 2 3 0W);
+  .fc.forecast[enlist .sf.arch[()!()];t;1;()!()]
+ };"invalid_arg: returns must be finite"];
 .tst.assert_throws_like["GARCH n below p+q+2";{
   .tsg.fit .sf.garch[`p`q!4 2]
+ };"invalid_arg: need at least p+q+2 observations"];
+/ The null stops a broken length guard before it tries to allocate coefficients.
+.tst.assert_throws_like["ARCH oversized order fails the length guard";{
+  m:.sf.arch[(enlist `p)!enlist 9223372036854775806];
+  m[`fit][(enlist `y)!enlist 1 2 3 0n;m`opts]
  };"invalid_arg: need at least p+q+2 observations"];
 .tst.assert_throws_like["GARCH wrong fitted draws";{
   .tsg.fit .tsg.garch `fitted`forecast!(5#0f;2#0f)
@@ -39,6 +58,12 @@
   m[`predict][.tsg.fit m;2;()!();()]
  };"invalid_arg: forecast draws must have length h"];
 .tst.assert_throws["GARCH rejects incomplete draws";{.tsg.garch (enlist `fitted)!enlist 6#0f}];
+.tst.assert_throws["GARCH rejects duplicate draw keys";{
+  .tsg.garch `fitted`forecast`forecast!(6#0f;2#0f;2#1f)
+ }];
+.tst.assert_throws["GARCH rejects infinite integer innovations";{
+  .tsg.garch `fitted`forecast!(6#0f;1 0W)
+ }];
 .tst.assert_throws["GARCH rejects null innovations";{
   .tsg.fit .tsg.garch `fitted`forecast!(6#0n;2#0f)
  }];

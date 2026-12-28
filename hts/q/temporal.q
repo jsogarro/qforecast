@@ -10,7 +10,7 @@
     "temporal levels must be non-empty symbols"];
   .fc.validate[(count levels)=count distinct levels;"temporal levels must be unique"];
   .fc.validate[(type sizes) in 5 6 7h;"temporal factors must be integers"];
-  .fc.validate[all sizes>0;"temporal factors must be positive"];
+  .fc.validate[all (sizes>0) and not sizes in (0Wh;0Wi;0W);"temporal factors must be positive and finite"];
   .fc.validate[(count sizes)=count distinct sizes;"temporal factors must be unique"];
   .fc.validate[1=last sizes;"last temporal factor must be 1"];
  };
@@ -44,11 +44,14 @@
   .fc.validate[(count names)=count distinct names;"duplicate temporal output columns"];
   .hts._check_no_nulls[t;cols t;targets,$[count ex;ex[;1];0#`]];
   t:(ic,tc) xasc t;
+  if[mode~`global;
+    grids:value (t tc) group t ic;
+    .fc.validate[all (first grids)~/:grids;"put all series on a common date grid or use local aggregation"]];
   pos:$[mode~`global;(distinct t tc)?t tc;raze til each count each value group t ic];
   frames:.hts._temporal_level[t;names;targets;ex;pos;;]'[key spec;value spec];
   tags:(key spec)!{[pc;f] distinct f pc}[pc] each frames;
-  / Dense reference columns follow the last occurrence of each bottom position.
-  bottom:pos asc last each value group pos;
+  / The global reference orders dense columns by the last occurrence of each position.
+  bottom:$[mode~`global;pos asc last each value group pos;distinct pos];
   parents:raze {[bottom;size]
     g:group bottom div size;
     g asc key g
@@ -94,7 +97,7 @@
   aligned:t ord;
   .fc.validate[(aligned[pc]~raze h#/:rows) and aligned[ic]~(count t)#ids;
     "expected one row per series and temporal id"];
-  horizon:max count each distinct each (t tc) group t ic;
+  horizon:min count each distinct each (t tc) group t ic;
   .fc.validate[horizon>=max count each s`idx;"forecast horizon shorter than largest temporal block"];
   `tbl`h!(aligned;h)
  };

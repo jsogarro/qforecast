@@ -65,10 +65,13 @@
   `model`params`n`fitted`resid`sigma`draws!(o`model;par;n;fv;r;.sf._sigma[r;1];o`draws)
  };
 
+.sf._garch_finite:{[v] not any (null v) or abs[v] in (0Wh;0Wi;0W;0We;0w)};
+
 .sf._garch_fit:{[ctx;o]
-  y:`float$ctx`y; p:o`p; q:o`q;
-  .fc.validate[count[y]>=p+q+2;"need at least p+q+2 observations"];
-  .fc.validate[all (not null y) and 0w>abs y;"returns must be finite"];
+  y:ctx`y; p:o`p; q:o`q;
+  .fc.validate[p<=((count y)-2)-q;"need at least p+q+2 observations"];
+  .fc.validate[.sf._garch_finite y;"returns must be finite"];
+  y:`float$y;
   opts:`bounds`factr`pgtol!(1e-8 0w;100f;1e-7);
   fit:.opt.lbfgs[.sf._garch_objective[y;p;q;];(::);(1+p+q)#0.1;opts];
   .sf._garch_state[y;o;.sf._garch_project fit`x]
@@ -85,20 +88,20 @@
   allowed:`p`alias`draws`prediction_intervals;
   if[nm~`garch; allowed,:`q];
   o:.fc._opts[opts;allowed];
-  p:$[`p in key o;.fc._pos_int[o`p;"p"];1];
+  p:$[`p in key o;o`p;1];
   q:$[nm~`arch;0;`q in key o;o`q;1];
-  .fc.validate[$[type[q] in -6 -7h;q>=0;0b];"q must be a non-negative integer"];
+  .fc.validate[$[type[p] in -6 -7h;(p>0) and not p in (0Wi;0W);0b];"p must be a positive integer"];
+  .fc.validate[$[type[q] in -6 -7h;(q>=0) and not q in (0Wi;0W);0b];"q must be a non-negative integer"];
   d:(::);
   if[`draws in key o;
     d:.fc._opts[o`draws;`fitted`forecast];
-    .fc.validate[all `fitted`forecast in key d;"draws requires fitted and forecast"];
+    .fc.validate[(2=count d) and all `fitted`forecast in key d;"draws requires fitted and forecast"];
     d:{[v]
       .fc.validate[type[v] in 5 6 7 8 9h;"draws must be numeric vectors"];
-      v:`float$v;
-      .fc.validate[all (not null v) and 0w>abs v;"draws must be finite"];
-      v
+      .fc.validate[.sf._garch_finite v;"draws must be finite"];
+      `float$v
      } each d];
-  mo:`model`p`q`draws!(nm;p;`long$q;d);
+  mo:`model`p`q`draws!(nm;`long$p;`long$q;d);
   pi:.fc._with_model_pi[mo;o;`analytic];
   al:$[`alias in key o;o`alias;nm];
   .fc.spec[nm;.sf._garch_fit;.sf._garch_predict;pi,`alias`fitted!(al;.fc._naive_fitted)]
