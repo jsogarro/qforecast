@@ -1307,6 +1307,17 @@ _LOGPOST_MODEL_OPT_KEYS = (
 )
 
 
+def _map_params(model: Prophet) -> dict[str, Any]:
+    params = {}
+    for key in ("k", "m", "delta", "sigma_obs", "beta"):
+        values = np.asarray(model.params[key])
+        if key in ("delta", "beta"):
+            params[key] = [_fmt_float(x) for x in values.ravel()]
+        else:
+            params[key] = _fmt_float(values.item())
+    return params
+
+
 def _run_logpost_case(
     csm: cmdstanpy.CmdStanModel,
     spec: dict[str, Any],
@@ -1348,13 +1359,7 @@ def _run_logpost_case(
     for rp in added_r:
         m_fit.add_regressor(**rp)
     m_fit.fit(df=df.copy())
-    fit_par = {
-        "k": _fmt_float(np.asarray(m_fit.params["k"], dtype=np.float64).reshape(-1)[0]),
-        "m": _fmt_float(np.asarray(m_fit.params["m"], dtype=np.float64).reshape(-1)[0]),
-        "delta": [_fmt_float(x) for x in np.asarray(m_fit.params["delta"], dtype=np.float64).reshape(-1).tolist()],
-        "sigma_obs": _fmt_float(np.asarray(m_fit.params["sigma_obs"], dtype=np.float64).reshape(-1)[0]),
-        "beta": [_fmt_float(x) for x in np.asarray(m_fit.params["beta"], dtype=np.float64).reshape(-1).tolist()],
-    }
+    fit_par = _map_params(m_fit)
 
     n_cp = int(dat["S"])
     n_reg = int(dat["K"])
@@ -1552,11 +1557,108 @@ def gen_prophet_logpost() -> dict[str, Any]:
     return data
 
 
+def _fit_case(
+    csm: cmdstanpy.CmdStanModel,
+    series: tuple[str, pd.DataFrame, str, int],
+    config: str,
+) -> dict[str, Any]:
+    name, df, freq, horizon = series
+    kind = "timestamp" if freq == "h" else "date"
+    train = df[["ds", "y"]].copy()
+    context = pd.DataFrame(index=range(len(train) + horizon))
+    opts = {}
+    regressors = []
+    holidays = None
+    if config == "multiplicative":
+        opts["seasonality_mode"] = "multiplicative"
+    elif config == "logistic":
+        opts["growth"] = "logistic"
+        if name == "logistic_500":
+            _, capacity = _make_logistic_500()
+            context = capacity[["cap", "floor"]].copy()
+        else:
+            context["cap"] = 1.5 * train["y"].max()
+            context["floor"] = 0.0
+    elif config == "holidays":
+        opts["holidays_mode"] = "multiplicative"
+        holiday_data, holidays = _make_holiday_730_with_features()
+        if name != "holiday_730":
+            rows = np.linspace(2, len(train) - 3, len(holidays), dtype=int)
+            holidays["ds"] = train["ds"].iloc[rows].dt.normalize().to_numpy()
+        for col, scale, mode in (("reg1", 2.5, "additive"), ("reg2", 6.0, "multiplicative")):
+            context[col] = np.resize(holiday_data[col].to_numpy(), len(context))
+            regressors.append({"name": col, "prior_scale": scale, "standardize": "auto", "mode": mode})
+    train = train.join(context)
+
+    def model() -> Prophet:
+        m = Prophet(**opts, holidays=holidays, uncertainty_samples=0)
+        for reg in regressors:
+            m.add_regressor(**reg)
+        return m
+
+    data = _to_stan_json(dataclasses.asdict(model().preprocess(df=train.copy())))
+    fitted = model().fit(df=train.copy())
+    params = _map_params(fitted)
+    lp, _ = _eval_stan_log_prob(csm=csm, par=params, dat_json=data, jacobian=False, sig_figs=17)
+    future = fitted.make_future_dataframe(periods=horizon, freq=freq, include_history=True)
+    future = future.join(context)
+    forecast = fitted.predict(df=future)
+    return {
+        "name": f"{name}_{config}",
+        "ds_kind": kind,
+        "freq": freq,
+        "periods": horizon,
+        "model_opts": opts,
+        "holidays": _serialize_holidays(holidays, kind),
+        "added_regressors": regressors,
+        "input": _serialize_df_input(train, kind),
+        "params": params,
+        "lp__": lp,
+        "y_scale": _fmt_float(fitted.y_scale),
+        "future": _serialize_df_input(future, kind),
+        "forecast": _serialize_df_input(forecast, kind),
+    }
+
+
+def gen_prophet_fit() -> dict[str, Any]:
+    """Deterministic MAP fits and full history plus out-of-sample forecasts."""
+    exe = Path(prophet.__file__).parent / "stan_model" / "prophet_model.bin"
+    csm = cmdstanpy.CmdStanModel(exe_file=str(exe))
+    logistic, _ = _make_logistic_500()
+    holiday_data, _ = _make_holiday_730_with_features()
+    series = [
+        ("daily_731", _make_daily_series(731, start="2020-01-01", seed=20260101), "D", 30),
+        ("daily_730", _make_daily_series(730, start="2020-01-01", seed=20260102), "D", 30),
+        ("daily_90", _make_daily_series(90, start="2022-01-01", seed=20260103), "D", 14),
+        ("hourly_1440", _make_hourly_1440(), "h", 48),
+        ("monthly_120", _make_monthly_120(), "MS", 12),
+        ("logistic_500", logistic, "D", 30),
+        ("holiday_730", holiday_data, "D", 30),
+    ]
+    cases = [
+        _fit_case(csm, spec, config)
+        for spec in series
+        for config in ("default", "multiplicative", "logistic", "holidays")
+    ]
+    data = {
+        "prophet_version": prophet.__version__,
+        "cmdstanpy_version": cmdstanpy.__version__,
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "oracle_settings": {"jacobian": False, "sig_figs": 17, "params_scale": "constrained"},
+        "cases": cases,
+    }
+    with (OUT_DIR / "prophet_fit.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate Prophet reference fixtures.")
     parser.add_argument(
         "--only",
-        choices=("trend", "features", "logpost"),
+        choices=("trend", "features", "logpost", "fit"),
         default=None,
         help="Generate only the selected fixture file.",
     )
@@ -1567,6 +1669,8 @@ def main() -> None:
         gen_prophet_features()
     if args.only is None or args.only == "logpost":
         gen_prophet_logpost()
+    if args.only is None or args.only == "fit":
+        gen_prophet_fit()
 
 
 if __name__ == "__main__":
