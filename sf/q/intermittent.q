@@ -28,36 +28,45 @@
  };
 
 .sf._chunk_level:{[y;k]
-  v:.sf._chunk_sums[((count y) mod k)_y;k];
-  .sf._opt_level[v]%k
+  v:((count y) mod k)_y;
+  if[any null v; :0n];
+  .sf._opt_level[.sf._chunk_sums[v;k]]%k
  };
 
 .sf._aggregate_at:{[y;multi;n;k]
   if[0=k; :0f];
   v:n#y;
+  / IMAPA always includes level one, which retains every observation.
+  if[multi and any null v; :0n];
   $[multi;avg .sf._chunk_level[v;] each 1+til k;.sf._chunk_level[v;k]]
  };
 
-.sf._aggregate_path:{[y;multi]
+.sf._aggregate_path:{[y;multi;point]
   n:count y;
   means:(0f,avgs .sf._intervals y) sums y<>0;
   ks:`long$means;
   / Python rounds ties to even. Only IMAPA's in-sample routine rounds up.
   ties:(means=ks-0.5) and 1=ks mod 2;
   if[multi; ties:ties and (til n)=n-1];
+  if[point; :.sf._aggregate_at[y;multi;n;last ks-ties]];
   .sf._aggregate_at[y;multi;;]'[1+til n;ks-ties]
+ };
+
+.sf._aggregate_point:{[nm;ctx;o]
+  level:.sf._aggregate_path[`float$ctx`y;nm~`imapa;1b];
+  `model`level!(nm;level)
  };
 
 .sf._intermittent_fit:{[nm;ctx;o]
   y:`float$ctx`y;
   path:$[all y=0;y;
-         nm in `adida`imapa;.sf._aggregate_path[y;nm~`imapa];
+         nm in `adida`imapa;.sf._aggregate_path[y;nm~`imapa;0b];
          .sf._event_path[nm;y;o]];
   if[nm~`croston_sba; path*:0.95];
   level:last path;
   fv:prev path;
   r:y-fv;
-  params:(`level`n!(level;count y)),(enlist `prediction_intervals) _ o;
+  params:(`level`n!(level;count y)),`prediction_intervals`fc_forecast_fit _ o;
   `model`params`level`n`fitted`resid`sigma!(nm;params;level;count y;fv;r;.sf._sigma[r;1])
  };
 
@@ -66,6 +75,7 @@
   if[nm~`tsb; allowed,:`alpha_d`alpha_p];
   o:.fc._opts[opts;allowed];
   mo:()!();
+  if[nm in `adida`imapa; mo:(enlist `fc_forecast_fit)!enlist .sf._aggregate_point[nm;;]];
   if[nm~`tsb;
     .fc.validate[`alpha_d in key o;"alpha_d is required"];
     .fc.validate[`alpha_p in key o;"alpha_p is required"];
