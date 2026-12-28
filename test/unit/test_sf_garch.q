@@ -38,6 +38,10 @@
   m:.sf.arch[()!()];
   m[`fit][(enlist `y)!enlist 1 2 3 0W;m`opts]
  };"invalid_arg: returns must be finite"];
+.tst.assert_throws_like["ARCH driver rejects infinite returns";{
+  t:([] id:4#`a;ds:1 2 3 4;y:1 2 3 0W);
+  .fc.forecast[enlist .sf.arch[()!()];t;1;()!()]
+ };"invalid_arg: returns must be finite"];
 .tst.assert_throws_like["GARCH n below p+q+2";{
   .tsg.fit .sf.garch[`p`q!4 2]
  };"invalid_arg: need at least p+q+2 observations"];

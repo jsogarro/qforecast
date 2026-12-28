@@ -92,7 +92,7 @@
   .fc.validate[((type ds) in .fc._TIME_TYPES) and not any null ds;
     "fitted time_col must be a non-null temporal or integer vector"];
   .fc.validate[(type yv) in 5 6 7 8 9h; "fitted target_col must be numeric"];
-  yf:`float$yv;
+  yf:.fc._float_values yv;
   .fc.validate[not any 0w=abs yf; "fitted target_col contains infinities"];
   uids:distinct ids;
   .fc.validate[(count uids)=count sids; "fitted series ids must match S`ids"];
@@ -165,7 +165,7 @@
   {[aligned;c]
     v:aligned c;
     .fc.validate[(type v) in 5 6 7 8 9h; "model column must be numeric: ",string c];
-    fv:`float$v;
+    fv:.fc._float_values v;
     .fc.validate[not any null fv; "model column contains nulls: ",string c];
     .fc.validate[not any 0w=abs fv; "model column contains infinities: ",string c];
    }[aligned] each mnames;

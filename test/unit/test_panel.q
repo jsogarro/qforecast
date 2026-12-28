@@ -2,6 +2,12 @@
 
 -1 "\nunit: .fc panel, step, freq_infer, gaps, future_frame, ref_names";
 
+{[v]
+  t:([] id:4#`a;ds:1 2 3 4;y:v);
+  .tst.assert_equal["panel preserves signed infinities and nulls ",string type v;
+    raze .fc.panel[t;()!()]`Y;1 0n -0w 0w]
+ } each (1 0N -0W 0Wh;1 0N -0W 0Wi;1 0N -0W 0W);
+
 / ---------------------------------------------------------------------------
 / 1. .fc.step — month-end, month-start, quarter, year, timespan, integer
 / ---------------------------------------------------------------------------

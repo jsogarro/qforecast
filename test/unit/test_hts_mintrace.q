@@ -41,6 +41,11 @@
 .tst.assert_throws["hts3 invalid ridge";{.hts.min_trace[`method`mint_shr_ridge!(`mint_shrink;-1f)]}];
 .tst.assert_throws["hts3 infinite integer ridge";{.hts.min_trace[`method`mint_shr_ridge!(`mint_shrink;0W)]}];
 .tst.assert_throws_like["hts3 missing fitted";{.th3.run[.th3.mt `mint_cov;.th3.yh;::]};"*fitted table*"];
+.tst.assert_throws_like["hts3 infinite integer forecast";{
+  .th3.run[.th3.mt `ols;update m:0Wi from .th3.yh;::]};"*infinities*"];
+.tst.assert_throws_like["hts3 infinite integer fitted prediction";{
+  fit:update m:-0Wh from .th3.fit .th3.g`residuals;
+  .hts.reconcile[.th3.yh;.th3.s;.th3.tags;.th3.mt `wls_var;(enlist `fitted)!enlist fit]};"*infinities*"];
 .tst.assert_throws_like["hts3 missing prediction";{
   fit:delete m from .th3.fit .th3.g`residuals;
   .hts.reconcile[.th3.yh;.th3.s;.th3.tags;.th3.mt `wls_var;(enlist `fitted)!enlist fit]};
