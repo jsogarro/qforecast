@@ -80,11 +80,18 @@
     (.prophet.predict[fm;.tput.t;()!()])~.prophet.predict[g;.tput.t;()!()])
  };.tput.fm];
 
-.tput.check["warm start is accepted by fit";{[fm]
+.tput.solve:.prophet._solve;
+.prophet._solve:{[d;ns;fb;free;alg;iter;x0]
+  .tput.x0:x0;
+  .tput.solve[d;ns;fb;free;alg;iter;x0]
+ };
+.tput.check["warm start supplies the optimizer initial vector";{[fm]
   p:.prophet.warm_start_params fm;
   w:.prophet.fit[.tput.m;.tput.t;(enlist `init)!enlist p];
+  if[not ((p`k),(p`m),(p`delta),(log p`sigma_obs),p`beta)~.tput.x0; '"initial vector differs from warm parameters"];
   (p~fm`params) and w[`lp]>=fm[`lp]-1e-8
  };.tput.fm];
+.prophet._solve:.tput.solve;
 
 .tput.check["timestamp and conditional regressor round trip";{[t]
   t[`ds]:2021.01.01D03:15:00+0D02:00:00*til count t;
