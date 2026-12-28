@@ -6,6 +6,12 @@
 .tput.t:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f);
 .tput.fm:.prophet.fit[.tput.m;.tput.t;()!()];
 
+.tst.assert_throws_like["prophet JSON rejects unsupported country holidays";{
+  d:.j.k .prophet.to_json .tput.fm;
+  d[`country_holidays]:"US";
+  .prophet.from_json .j.j d
+ };"*country_holidays*"];
+
 .tput.check["Python export of a q fit";{[t]
   t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
   m:.prophet.add_regressor[.tput.m;`temp;()!()];

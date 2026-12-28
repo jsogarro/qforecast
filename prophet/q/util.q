@@ -142,6 +142,8 @@
 
 .prophet._read_model:{[d]
   .fc.validate[99h=type d; "expected Prophet JSON object"];
+  if[`country_holidays in key d;
+    .fc.validate[0n~d`country_holidays; "country_holidays is not supported"]];
   .fc.validate[all `params`start`t_scale`y_scale`changepoints_t in key d; "missing fitted model fields"];
   m:.prophet._read_features[.prophet.model .prophet._read_opts d;d];
   m[`start]:`timestamp$`long$1e9*d[`start]-946684800f;
