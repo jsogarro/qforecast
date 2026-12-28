@@ -927,6 +927,74 @@ t:([] id:8#`s0; ds:2020.01.01+til 8; y:1f+til 8);
 / -> 4.5 5.5 6.5
 ```
 
+## Intermittent demand (`.sf`)
+
+All six constructors take an `opts` dictionary. Optional `alias` is a symbol that defaults to the constructor name without `.sf.`. Optional `prediction_intervals` accepts a `.fc.conformal` spec or `(::)`. Only TSB requires additional options.
+
+Each returns a per-series model spec with `` `name`alias`fit`predict`opts`fitted`intervals ``. The interval mode is `` `none `` by default and `` `conformal `` with model-level calibration. `fit[ctx;opts]` returns `` `model`params`level`n`fitted`resid`sigma ``. The fitted and residual vectors have length `n` and start with `0n`. `predict[f;h;fctx;level]` returns `` `mean`lo`hi `` with the estimated level repeated `h` times and empty bounds. The driver supplies calibrated bounds when requested.
+
+Unknown options, invalid aliases or calibration specs, levels without calibration and fitted interval requests signal `invalid_arg`. All-zero histories give zero forecasts.
+
+### `.sf.croston[opts]`
+
+Divides positive demand size by the interval between nonzero observations after smoothing each with rate 0.1. When no size is positive, the forecast repeats the last observation.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.croston[()!()];t;2;()!()])`croston
+/ Both periods forecast approximately 2.0952380952380953.
+```
+
+### `.sf.croston_opt[opts]`
+
+Chooses separate smoothing rates for sizes and intervals by minimising one-step squared error on [0.1, 0.3]. Uses the same fallback as Croston Classic.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.croston_opt[()!()];t;2;()!()])`croston_opt
+/ Both periods forecast approximately 2.181818181818182.
+```
+
+### `.sf.croston_sba[opts]`
+
+Applies the Syntetos–Boylan correction to both forecasts and fitted values by multiplying Croston Classic by 0.95.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.croston_sba[()!()];t;2;()!()])`croston_sba
+/ Both periods forecast approximately 1.9904761904761905.
+```
+
+### `.sf.adida[opts]`
+
+Sums complete groups of observations ending at the latest period. The group size is the rounded mean interval. Dividing the optimised smoothed total by the group size gives demand per period.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.adida[()!()];t;2;()!()])`adida
+/ Both periods forecast approximately 1.98.
+```
+
+### `.sf.imapa[opts]`
+
+Averages the per-period forecasts from group sizes one through the rounded mean interval. Each group size uses its own optimised smoothing rate.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.imapa[()!()];t;2;()!()])`imapa
+/ Both periods forecast approximately 1.432098.
+```
+
+### `.sf.tsb[opts]`
+
+Multiplies the smoothed positive demand size by the smoothed probability of a nonzero observation. In `opts`, `alpha_d` controls size and `alpha_p` controls probability. Both are required finite numeric scalars strictly between zero and one. Missing or invalid rates signal `invalid_arg`. A series with nonzero observations and no positive size also signals `invalid_arg`.
+
+```q
+t:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+(.fc.forecast[enlist .sf.tsb[`alpha_d`alpha_p!0.2 0.3];t;2;()!()])`tsb
+/ Both periods forecast approximately 0.9476208.
+```
+
 ## Forecast Metrics (`.fcm`) and Evaluation (`.fc.evaluate`)
 
 All 25 `.fcm.*` functions accept either non-empty numeric vectors (returning a float scalar) or `T x N` time-major numeric panel matrices (returning a float `N`-vector, one score per series, ignoring `0n` front-padding). Conventions follow `utilsforecast` 0.2.17: `bias` and `cfe` use `yhat - y`, `mape` drops zero actuals, `smape` is scaled to `[0, 1]` with `0/0 -> 0f`, `scaled_crps` scales by `(sum abs y) + 2.220446049250313e-16`, and `mase`/`msse`/`rmsse`/`spis` return `0w` (or `0n` for `0/0`) when the training scale is zero.

@@ -4,7 +4,7 @@
 {[p]
   if[not @[{1b~.fc.has `.fc.spec`.fc.register`.fc.validate`.fc._opts`.fc._pos_int`.fc._norm_levels`.fc._z_scores`.fc._with_model_pi`.fc.naive`.fc.seasonal_naive};::;{0b}];
     '"qforecast.sf needs qforecast core (load q/load.q first)"];
-  ms:("baseline.q";"ses.q"); ld:{system each "l ",/:x};
+  ms:("baseline.q";"ses.q";"intermittent.q"); ld:{system each "l ",/:x};
   d:$[(10h=type p) and 0<count p;{$[count x;x;enlist "/"]} 1_string first ` vs hsym `$$["/"=first p;p;"./",p];"sf/q"];
   da:$[d~enlist "/";"";d];
   a:$[("/"=first d) or d like "./*";da;"./",da];
@@ -32,4 +32,5 @@
   .fc.register[`sf;`ses_opt;0#`;.sf._ses_opt];
   .fc.register[`sf;`seasonal_es;0#`;.sf._seasonal_es];
   .fc.register[`sf;`seasonal_es_opt;0#`;.sf._seasonal_es_opt];
+  {.fc.register[`sf;x;0#`;.sf._intermittent[x;]]} each `croston`croston_opt`croston_sba`adida`imapa`tsb;
  }[{(reverse value x) 2}{}];

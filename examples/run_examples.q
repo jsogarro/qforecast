@@ -298,6 +298,20 @@ if[not .fc.has `.dist.qnorm;
   all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es[`season_length`alpha!(3; 0.5)]; .ex.tsf8; 3; ()!()])`seasonal_es)-4.5 5.5 6.5; 1b];
 .ex.check["sf.seasonal_es_opt";
   all 1e-12>abs ((.fc.forecast[enlist .sf.seasonal_es_opt[(enlist `season_length)!enlist 3]; .ex.tsf8; 3; ()!()])`seasonal_es_opt)-4.5 5.5 6.5; 1b];
+
+.ex.parts:([] id:7#`item; ds:2020.01.01+til 7; y:0 4 0 0 8 0 0f);
+.ex.parts_models:(.sf.croston[()!()]; .sf.croston_opt[()!()]; .sf.croston_sba[()!()];
+  .sf.adida[()!()]; .sf.imapa[()!()]; .sf.tsb[`alpha_d`alpha_p!0.2 0.3]);
+.ex.parts_fc:.fc.forecast[.ex.parts_models;.ex.parts;2;()!()];
+.ex.demand:{[nm;expected]
+  .ex.check["sf.",string nm;.ex.approx[.ex.parts_fc nm;2#expected;1e-9];1b]
+ };
+.ex.demand[`croston;2.0952380952380953];
+.ex.demand[`croston_opt;2.181818181818182];
+.ex.demand[`croston_sba;1.9904761904761905];
+.ex.demand[`adida;1.98];
+.ex.demand[`imapa;1.432098];
+.ex.demand[`tsb;0.9476208];
 .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
   .ex.t6; 2; `level`fitted!(80 95; 1b)];
 .ex.check["sf analytic intervals cols";
@@ -526,7 +540,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
-.ex.expected:167;
+.ex.expected:173;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];
