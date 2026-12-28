@@ -435,3 +435,28 @@ fm:.prophet._changepoints[.prophet._auto_seasonalities[sr`model]];
 feat:.prophet._features[fm; sr`df];
 feat`cols
 ```
+
+### Reuse a Prophet fit
+
+`.prophet.regressor_coefficients` reports effects on the original input scale.
+Use `.prophet.warm_start_params` for a second fit with matching changepoints
+and features. To transfer a model between q and Python, pair `.prophet.to_json`
+with Python's `model_from_json`, or pass Python's `model_to_json` output to
+`.prophet.from_json`. The resulting model scores new rows without refitting.
+Set `uncertainty_samples` to zero for deterministic comparisons.
+
+### Forecast a panel
+
+Give `.prophet.spec` the same options as `.prophet.model`. Each series gets its
+own growth curve, scaling and coefficients. The driver aligns future inputs
+by `id` and `ds`. Use the `model` option for a configured model with regressors.
+Supply the same regressor and condition columns on both sides of the forecast
+cutoff. Logistic growth also needs `cap` and any `floor` used during fitting.
+
+```q
+spec:.prophet.spec (enlist `model)!enlist m;
+panel:update id:`a from t;
+future:([] id:2#`a;ds:2020.01.21 2020.01.22;x1:140 142f;active:10b);
+.fc.forecast[spec;panel;2;(enlist `X)!enlist future]
+.fc.cross_validation[spec;panel;`h`n_windows`step_size!(2;2;2)]
+```

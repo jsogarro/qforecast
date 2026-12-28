@@ -403,6 +403,22 @@ fc2:.prophet.predict[fm2; .prophet.make_future[fm2; 3; ()!()]; ()!()];
 (count fc2; cols fc2)                                                         / (15; `ds`trend`additive_terms`multiplicative_terms`yhat)
 ```
 
+Inspect a regressor, reuse a fit, or score a saved Prophet model. The same
+model options also work with the many-series driver.
+
+```q
+rt:update temp:12 11 12 13 14 15 13 18 17 16 13 12f from t2;
+rm:.prophet.add_regressor[.prophet.model[`n_changepoints`uncertainty_samples!(0;0)];`temp;()!()];
+rf:.prophet.fit[rm;rt;()!()];
+.prophet.regressor_coefficients rf
+p:.prophet.warm_start_params rf
+s:.prophet.to_json rf
+saved:.prophet.from_json s
+.prophet.predict[saved;([] ds:2021.01.13 2021.01.14;temp:18 11f);(enlist `uncertainty_samples)!enlist 0]
+spec:.prophet.spec[`uncertainty_samples`n_changepoints!(0;2)];
+.fc.forecast[spec;update id:`a from t2;3;()!()]
+```
+
 ## Dependency Checks and Capability Registry
 
 `.fc.require[dep;names]` verifies package-level dependencies, `.fc.has[names]` checks availability without signaling, `.fc.need[names;why]` enforces option-level dependencies at call time, and `.fc.register[pkg;name;needs;ctor]` binds constructors or missing-dependency stubs:

@@ -586,6 +586,24 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.predict_components columns";
   cols .prophet.predict_components[.ex.pfit; .ex.pfut]; `additive_terms`multiplicative_terms];
 
+/ Prophet model interchange and panel forecasts
+.ex.regt:update temp:12 11 12 13 14 15 13 18 17 16 13 12f from .ex.pft;
+.ex.regm:.prophet.add_regressor[.prophet.model[`n_changepoints`uncertainty_samples!(0;0)];`temp;()!()];
+.ex.regfit:.prophet.fit[.ex.regm;.ex.regt;()!()];
+.ex.check["prophet.regressor_coefficients";(.prophet.regressor_coefficients .ex.regfit)`regressor;enlist `temp];
+.ex.warm:.prophet.warm_start_params .ex.regfit;
+.ex.check["prophet.warm_start_params";.ex.warm;.ex.regfit`params];
+.ex.regjson:.prophet.to_json .ex.regfit;
+.ex.check["prophet.to_json";type .ex.regjson;10h];
+.ex.saved:.prophet.from_json .ex.regjson;
+.ex.regfut:([] ds:2021.01.13 2021.01.14;temp:18 11f);
+.ex.check["prophet.from_json";
+  .prophet.predict[.ex.saved;.ex.regfut;(enlist `uncertainty_samples)!enlist 0];
+  .prophet.predict[.ex.regfit;.ex.regfut;()!()]];
+.ex.pspec:.prophet.spec[`uncertainty_samples`n_changepoints!(0;2)];
+.ex.ptbl:update id:`a from .ex.pft;
+.ex.check["prophet.spec";(.fc.forecast[.ex.pspec;.ex.ptbl;3;()!()])`prophet;-3#.ex.pfc`yhat];
+
 / README quick start
 .ex.sales:([] shop:4#`A; item:`tea`coffee`tea`coffee; ds:1 1 2 2; y:3 6 4 8f);
 .ex.tree:.hts.aggregate[.ex.sales;(enlist `shop;`shop`item);()!()];
@@ -595,7 +613,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.result:.hts.reconcile[.ex.adjusted;.ex.tree`S;.ex.tree`tags;.hts.bottom_up[];()!()];
 .ex.check["shop reconciliation";.ex.result`naive_bottom_up;12 8 4f];
 
-.ex.expected:188;
+.ex.expected:193;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];

@@ -2248,9 +2248,9 @@ Builds the table of dates to forecast, matching `Prophet.make_future_dataframe`.
 
 Evaluates the fitted model on the dates in `df`, matching `Prophet.predict` with `uncertainty_samples` 0.
 
-- **Arguments**: `fm` a fitted model; `df` an unkeyed table with `ds` (plus `cap`, optional `floor`, regressors and condition columns the model uses); `opts` is reserved and must be empty.
+- Pass a fitted `fm` and an unkeyed `df` with `ds` plus the capacity, floor, regressors and conditions the model uses. Leave `opts` empty or set `uncertainty_samples` to zero to score a model saved with sampling enabled.
 - **Returns**: unkeyed table in ascending `ds` order with columns `ds`, `trend`, `cap` (when `df` has it), `floor` (for logistic models with a floor), one column per seasonal, holiday and regressor component (including `additive_terms` and `multiplicative_terms`) and `yhat = trend * (1 + multiplicative_terms) + additive_terms`.
-- **Errors**: `invalid_arg` when the model is not fitted, `df` is empty or lacks a required column, or `opts` has keys.
+- An unfitted model, empty `df`, missing input column or unsupported option signals `invalid_arg`.
 
 ```q
 fut:.prophet.make_future[fm; 3; ()!()];
@@ -2268,4 +2268,77 @@ Returns only the component columns of `.prophet.predict` (`additive_terms`, `mul
 ```q
 cols .prophet.predict_components[fm; fut]
 / -> `additive_terms`multiplicative_terms
+```
+
+### `.prophet.regressor_coefficients[fm]`
+
+Pass a fitted MAP model with extra regressors. The result is an unkeyed table with
+one row per regressor in registration order. It contains symbol columns
+`regressor` and `regressor_mode` and float columns `center`, `coef_lower`,
+`coef` and `coef_upper`. The three coefficient columns coincide for a MAP fit.
+An additive coefficient gives the change in the target per unit of input.
+Multiply a multiplicative coefficient by the trend to get that change.
+An unfitted model or a model without regressors signals `invalid_arg`.
+
+```q
+t:([] ds:2021.01.01+til 12; y:5 7 6 9 8 10 11 10 12 14 12 15f; temp:12 11 12 13 14 15 13 18 17 16 13 12f);
+m:.prophet.add_regressor[.prophet.model[`n_changepoints`uncertainty_samples!(0;0)];`temp;()!()];
+fm:.prophet.fit[m;t;()!()];
+.prophet.regressor_coefficients fm
+```
+
+### `.prophet.warm_start_params[fm]`
+
+Pass a fitted MAP model to get the `init` dictionary for another fit. It contains
+float atoms `k`, `m` and `sigma_obs` and float vectors `delta` and `beta`.
+An unfitted model signals `invalid_arg`. Keep the same changepoint count and
+feature order when reusing the parameters.
+
+```q
+p:.prophet.warm_start_params fm
+.prophet.fit[m;t;(enlist `init)!enlist p]
+```
+
+### `.prophet.to_json[fm]`
+
+Pass a fitted MAP model to get a character vector for Python Prophet's
+`model_from_json` or q's `.prophet.from_json`. This includes the training
+history and regressor statistics. The function restores the session display
+precision after writing the numbers. An unfitted model signals `invalid_arg`.
+
+```q
+s:.prophet.to_json fm
+```
+
+### `.prophet.from_json[s]`
+
+Pass a JSON character vector from Prophet 1.6.0 or `.prophet.to_json` to get
+a fitted dictionary for prediction. The reader accepts missing training history,
+calendar dates for changepoints, component tables and fit metadata. Predicting
+still requires the time and target scales, scaled changepoints, MAP parameters
+and the feature definitions used for training. Malformed JSON, missing required
+fields and MCMC fits signal `invalid_arg`.
+
+```q
+saved:.prophet.from_json s
+.prophet.predict[saved;([] ds:2021.01.13 2021.01.14;temp:18 11f);(enlist `uncertainty_samples)!enlist 0]
+```
+
+### `.prophet.spec[opts]`
+
+Returns a `.fc.spec` dictionary for fitting one Prophet MAP model per series.
+Pass the options of `.prophet.model` directly or supply an unfitted model under
+`model` to include custom seasonalities and regressors. Either form accepts
+`alias`, a symbol that names the forecast column and defaults to `prophet`.
+The spec supports fitted values, deterministic forecasts and cross-validation
+with or without refitting. Use the driver's conformal option for intervals.
+
+Invalid model options, mixing `model` with constructor options, a fitted model
+or a reserved alias signal `invalid_arg`. Fitting requires qstats and date or
+timestamp series. Supply future regressor, condition and capacity columns in `X`.
+
+```q
+spec:.prophet.spec[`uncertainty_samples`n_changepoints!(0;2)];
+panel:update id:`a from t;
+.fc.forecast[spec;panel;3;()!()]
 ```
