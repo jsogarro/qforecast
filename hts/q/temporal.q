@@ -44,6 +44,9 @@
   .fc.validate[(count names)=count distinct names;"duplicate temporal output columns"];
   .hts._check_no_nulls[t;cols t;targets,$[count ex;ex[;1];0#`]];
   t:(ic,tc) xasc t;
+  if[mode~`global;
+    grids:value (t tc) group t ic;
+    .fc.validate[all (first grids)~/:grids;"put all series on a common date grid or use local aggregation"]];
   pos:$[mode~`global;(distinct t tc)?t tc;raze til each count each value group t ic];
   frames:.hts._temporal_level[t;names;targets;ex;pos;;]'[key spec;value spec];
   tags:(key spec)!{[pc;f] distinct f pc}[pc] each frames;
