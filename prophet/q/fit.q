@@ -38,12 +38,17 @@
 .prophet._NEWTON_GAIN:1e-8;
 .prophet._SMOOTHING:1e-2 1e-6 1e-10 1e-14 1e-18;
 
+/ A solver call that took no step and did not converge failed (non-finite start, line search, Hessian).
+.prophet._failed:{[r] (not r`converged) and 0=r`iterations};
+
 / Damped Newton steps until a step gains no more than Stan's 1e-8 on the objective.
 .prophet._newton:{[fobj;gobj;x0;iter]
   hf:.prophet._fd_hess[gobj;];
-  st:`x`fval`iterations`message!(x0; fobj x0; 0; "maximum iterations reached");
+  st:`x`fval`iterations`message`failed!(x0; fobj x0; 0; "maximum iterations reached"; 0b);
+  if[not .dist._is_finite_scalar st`fval; st[`message]:"solver failed: non-finite objective at the start"; st[`failed]:1b; :st];
   while[st[`iterations]<iter;
     r:.opt.newton[fobj; gobj; hf; st`x; `maxiter`tol!(1; 1e-10)];
+    if[.prophet._failed r; st[`message]:"solver failed: ",r`message; st[`failed]:1b; :st];
     gain:st[`fval]-r`fval;
     st[`iterations]+:1;
     if[gain>0f; st[`x]:r`x; st[`fval]:r`fval];
@@ -63,6 +68,9 @@
     r:$[alg~`Newton;
       .prophet._newton[fo; go; st`x; left];
       .opt.lbfgs[fo; go; st`x; `maxiter`m`pgtol`factr!(left; 10; 1e-8; 1e3)]];
+    if[$[alg~`Newton; r`failed; .prophet._failed r];
+      st[`message]:$[alg~`Newton; r`message; "solver failed: ",r`message];
+      :st];
     st[`x]:r`x;
     st[`iterations]+:`long$r`iterations;
     st[`message]:r`message;

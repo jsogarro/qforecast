@@ -144,5 +144,20 @@
   (warm[`lp]>=fm[`lp]-1e-9) and 1>=warm[`opt;`iterations]
  }; .tfit.t];
 
+.tfit._check["solver failures are not reported as convergence"; {[t]
+  m:.prophet.model[`uncertainty_samples`n_changepoints!(0;2)];
+  ini:(enlist `init)!enlist (enlist `sigma_obs)!enlist 1e-170;
+  r:{[m;t;ini;alg] .prophet.fit[m;t;`algorithm`init!(alg;ini`init)]}[m;t;ini] each `Newton`LBFGS;
+  all {(x[`opt;`reason] like "solver failed*") and 0=x[`opt;`iterations]} each r
+ }; .tfit.t];
+
+.tfit._check["a failed Newton line search stops the solve"; {[u]
+  w:.opt.newton;
+  `.opt.newton set {[f;g;h;x0;o] `x`fval`converged`iterations`message`gopt!(x0;f x0;0b;0;"line search failed to find descent step";g x0)};
+  st:@[{.prophet._newton[{sum x*x}; {2f*x}; 1 2f; 5]}; ::; {x}];
+  `.opt.newton set w;
+  all ((st[`message] like "solver failed*"); (st[`message] like "*line search*"); 0=st[`iterations])
+ }; ::];
+
 .opt.newton:.tfit.newton;
 .opt.lbfgs:.tfit.lbfgs;
