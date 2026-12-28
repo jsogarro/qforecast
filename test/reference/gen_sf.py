@@ -12,14 +12,18 @@ import math
 import warnings
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import scipy
 import statsforecast
 import utilsforecast
-from statsforecast import StatsForecast, _lib
+from statsforecast import StatsForecast, _lib, garch
 from statsforecast.models import (
     ADIDA,
+    ARCH,
+    GARCH,
     IMAPA,
     TSB,
     ConstantModel,
@@ -871,10 +875,64 @@ def gen_sf_intermittent() -> dict[str, Any]:
     return data
 
 
+def _garch_case(alpha: list[float], beta: list[float], levels: list[int]) -> dict[str, Any]:
+    h = 6
+    p, q = len(alpha), len(beta)
+    y = garch.generate_garch_data(n=160, w=0.15, alpha=alpha, beta=beta)
+    model = GARCH(p=p, q=q) if q else ARCH(p=p)
+    fitted_draws: list[float] = []
+    forecast_draws: list[float] = []
+    randn, normal = np.random.randn, np.random.normal
+
+    def draw_fitted() -> float:
+        fitted_draws.append(randn())
+        return fitted_draws[-1]
+
+    def draw_forecast(*, loc: float, scale: float) -> float:
+        forecast_draws.append(normal(loc=loc, scale=scale))
+        return forecast_draws[-1]
+
+    with patch.object(np.random, "randn", draw_fitted):
+        model.fit(y=y)
+    with patch.object(np.random, "normal", draw_forecast):
+        pred = model.predict(h=h, level=levels)
+    insample = model.predict_in_sample(level=levels)
+    coeff = model.model_["coeff"]
+    sigma2 = garch.garch_sigma2(x0=coeff, x=y, p=p, q=q)
+    np.testing.assert_allclose(insample["fitted"][p:], fitted_draws * np.sqrt(sigma2[p:]))
+    np.testing.assert_allclose(pred["mean"], forecast_draws * np.sqrt(pred["sigma2"]))
+    return {
+        "name": model.alias, "p": p, "q": q, "y": _fmt_vec(y), "h": h,
+        "coeff": _fmt_vec(coeff), "sigma2": _fmt_vec(sigma2),
+        "objective": garch.garch_loglik(x0=coeff, x=y, p=p, q=q),
+        "draws": {"fitted": fitted_draws, "forecast": forecast_draws},
+        "insample": {k: _fmt_vec(v) for k, v in insample.items()},
+        "prediction": {k: _fmt_vec(v) for k, v in pred.items()},
+    }
+
+
+def gen_sf_garch() -> dict[str, Any]:
+    """Record the two independently seeded innovation streams and SLSQP fits."""
+    levels = [80, 95]
+    params = [([0.15], [0.7]), ([0.2, 0.15], [0.5]), ([0.3, 0.25], [])]
+    cases = [_garch_case(alpha, beta, levels) for alpha, beta in params]
+    data = {
+        "statsforecast_version": statsforecast.__version__,
+        "utilsforecast_version": utilsforecast.__version__,
+        "numpy_version": np.__version__, "scipy_version": scipy.__version__,
+        "levels": levels, "series_cases": cases,
+    }
+    with (OUT_DIR / "sf_garch.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_sf_baseline()
     gen_sf_ses()
     gen_sf_intermittent()
+    gen_sf_garch()
 
 
 if __name__ == "__main__":
