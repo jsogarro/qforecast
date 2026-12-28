@@ -281,6 +281,8 @@ At 5,000 series, one dense covariance matrix takes about 200 MB before temporary
 
 For monthly data, `` `year`quarter`month!12 3 1 `` groups the first twelve observations into a year and each consecutive three into a quarter. A series starting in February has a first quarter ending in April. The last block keeps any remaining observations. For calendar quarters, start with a January, April, July or October observation and fill gaps before aggregating.
 
+For reconciliation, build the temporal structure from a complete forecast grid. With `global` aggregation, times take their positions in first-seen order after sorting by series id and time. On a ragged grid, changing the series names can change that order. The dense summing structure follows hierarchicalforecast 1.5.3 and can assign bottom periods to the wrong blocks when series cover different dates. Use a common grid for all series before applying the global summing structure.
+
 Use ``.hts.future_frame[t;`month;12]`` to build the next twelve dates for each series. Passing this two-column grid to `.hts.aggregate_temporal` gives the period labels, end dates, summing structure and tags for joining forecasts made independently at each frequency.
 
 To reconcile across stores and time, first reconcile the monthly forecasts with the store hierarchy. Pass the resulting model column in `target_cols` to build the temporal hierarchy. Supply its `S` and `tags` to `.hts.reconcile` with `temporal` set to `1b`. Bottom-Up sums the reconciled monthly values, so store totals remain coherent at each frequency.

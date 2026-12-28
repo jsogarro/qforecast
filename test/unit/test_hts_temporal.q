@@ -5,6 +5,11 @@
   r:.hts.aggregate_temporal[t;`pair`step!2 1;()!()];
   (3#(r`Y)`y)~3 12 11f
  }];
+.th6.check["local ragged blocks use the published bottom order";{
+  t:.th6.t,([] id:2#`b;ds:3 4;y:5 6f);
+  r:.hts.aggregate_temporal[t;`pair`step!2 1;()!()];
+  (.hts._sum_up[r`S;.th6.t`y])~exec y from r`Y where id=`a
+ }];
 .th6.check["integer future from per-id maxima";{
   t:([] id:`b`a`b;ds:6 3 2);
   .hts.future_frame[t;2;2]~([] id:`a`a`b`b;ds:5 7 8 10)
@@ -61,6 +66,8 @@
  } each `bootstrap`permbu`conformal;
 .tst.assert_throws_like["hts6 short horizon";
   {.th6.run[update ds:1 from .th6.yh;.hts.bottom_up[];()!()]};"*horizon*"];
+.tst.assert_throws_like["hts6 one short series in a complete temporal grid";
+  {.th6.run[update ds:1 from .th6.yh where id=`b;.hts.bottom_up[];()!()]};"*horizon*"];
 .tst.assert_throws_like["hts6 missing temporal row";
   {.th6.run[1_.th6.yh;.hts.bottom_up[];()!()]};"*temporal*"];
 .tst.assert_throws_like["hts6 duplicate temporal key";

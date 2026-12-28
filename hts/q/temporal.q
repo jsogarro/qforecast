@@ -47,8 +47,8 @@
   pos:$[mode~`global;(distinct t tc)?t tc;raze til each count each value group t ic];
   frames:.hts._temporal_level[t;names;targets;ex;pos;;]'[key spec;value spec];
   tags:(key spec)!{[pc;f] distinct f pc}[pc] each frames;
-  / Dense reference columns follow the last occurrence of each bottom position.
-  bottom:pos asc last each value group pos;
+  / The global reference orders dense columns by the last occurrence of each position.
+  bottom:$[mode~`global;pos asc last each value group pos;distinct pos];
   parents:raze {[bottom;size]
     g:group bottom div size;
     g asc key g
@@ -94,7 +94,7 @@
   aligned:t ord;
   .fc.validate[(aligned[pc]~raze h#/:rows) and aligned[ic]~(count t)#ids;
     "expected one row per series and temporal id"];
-  horizon:max count each distinct each (t tc) group t ic;
+  horizon:min count each distinct each (t tc) group t ic;
   .fc.validate[horizon>=max count each s`idx;"forecast horizon shorter than largest temporal block"];
   `tbl`h!(aligned;h)
  };

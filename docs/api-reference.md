@@ -1540,6 +1540,7 @@ Groups each series into consecutive blocks and assigns each block its last obser
 - **Arguments**. `t` is a non-empty unkeyed table with symbol ids, temporal or integer times and numeric targets. A grid containing only ids and times needs no target. `spec` maps level symbols to distinct positive integer block sizes in output order. The last size is 1.
 - **Options**. `id_col`, `time_col` and `id_time_col` default to `` `id`ds`temporal_id ``. `target_cols` selects one or more columns to sum, defaulting to `y`. `exog_vars` accepts the same column-to-aggregation dictionary as `.hts.aggregate`. `aggregation_type` defaults to `` `local `` for independent counts per series. `` `global `` counts distinct times in first-seen order after sorting by id and time.
 - **Returns**. A `` `Y`S`tags `` dictionary. `Y` contains the temporal id, series id, block end, summed targets and exogenous aggregates, ordered by level, series and time. `S` contains `` `ids`bottom`idx `` with zero-based bottom positions. `tags` maps each level to its ordered temporal ids. Partial blocks remain in the output.
+- **Global grids**. Use the same dates for all series when applying `S`. On ragged global inputs the reference orders bottom positions by last occurrence, which can disagree with the order of the bottom labels.
 - **Errors**. `invalid_arg` for invalid levels or sizes, missing columns, null inputs, nonnumeric targets, duplicate output columns or invalid options.
 
 ```q
