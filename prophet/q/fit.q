@@ -96,7 +96,8 @@
   init:$[`init in ok; .prophet._check_init o`init; ()!()];
   p1:.prophet._validate_par[p0,init; ns; nk];
   yh:(fm`history)`y;
-  const:(min yh)=max yh;
+  / q `=` is tolerant, so a tiny range on a huge level would compare equal.
+  const:not 0f<(max yh)-min yh;
   skip:const and fm[`growth] in `linear`flat;
   if[skip;
     p1:p0;

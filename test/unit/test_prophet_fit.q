@@ -83,6 +83,12 @@
   (enlist 0f)~fm[`params;`delta]
  }; .tfit.t];
 
+.tfit._check["tiny range on a huge level is not a constant series"; {[t]
+  m:.prophet.model[`uncertainty_samples`n_changepoints`scaling!(0;2;`minmax)];
+  fm:.prophet.fit[m;t;()!()];
+  (not "constant series"~fm[`opt;`reason]) and 0<fm[`opt;`iterations]
+ }; ([] ds:2021.01.01+til 12; y:1e14+0.1*0 1 0 1 0 1 0 1 0 1 0 1f)];
+
 / Count both entry points so a shortcut cannot hide an optimiser call behind diagnostics.
 .tfit.newton:.opt.newton;
 .tfit.lbfgs:.opt.lbfgs;
