@@ -20,7 +20,7 @@
     "qforecast.hts": {
       "path": "hts",
       "namespace": [".hts"],
-      "requires": ["qforecast"]
+      "requires": ["qforecast", "qstats"]
     },
     "qforecast.mlf": {
       "path": "mlf",
@@ -36,7 +36,7 @@
   "dependencies": {
     "qstats": {
       "git": "https://github.com/jsogarro/qstats",
-      "ref": "86b1179726d78f419f4a670bae05e3a879db701c"
+      "ref": "4b7dd603ef1bc6b9751b14e5624ab0f53c066ea5"
     }
   }
 }
