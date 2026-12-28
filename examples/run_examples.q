@@ -467,6 +467,11 @@ if[not .fc.has `.dist.qnorm;
   id:(.ex.hts_r`S)`ids;
   ds:7#2021.02.01;
   naive:120 40 90 15 25 35 45f);
+.ex.mt:.hts.min_trace[(enlist `method)!enlist `ols];
+.ex.oc:.hts.optimal_combination[(enlist `method)!enlist `wls_struct];
+.ex.combined:.hts.reconcile[.ex.hts_yh;.ex.hts_r`S;.ex.hts_r`tags;(.ex.mt;.ex.oc);()!()];
+.ex.check["hts.min_trace total";abs[(first .ex.combined`naive_min_trace_ols)-860f%7]<1e-9;1b];
+.ex.check["hts.optimal_combination total";abs[(first .ex.combined`naive_optimal_combination_wls_struct)-370f%3]<1e-9;1b];
 .ex.hts_rec:.hts.reconcile[
   .ex.hts_yh;
   .ex.hts_r`S;
@@ -540,7 +545,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
-.ex.expected:173;
+.ex.expected:175;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];

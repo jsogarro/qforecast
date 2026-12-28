@@ -38,7 +38,9 @@
     ro:(r`opts),(enlist `name)!enlist r`name;
     $[r[`method]~`bottom_up; .hts._bottom_up ro;
       r[`method]~`top_down; .hts._top_down ro;
-      .hts._middle_out ro]
+      r[`method]~`middle_out; .hts._middle_out ro;
+      r[`method]~`min_trace; .hts.min_trace ro;
+      .hts.optimal_combination ro]
    } each rs;
   nms:{x`name} each rs;
   .fc.validate[(count nms)=count distinct nms; "duplicate reconciler name"];
@@ -169,21 +171,29 @@
   if[needs_fit;
     .fc.validate[has_fit; "fitted table is required for selected reconcilers"]];
   yi:$[needs_fit; .hts._pivot_fitted[o`fitted; s`ids; ic; tc; yc]; ::];
+  history:mnames!(count mnames)#enlist yi;
+  residuals:history;
+  if[any .hts._needs_residuals each recs;
+    residuals:mnames!{[fit;sids;ic;tc;yi;m]
+      .fc.validate[m in cols fit;"missing model column in fitted: ",string m];
+      yi-.hts._pivot_fitted[fit;sids;ic;tc;m]
+     }[o`fitted;s`ids;ic;tc;yi] each mnames];
 
   new_cols:raze {[mnames;r] {[rn;m] `$(string m),"_",rn}[string r`name] each mnames}[mnames] each recs;
   .fc.validate[(count new_cols)=count distinct new_cols; "duplicate reconciled column names"];
   .fc.validate[not any new_cols in cols aligned; "reconciled column collides with existing column in yhat"];
 
   yh_mats:mnames!{[aligned;h;m] h cut `float$aligned m}[aligned;h] each mnames;
-  new_vals:raze {[s;tags;yi;mnames;yh_mats;r]
+  new_vals:raze {[s;tags;history;residuals;mnames;yh_mats;r]
     fn:(.hts._RECONCILERS r`method)`fn;
     ro:r`opts;
-    {[fn;s;tags;yi;ro;yh_mats;m]
-      rv:raze fn[s; yh_mats m; yi; tags; ro];
+    inputs:$[.hts._needs_residuals r;residuals;history];
+    {[fn;s;tags;inputs;ro;yh_mats;m]
+      rv:raze fn[s; yh_mats m; inputs m; tags; ro];
       .fc.validate[not any (null rv) or 0w=abs rv; "non-finite reconciled forecast"];
       rv
-     }[fn;s;tags;yi;ro;yh_mats] each mnames
-   }[s;tags;yi;mnames;yh_mats] each recs;
+     }[fn;s;tags;inputs;ro;yh_mats] each mnames
+   }[s;tags;history;residuals;mnames;yh_mats] each recs;
 
   flip (cols[aligned],new_cols)!(value flip aligned),new_vals
  };

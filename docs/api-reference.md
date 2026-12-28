@@ -1467,6 +1467,32 @@ Constructs a Middle-Out reconciler specification matching `hierarchicalforecast.
 / -> `name`method`opts!(`middle_out_Country_Region_forecast_proportions; `middle_out; `middle_level`top_down_method!(`$"Country/Region"; `forecast_proportions))
 ```
 
+### `.hts.min_trace[opts]`
+
+Builds a MinTrace specification for a hierarchy or grouping. Load qstats before calling the constructor.
+
+- **Arguments** — `opts` is a dictionary with a required symbol `method`. Choose `ols` for identity weights, `wls_struct` for bottom-member counts, `wls_var` for mean squared residuals plus `2e-8`, `mint_cov` for sample covariance or `mint_shrink` for Schäfer–Strimmer shrinkage. The optional non-null symbol `name` defaults to `min_trace_<method>`. For `mint_shrink`, `mint_shr_ridge` sets a finite non-negative floor on each diagonal entry and defaults to `2e-8`.
+- **Returns** — a `` `name`method`opts `` dictionary with ``method=`min_trace`` and the estimator in ``opts`method``.
+- **Errors** — missing qstats functions raise a dependency error. Invalid options, method, name or shrinkage floor signal `invalid_arg`. At reconciliation, the three residual methods require `fitted` and reject near-zero residual sums on more than 98% of series. A singular reduced system signals `ill-conditioned`. For `mint_shrink` the error suggests increasing `mint_shr_ridge`.
+
+```q
+mt:.hts.min_trace[(enlist `method)!enlist `ols];
+mt`name  / `min_trace_ols
+```
+
+### `.hts.optimal_combination[opts]`
+
+Builds an OptimalCombination specification for a hierarchy or grouping. Load qstats first.
+
+- **Arguments** — `opts` is a dictionary requiring the symbol `method` (`ols` or `wls_struct`). The optional non-null symbol `name` defaults to `optimal_combination_<method>`.
+- **Returns** — a `` `name`method`opts `` dictionary with ``method=`optimal_combination``. Both methods produce the corresponding MinTrace forecasts without requiring `fitted`.
+- **Errors** — missing qstats functions raise a dependency error. Invalid options, missing or unsupported methods and invalid names signal `invalid_arg`.
+
+```q
+oc:.hts.optimal_combination[(enlist `method)!enlist `wls_struct];
+oc`name  / `optimal_combination_wls_struct
+```
+
 ### `.hts.reconcile[yhat;S;tags;reconcilers;opts]`
 
 Applies one or more reconciler specifications to every base model column in `yhat`, matching `hierarchicalforecast.core.HierarchicalReconciliation.reconcile`.
@@ -1477,7 +1503,7 @@ Applies one or more reconciler specifications to every base model column in `yha
   - `tags`: non-empty level-to-ids dictionary partitioning ``S`ids`` (every series id in ``S`ids`` appears in `tags`, with no unknown ids).
   - `reconcilers`: single reconciler spec dictionary or non-empty list of reconciler specs with distinct `name` values.
   - `opts`: dictionary accepting optional keys:
-    - `fitted`: unkeyed in-sample table with `id_col`, `time_col`, and `target_col` (required by reconcilers that use historical data)
+    - `fitted` holds the unkeyed in-sample table with `id_col`, `time_col` and `target_col` for historical methods. MinTrace residual methods also require a numeric prediction column for each selected model. Missing observations and predictions yield null residuals.
     - `models`: symbol atom or non-empty symbol list restricting which base model columns in `yhat` are reconciled
     - `id_col`, `time_col`, `target_col`: custom column names (defaults `` `id`ds`y ``)
     - `intervals_method`: one of `` `normality`bootstrap`permbu`conformal ``

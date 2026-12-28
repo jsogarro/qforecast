@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from unittest import TestCase
 
 import hierarchicalforecast
 import numpy as np
@@ -22,10 +23,14 @@ from hierarchicalforecast.methods import (
     BottomUpSparse,
     MiddleOut,
     MiddleOutSparse,
+    MinTrace,
+    MinTraceSparse,
+    OptimalCombination,
     TopDown,
     TopDownSparse,
 )
 from hierarchicalforecast.utils import aggregate, is_strictly_hierarchical
+from scipy.sparse import csr_matrix
 from statsforecast import StatsForecast
 from statsforecast.models import AutoETS, Naive
 
@@ -737,9 +742,128 @@ def gen_hts_single() -> dict[str, Any]:
     return data
 
 
+def _shrink_reference(weights: np.ndarray, residuals: np.ndarray) -> dict[str, Any]:
+    # The backend exposes only W. Recover its common off-diagonal multiplier
+    # from the largest pairwise covariance to avoid division by a small value.
+    cov = pd.DataFrame(residuals.T).cov().to_numpy()
+    np.fill_diagonal(cov, 0)
+    i, j = np.unravel_index(np.nanargmax(np.abs(cov)), cov.shape)
+    return {"intensity": weights[i, j] / cov[i, j], "W": weights[:30, :30].tolist()}
+
+
+def _mint_case(name: str, panel: tuple[pd.DataFrame, list[list[str]]]) -> dict[str, Any]:
+    df, spec = panel
+    y, summing, tags = aggregate(df=df, spec=spec, sparse_s=False)
+    season = 12 if name == "strict_3level" else 1
+    sf = StatsForecast(models=[Naive(), AutoETS(season_length=season)], freq="MS", n_jobs=1)
+    forecasts = sf.forecast(df=y, h=4, fitted=True)
+    fitted = sf.forecast_fitted_values()
+    matrix = summing.iloc[:, 1:].to_numpy(dtype=float)
+    ids = summing["unique_id"]
+    expected = {}
+    shrink = {}
+    for model in ("Naive", "AutoETS"):
+        hist = fitted.pivot(index="unique_id", columns="ds", values=["y", model]).loc[ids]
+        args = {
+            "S": matrix,
+            "y_hat": forecasts.pivot(index="unique_id", columns="ds", values=model).loc[ids].to_numpy(),
+            "y_insample": hist["y"].to_numpy(),
+            "y_hat_insample": hist[model].to_numpy(),
+        }
+        for method in ("ols", "wls_struct", "wls_var", "mint_shrink", "mint_cov"):
+            # Naive residuals are coherent, so their constraint covariance is zero.
+            if model == "Naive" and method == "mint_cov":
+                continue
+            rec = MinTrace(method=method)
+            mean = rec.fit_predict(**args)["mean"]
+            if method == "mint_cov":
+                # Covariance is invariant to jointly reversing the history.
+                reverse = args | {k: v[:, ::-1] for k, v in args.items() if k.endswith("insample")}
+                other = MinTrace(method=method).fit_predict(**reverse)["mean"]
+                np.testing.assert_allclose(mean, other, rtol=0, atol=1e-8 if name == "wide" else 1e-9)
+            expected[f"{model}_min_trace_{method}"] = mean.ravel().tolist()
+            if method == "mint_shrink":
+                shrink[model] = _shrink_reference(rec.W, args["y_insample"] - args["y_hat_insample"])
+            if method in ("ols", "wls_struct"):
+                oc = OptimalCombination(method=method)
+                expected[f"{model}_optimal_combination_{method}"] = oc.fit_predict(**args)["mean"].ravel().tolist()
+    return {
+        "name": name,
+        "S": _extract_s_struct(summing),
+        "tags": {k: v.tolist() for k, v in tags.items()},
+        "tag_levels": list(tags),
+        "Y_hat": _serialize_df(forecasts, str_cols={"unique_id"}, date_cols={"ds"}),
+        "Y": _serialize_df(fitted, str_cols={"unique_id"}, date_cols={"ds"}),
+        "expected": expected,
+        "shrink": shrink,
+    }
+
+
+def _mint_guards() -> dict[str, Any]:
+    matrix = np.vstack([np.ones(4), np.eye(4)])
+    forecasts = np.array([[30, 50], [6, 8], [4, 7], [5, 9], [8, 10]], dtype=float)
+    residuals = np.array([[1, 2, 4], [2, 4, 1], [4, 1, 2], [2, 1, 4], [4, 2, 1]], dtype=float)
+    args = {"y_hat": forecasts, "y_insample": residuals, "y_hat_insample": np.zeros_like(residuals)}
+    rec = MinTrace(method="mint_cov")
+    result = rec.fit_predict(S=matrix, **args)["mean"]
+    if np.linalg.matrix_rank(rec.W) != 2:
+        raise AssertionError("expected rank-two covariance")
+    # Sparse wls_var uses sample variance. Permutations make both diagonals
+    # proportional while the forecasts still require a nonzero adjustment.
+    sparse = {}
+    for method in ("ols", "wls_struct", "wls_var"):
+        sp = MinTraceSparse(method=method).fit_predict(S=csr_matrix(matrix), **args)["mean"]
+        dense = MinTrace(method=method).fit_predict(S=matrix, **args)["mean"]
+        np.testing.assert_allclose(sp, dense, atol=1e-9, rtol=0)
+        sparse[method] = sp.tolist()
+    singular = matrix @ residuals[1:]
+    with TestCase().assertRaisesRegex(Exception, "ill-conditioned") as caught:
+        rec.fit_predict(S=matrix, **(args | {"y_insample": singular}))
+    masked = np.array([[1, 2, 3, 4], [2, np.nan, 4, 6], [np.nan, 2, 3, 4],
+                       [1, 2, 4, np.nan], [2, np.nan, np.nan, np.nan]])
+    masked_args = {"y_insample": masked, "y_hat_insample": np.zeros_like(masked)}
+    shrink = MinTrace(method="mint_shrink", mint_shr_ridge=0.5)
+    mean = shrink.fit_predict(S=matrix, y_hat=forecasts, **masked_args)["mean"]
+    cov = MinTrace(method="mint_cov")
+    cov_mean = cov.fit_predict(S=matrix, y_hat=forecasts, **masked_args)["mean"]
+    return {
+        "S": matrix.tolist(), "forecasts": forecasts.tolist(), "residuals": residuals.tolist(),
+        "rank_two": result.tolist(), "sparse": sparse, "singular": singular.tolist(),
+        "error": str(caught.exception), "masked": [list(map(_fmt_float, row)) for row in masked],
+        "shrink": _shrink_reference(shrink.W, masked), "shrink_mean": mean.tolist(),
+        "cov": cov.W.tolist(), "cov_mean": cov_mean.tolist(),
+    }
+
+
+def gen_hts_mintrace() -> dict[str, Any]:
+    # Nearly identical trends across levels make the first 36 months alone
+    # unstable under history reversal. Add a period of higher volatility.
+    grouped, spec = _make_grouped(n_periods=36)
+    later = grouped.copy()
+    later["ds"] += pd.DateOffset(months=36)
+    later["y"] *= np.random.default_rng(312).uniform(0.5, 1.5, len(later))
+    data = {
+        "hierarchicalforecast_version": hierarchicalforecast.__version__,
+        "statsforecast_version": statsforecast.__version__,
+        "numpy_version": np.__version__,
+        "pandas_version": pd.__version__,
+        "guards": _mint_guards(),
+        "cases": [
+            _mint_case("strict_3level", _make_strict_3level(n_periods=60)),
+            _mint_case("grouped", (pd.concat([grouped, later], ignore_index=True), spec)),
+            _mint_case("wide", _make_wide(n_periods=24)),
+        ],
+    }
+    with (OUT_DIR / "hts_mintrace.json").open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, allow_nan=False, indent=2)
+        fh.write("\n")
+    return data
+
+
 def main() -> None:
     gen_hts_aggregate()
     gen_hts_single()
+    gen_hts_mintrace()
 
 
 if __name__ == "__main__":
