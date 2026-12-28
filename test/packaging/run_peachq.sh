@@ -279,6 +279,10 @@ EOF
 .t.p:use`qforecast.prophet;
 ok:all (
   1b~.t.fc.fc.require[`qstats;`.dist.qnorm`.lm.fit`.opt.lbfgs];
+  `garch~(.t.sf.garch[()!()])`alias;
+  `arch~(.t.sf.arch[()!()])`alias;
+  `min_trace_ols~(.t.hts.min_trace[(enlist `method)!enlist `ols])`name;
+  `optimal_combination_ols~(.t.hts.optimal_combination[(enlist `method)!enlist `ols])`name;
   `rwd~(.t.sf.rwd[()!()])`alias;
   `bottom_up~(.t.hts.bottom_up[])`name;
   `lag1~.t.mlf.feature_name[.t.mlf.lag[]; 1];
