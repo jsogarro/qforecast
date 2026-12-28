@@ -2,8 +2,20 @@
 
 .tfit.ref:.j.k raze read0 `:test/reference/prophet_fit.json;
 .tfit.settings:.tfit.ref`oracle_settings;
-.tfit.yhat_gate:0.0105;
-.tfit.delta_gate:1.3;
+.tfit.yhat_gate:0.01;
+.tfit.delta_gate:0.3;
+/ Cases whose delta (and for hourly_1440_logistic also yhat) error exceeds the global gate. Columns: case, yhat bound
+/ (scaled), delta bound, measured yhat and delta error (larger of both engines). Each bound is the measurement rounded up.
+/ Reason: q's fit has a higher posterior than Prophet's stopping point, which the test asserts (lp gap > 1e-3) for these cases.
+.tfit.exceptions:flip `name`yhat`delta!flip (
+  (`daily_731_logistic;      0.01;   0.80);   / measured 0.0024, 0.797
+  (`daily_730_default;       0.01;   0.39);   / measured 0.0051, 0.388
+  (`daily_730_multiplicative;0.01;   0.41);   / measured 0.0047, 0.400
+  (`daily_730_logistic;      0.01;   1.26);   / measured 0.0076, 1.253
+  (`daily_730_holidays;      0.01;   0.40);   / measured 0.0051, 0.399
+  (`hourly_1440_logistic;    0.0104; 0.83);   / measured 0.01027, 0.828
+  (`monthly_120_logistic;    0.01;   0.50);   / measured 0.0032, 0.499
+  (`holiday_730_logistic;    0.01;   0.32));  / measured 0.0032, 0.312
 .tst.assert["prophet fit oracle settings";
   (0b~.tfit.settings`jacobian) and (17=.tfit.settings`sig_figs) and "constrained"~.tfit.settings`params_scale];
 .tst.assert["prophet fit seven series x four configurations"; 28=count distinct {x`name} each .tfit.ref`cases];
@@ -81,10 +93,14 @@
   dd:max abs dl-dref;
   detail:"lp gap, scaled yhat error, delta error: ",-3!(gap;dy;dd);
   -1 "  ",c[`name]," ",detail;
-  / Gate 3 bounds are the measured gaps (plan wave P4): the q fit passes Prophet's stopping point.
+  / Gate 3: the q fit passes Prophet's stopping point; global bounds yhat 0.01 and delta 0.3, exceptions listed above.
+  ex:select from .tfit.exceptions where name=`$c`name;
+  yg:$[count ex; first ex`yhat; .tfit.yhat_gate];
+  dg:$[count ex; first ex`delta; .tfit.delta_gate];
   if[not gap>=-1e-6; 'detail];
-  if[not .tst._approx_ok[yh;yref;.tfit.yhat_gate*c`y_scale]; 'detail];
-  if[not .tst._approx_ok[dl;dref;.tfit.delta_gate]; 'detail];
+  if[count[ex] and not gap>1e-3; 'detail];
+  if[not .tst._approx_ok[yh;yref;yg*c`y_scale]; 'detail];
+  if[not .tst._approx_ok[dl;dref;dg]; 'detail];
   `ok
  };
 
