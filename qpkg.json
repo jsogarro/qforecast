@@ -30,7 +30,7 @@
     "qforecast.prophet": {
       "path": "prophet",
       "namespace": [".prophet"],
-      "requires": ["qforecast"]
+      "requires": ["qforecast", "qstats"]
     }
   },
   "dependencies": {

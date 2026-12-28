@@ -87,6 +87,7 @@
   df:sr`df;
   nt:count df;
   tc:m2`changepoints_t;
+  m2[`history_dates]:asc distinct t`ds;
   ns:count tc;
   nk:count fr`cols;
   ti:(`linear`logistic`flat)?m2`growth;
