@@ -34,6 +34,10 @@
 .tst.assert_throws["ARCH rejects infinite p";{.sf.arch[(enlist `p)!enlist 0W]}];
 .tst.assert_throws["GARCH rejects infinite q";{.sf.garch[`p`q!1 0Wi]}];
 .tst.assert_throws["ARCH rejects q";{.sf.arch[`p`q!1 1]}];
+.tst.assert_throws_like["ARCH rejects infinite integer returns";{
+  m:.sf.arch[()!()];
+  m[`fit][(enlist `y)!enlist 1 2 3 0W;m`opts]
+ };"invalid_arg: returns must be finite"];
 .tst.assert_throws_like["GARCH n below p+q+2";{
   .tsg.fit .sf.garch[`p`q!4 2]
  };"invalid_arg: need at least p+q+2 observations"];

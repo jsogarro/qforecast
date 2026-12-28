@@ -65,10 +65,13 @@
   `model`params`n`fitted`resid`sigma`draws!(o`model;par;n;fv;r;.sf._sigma[r;1];o`draws)
  };
 
+.sf._garch_finite:{[v] not any (null v) or abs[v] in (0Wh;0Wi;0W;0We;0w)};
+
 .sf._garch_fit:{[ctx;o]
-  y:`float$ctx`y; p:o`p; q:o`q;
+  y:ctx`y; p:o`p; q:o`q;
   .fc.validate[count[y]>=p+q+2;"need at least p+q+2 observations"];
-  .fc.validate[all (not null y) and 0w>abs y;"returns must be finite"];
+  .fc.validate[.sf._garch_finite y;"returns must be finite"];
+  y:`float$y;
   opts:`bounds`factr`pgtol!(1e-8 0w;100f;1e-7);
   fit:.opt.lbfgs[.sf._garch_objective[y;p;q;];(::);(1+p+q)#0.1;opts];
   .sf._garch_state[y;o;.sf._garch_project fit`x]
@@ -95,7 +98,7 @@
     .fc.validate[(2=count d) and all `fitted`forecast in key d;"draws requires fitted and forecast"];
     d:{[v]
       .fc.validate[type[v] in 5 6 7 8 9h;"draws must be numeric vectors"];
-      .fc.validate[not any (null v) or abs[v] in (0Wh;0Wi;0W;0We;0w);"draws must be finite"];
+      .fc.validate[.sf._garch_finite v;"draws must be finite"];
       `float$v
      } each d];
   mo:`model`p`q`draws!(nm;`long$p;`long$q;d);
