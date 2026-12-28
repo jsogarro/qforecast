@@ -156,9 +156,13 @@
   if[.prophet._has_json[d;`train_holiday_names]; m[`train_holiday_names]:`$(.j.k d`train_holiday_names)`data];
   if[.prophet._has_json[d;`changepoints]; m[`changepoints]:.prophet._json_dates (.j.k d`changepoints)`data];
   if[.prophet._has_json[d;`history_dates];
-    m[`history_dates]:.prophet._json_dates (.j.k d`history_dates)`data;
-    if[14h=type m`history_dates; m[`start]:`date$m`start]];
-  if[.prophet._has_json[d;`history]; m[`history]:.prophet._read_frame d`history];
+    hd:.prophet._json_dates (.j.k d`history_dates)`data;
+    m[`history_dates]:hd;
+    if[count hd; m[`start]:hd first iasc abs (`timestamp$hd)-m`start]];
+  / History excludes missing targets and retains precision lost in epoch seconds.
+  if[.prophet._has_json[d;`history];
+    m[`history]:.prophet._read_frame d`history;
+    if[count m`history; m[`start]:min m[`history]`ds]];
   if[.prophet._has_json[d;`train_component_cols];
     cc:.prophet._read_frame d`train_component_cols;
     m[`train_component_cols]:cc;

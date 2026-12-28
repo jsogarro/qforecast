@@ -22,6 +22,16 @@
   0f~(.prophet.from_json .j.j (enlist `y_min) _ d)`y_min
  };.tput.fm];
 
+.tput.check["fractional timestamp start and fixed forecast survive JSON";{[t]
+  t[`ds]:2021.01.01D03:15:00.001+0D00:00:01*til count t;
+  fm:.prophet.fit[.tput.m;t;()!()];
+  g:.prophet.from_json .prophet.to_json fm;
+  a:(.prophet.predict[fm;t;()!()])`yhat;
+  b:(.prophet.predict[g;t;()!()])`yhat;
+  if[not fm[`start]~g`start; '-3!(fm`start;g`start;max abs a-b)];
+  .tst._approx_ok[a;b;1e-9]
+ };.tput.t];
+
 .tput.check["Python export of a q fit";{[t]
   t[`temp]:12 11 12 13 14 15 13 18 17 16 13 12f;
   m:.prophet.add_regressor[.tput.m;`temp;()!()];
