@@ -312,6 +312,17 @@ if[not .fc.has `.dist.qnorm;
 .ex.demand[`adida;1.98];
 .ex.demand[`imapa;1.432098];
 .ex.demand[`tsb;0.9476208];
+
+.ex.returns:([] id:8#`asset;ds:2020.01.01+til 8;y:1 -2 0.5 1 -1 0.2 -0.4 1.2);
+.ex.shocks:`fitted`forecast!(7#0f;1 -1f);
+.ex.volatility:{[m]
+  f:m[`fit][(enlist `y)!enlist .ex.returns`y;m`opts];
+  r:m[`predict][f;2;()!();()];
+  (all 0f<r`sigma2) and .ex.approx[r`mean;1 -1f*sqrt r`sigma2;1e-10]
+ };
+.ex.check["sf.garch";@[{.ex.volatility .sf.garch x};(enlist `draws)!enlist .ex.shocks;{x}];1b];
+.ex.check["sf.arch";@[{.ex.volatility .sf.arch x};(enlist `draws)!enlist .ex.shocks;{x}];1b];
+
 .ex.sf_res:.fc.forecast[(.sf.rwd[()!()]; .sf.historic_average[()!()]);
   .ex.t6; 2; `level`fitted!(80 95; 1b)];
 .ex.check["sf analytic intervals cols";
@@ -557,7 +568,7 @@ if[not .fc.has `.dist.qnorm;
 .ex.check["prophet.logpost_grad sigma_obs at residual 0";
   1e-12>abs (.ex.pgrad`sigma_obs)+14f; 1b];
 
-.ex.expected:179;
+.ex.expected:181;
 .ex.ok:.ex.ok and .ex.cnt=.ex.expected;
 -1 $[.ex.ok; "EXAMPLES OK ("; "EXAMPLES FAILED ("],string[.ex.cnt],"/",string[.ex.expected],")";
 exit $[.ex.ok; 0; 1];
