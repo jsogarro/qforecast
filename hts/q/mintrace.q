@@ -11,7 +11,7 @@
   ro:(enlist `method)!enlist m;
   if[m~`mint_shrink;
     ridge:$[`mint_shr_ridge in key o;o`mint_shr_ridge;2e-8];
-    .fc.validate[$[(type ridge) in -5 -6 -7 -8 -9h;(ridge>=0) and (1f*ridge)<0w;0b];
+    .fc.validate[$[(type ridge) in -5 -6 -7 -8 -9h;(ridge>=0) and not ridge in (0Wh;0Wi;0W;0We;0w);0b];
       "mint_shr_ridge must be a finite non-negative number"];
     ro:`method`mint_shr_ridge!(m;`float$ridge)];
   `name`method`opts!(name;kind;ro)

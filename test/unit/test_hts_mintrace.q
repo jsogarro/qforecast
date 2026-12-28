@@ -39,6 +39,7 @@
 .tst.assert_throws["hts3 unsupported method";{.th3.mt `bad}];
 .tst.assert_throws["hts3 optimal rejects residual method";{.th3.rec[`optimal_combination;`wls_var]}];
 .tst.assert_throws["hts3 invalid ridge";{.hts.min_trace[`method`mint_shr_ridge!(`mint_shrink;-1f)]}];
+.tst.assert_throws["hts3 infinite integer ridge";{.hts.min_trace[`method`mint_shr_ridge!(`mint_shrink;0W)]}];
 .tst.assert_throws_like["hts3 missing fitted";{.th3.run[.th3.mt `mint_cov;.th3.yh;::]};"*fitted table*"];
 .tst.assert_throws_like["hts3 missing prediction";{
   fit:delete m from .th3.fit .th3.g`residuals;
