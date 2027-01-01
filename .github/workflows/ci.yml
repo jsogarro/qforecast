@@ -95,8 +95,12 @@ jobs:
         run: sh test/packaging/run_peachq.sh
 
   fixtures:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
+    env:
+      VECLIB_MAXIMUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

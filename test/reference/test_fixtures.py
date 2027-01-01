@@ -582,7 +582,7 @@ class FixtureToolingTests(unittest.TestCase):
     def _assert_standard_runners(
         self, workflow: dict[str, object], expected_runs_on: dict[str, str], name: str
     ) -> None:
-        allowed = {"ubuntu-latest", "macos-15"}
+        allowed = {"ubuntu-latest", "macos-26"}
         jobs = workflow.get("jobs") or {}
         self.assertIsInstance(jobs, dict, f"{name} has no jobs")
         self.assertEqual(set(jobs), set(expected_runs_on), name)
@@ -593,6 +593,12 @@ class FixtureToolingTests(unittest.TestCase):
             self.assertIn(runner, allowed, f"{name}:{job_name} disallowed runner {runner!r}")
             self.assertEqual(runner, want_runner, f"{name}:{job_name}")
 
+    def _assert_numerical_env(self, job: dict[str, object], label: str) -> None:
+        env_cfg = job.get("env") or {}
+        self.assertIsInstance(env_cfg, dict, f"{label} missing env mapping")
+        for key in ("VECLIB_MAXIMUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            self.assertEqual(str(env_cfg.get(key)), "1", f"{label} must pin {key}=1")
+
     def test_ci_workflows_wire_hashed_install_fast_slow_and_prophet_scoring(self) -> None:
         ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
         _assert_workflow_security(ci, "ci.yml")
@@ -601,7 +607,7 @@ class FixtureToolingTests(unittest.TestCase):
             {
                 "test-peachq": "ubuntu-latest",
                 "test-peachq-use": "ubuntu-latest",
-                "fixtures": "macos-15",
+                "fixtures": "macos-26",
                 "lint": "ubuntu-latest",
             },
             "ci.yml",
@@ -618,6 +624,7 @@ class FixtureToolingTests(unittest.TestCase):
         self.assertNotIn("pip install -c", peachq_run)
 
         self._assert_setup_python_step(ci["jobs"]["fixtures"], "ci.yml:fixtures")
+        self._assert_numerical_env(ci["jobs"]["fixtures"], "ci.yml:fixtures")
         fast_run = _all_steps_text(ci["jobs"]["fixtures"])
         self.assertIn("scripts/setup_fixture_env.sh", fast_run)
         self.assertIn("test/reference/test_fixtures.py", fast_run)
@@ -626,7 +633,8 @@ class FixtureToolingTests(unittest.TestCase):
         self.assertTrue(SLOW_WORKFLOW.is_file(), f"missing {SLOW_WORKFLOW}")
         slow = yaml.safe_load(SLOW_WORKFLOW.read_text(encoding="utf-8"))
         _assert_workflow_security(slow, "fixtures-slow.yml")
-        self._assert_standard_runners(slow, {"fixtures-slow": "macos-15"}, "fixtures-slow.yml")
+        self._assert_standard_runners(slow, {"fixtures-slow": "macos-26"}, "fixtures-slow.yml")
+        self._assert_numerical_env(slow["jobs"]["fixtures-slow"], "fixtures-slow.yml:fixtures-slow")
         slow_on = slow.get("on") or slow.get(True)
         self.assertIn("schedule", slow_on)
         self.assertIn("workflow_dispatch", slow_on)
