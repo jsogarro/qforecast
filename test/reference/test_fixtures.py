@@ -79,6 +79,14 @@ def _offline_pip_env(wheelhouse: Path, extra: dict[str, str] | None = None) -> d
     return env
 
 
+def _load_check_fixtures():
+    if str(REF_DIR) not in sys.path:
+        sys.path.insert(0, str(REF_DIR))
+    import check_fixtures
+
+    return check_fixtures
+
+
 def _parse_lock_entries(text: str) -> dict[str, tuple[str, list[str]]]:
     entries: dict[str, tuple[str, list[str]]] = {}
     logical_lines: list[str] = []
@@ -107,6 +115,32 @@ def _parse_lock_entries(text: str) -> dict[str, tuple[str, list[str]]]:
         hashes = parts[1:]
         entries[name] = (version, hashes)
     return entries
+
+
+def _all_steps_text(job: dict[str, object]) -> str:
+    steps = job.get("steps") or []
+    return "\n".join(str(step.get("run", "")) for step in steps if isinstance(step, dict))
+
+
+def _assert_workflow_security(workflow: dict[str, object], name: str) -> None:
+    if workflow.get("permissions") != {"contents": "read"}:
+        raise AssertionError(f"{name} must set permissions: contents: read")
+    jobs = workflow.get("jobs") or {}
+    if not isinstance(jobs, dict) or not jobs:
+        raise AssertionError(f"{name} has no jobs")
+    for job_name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict) or "uses" not in step:
+                continue
+            uses = str(step["uses"])
+            if not _SHA_USES_RE.match(uses):
+                raise AssertionError(f"{name}:{job_name} action not SHA-pinned: {uses}")
+            if uses.startswith("actions/checkout@"):
+                with_cfg = step.get("with") or {}
+                if not isinstance(with_cfg, dict) or with_cfg.get("persist-credentials") is not False:
+                    raise AssertionError(f"{name}:{job_name} checkout must set persist-credentials: false")
 
 
 class FixtureToolingTests(unittest.TestCase):
@@ -335,6 +369,272 @@ class FixtureToolingTests(unittest.TestCase):
                     sm_res.returncode, 0, f"wrong statsmodels passed under PYTHONOPTIMIZE={opt_level}"
                 )
                 self.assertIn("expected statsmodels 0.14.6, got 0.14.5", sm_res.stdout + sm_res.stderr)
+
+    def test_fixture_inventory_disjoint_and_complete(self) -> None:
+        check_fixtures = _load_check_fixtures()
+
+        fast_files = {name for spec in check_fixtures.FAST_SPECS for name in spec.outputs}
+        slow_files = {name for spec in check_fixtures.SLOW_SPECS for name in spec.outputs}
+        self.assertFalse(fast_files & slow_files, f"overlap: {fast_files & slow_files}")
+
+        committed = {p.name for p in REF_DIR.glob("*.json")}
+        self.assertEqual(fast_files | slow_files, committed)
+
+        for spec in (*check_fixtures.FAST_SPECS, *check_fixtures.SLOW_SPECS):
+            self.assertTrue((REF_DIR / spec.script).is_file(), f"missing {spec.script}")
+
+        # Auto-selection (AutoETS) and Prophet fixtures belong in the slow set.
+        for slow_name in (
+            "hts_single.json",
+            "hts_mintrace.json",
+            "prophet_trend.json",
+            "prophet_features.json",
+            "prophet_logpost.json",
+            "prophet_fit.json",
+            "prophet_util.json",
+        ):
+            self.assertIn(slow_name, slow_files)
+            self.assertNotIn(slow_name, fast_files)
+
+        for fast_name in (
+            "panel.json",
+            "sf_baseline.json",
+            "mlf_lagtfm.json",
+            "hts_aggregate.json",
+            "hts_temporal.json",
+        ):
+            self.assertIn(fast_name, fast_files)
+
+    def test_environment_pin_d8(self) -> None:
+        check_fixtures = _load_check_fixtures()
+
+        info = check_fixtures.check_environment()
+        self.assertEqual(info["python"], "3.12")
+        self.assertEqual(info["statsmodels"], "0.14.6")
+        self.assertEqual(info["pmdarima"], "2.1.1")
+        self.assertEqual(info["statsforecast"], "2.1.1")
+        self.assertEqual(info["prophet"], "1.6.0")
+
+    def test_check_environment_rejects_incorrect_pins(self) -> None:
+        check_fixtures = _load_check_fixtures()
+
+        fake_vi = types.SimpleNamespace(major=3, minor=11)
+        with (
+            mock.patch.object(check_fixtures.sys, "version_info", fake_vi),
+            self.assertRaisesRegex(RuntimeError, r"Expected Python 3\.12"),
+        ):
+            check_fixtures.check_environment()
+
+        import prophet
+        import statsmodels
+
+        with (
+            mock.patch.object(statsmodels, "__version__", "0.15.0"),
+            self.assertRaisesRegex(RuntimeError, r"Expected statsmodels==0\.14\.6, got 0\.15\.0"),
+        ):
+            check_fixtures.check_environment()
+
+        with (
+            mock.patch.object(prophet, "__version__", "1.5.0"),
+            self.assertRaisesRegex(RuntimeError, r"Expected prophet==1\.6\.0, got 1\.5\.0"),
+        ):
+            check_fixtures.check_environment()
+
+    def test_check_inventory_rejects_missing_unregistered_and_overlap(self) -> None:
+        check_fixtures = _load_check_fixtures()
+        self.assertTrue(CHECK_SCRIPT.is_file(), f"missing {CHECK_SCRIPT}")
+
+        with tempfile.TemporaryDirectory(prefix="qfc-inv-") as tmp:
+            tmp_ref = Path(tmp)
+            for path in REF_DIR.glob("*.json"):
+                shutil.copy2(path, tmp_ref / path.name)
+
+            (tmp_ref / "hts_temporal.json").unlink()
+            with self.assertRaisesRegex(ValueError, r"missing committed fixtures:.*hts_temporal\.json"):
+                check_fixtures.check_inventory(tmp_ref)
+            miss_cli = subprocess.run(
+                [sys.executable, str(CHECK_SCRIPT), "--set", "fast", "--ref-dir", str(tmp_ref)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(miss_cli.returncode, 0)
+            self.assertIn("missing committed fixtures", miss_cli.stdout + miss_cli.stderr)
+            self.assertIn("hts_temporal.json", miss_cli.stdout + miss_cli.stderr)
+
+            shutil.copy2(REF_DIR / "hts_temporal.json", tmp_ref / "hts_temporal.json")
+            (tmp_ref / "orphan.json").write_text("{}\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"unregistered fixtures:.*orphan\.json"):
+                check_fixtures.check_inventory(tmp_ref)
+            orphan_cli = subprocess.run(
+                [sys.executable, str(CHECK_SCRIPT), "--set", "fast", "--ref-dir", str(tmp_ref)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(orphan_cli.returncode, 0)
+            self.assertIn("unregistered fixtures", orphan_cli.stdout + orphan_cli.stderr)
+            self.assertIn("orphan.json", orphan_cli.stdout + orphan_cli.stderr)
+
+        overlap_spec = check_fixtures.FixtureSpec(
+            script="gen_hts.py", args=(), outputs=("hts_temporal.json",)
+        )
+        with (
+            mock.patch.object(check_fixtures, "SLOW_SPECS", (*check_fixtures.SLOW_SPECS, overlap_spec)),
+            self.assertRaisesRegex(ValueError, r"both fast and slow.*hts_temporal\.json"),
+        ):
+            check_fixtures.check_inventory(REF_DIR)
+
+    def test_gen_hts_only_selects_requested_outputs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qfc-hts-only-") as tmp:
+            out_dir = Path(tmp)
+            env = dict(os.environ, QFORECAST_FIXTURE_OUT_DIR=str(out_dir))
+            res = subprocess.run(
+                [sys.executable, str(REF_DIR / "gen_hts.py"), "--only", "temporal"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            produced = sorted(p.name for p in out_dir.glob("*.json"))
+            self.assertEqual(produced, ["hts_temporal.json"])
+            self.assertEqual(
+                (out_dir / "hts_temporal.json").read_bytes(),
+                (REF_DIR / "hts_temporal.json").read_bytes(),
+            )
+
+    def test_verify_fixtures_passes_detects_diff_and_wrong_outputs_without_full_regen(self) -> None:
+        check_fixtures = _load_check_fixtures()
+        with tempfile.TemporaryDirectory(prefix="qfc-verify-") as tmp:
+            root = Path(tmp)
+            tmp_ref = root / "ref"
+            tmp_scripts = root / "scripts"
+            tmp_ref.mkdir()
+            tmp_scripts.mkdir()
+            for path in REF_DIR.glob("*.json"):
+                shutil.copy2(path, tmp_ref / path.name)
+
+            for spec in check_fixtures.FAST_SPECS:
+                (tmp_scripts / spec.script).write_text(
+                    "import os, shutil\n"
+                    "from pathlib import Path\n"
+                    f"src = Path({str(REF_DIR)!r})\n"
+                    "dst = Path(os.environ['QFORECAST_FIXTURE_OUT_DIR'])\n"
+                    f"for name in {spec.outputs!r}:\n"
+                    "    shutil.copy2(src / name, dst / name)\n",
+                    encoding="utf-8",
+                )
+
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                rc = check_fixtures.verify_fixtures(
+                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
+                )
+            self.assertEqual(rc, 0, out_buf.getvalue() + err_buf.getvalue())
+            self.assertIn("FIXTURES OK (fast: 15 files)", out_buf.getvalue())
+
+            target = tmp_ref / "hts_temporal.json"
+            target.write_text(target.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                rc_diff = check_fixtures.verify_fixtures(
+                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
+                )
+            self.assertEqual(rc_diff, 1)
+            self.assertIn("DIFF hts_temporal.json", err_buf.getvalue())
+
+            shutil.copy2(REF_DIR / "hts_temporal.json", target)
+            (tmp_scripts / "gen_mlf.py").write_text(
+                "import os\n"
+                "from pathlib import Path\n"
+                "dst = Path(os.environ['QFORECAST_FIXTURE_OUT_DIR'])\n"
+                "(dst / 'mlf_lagtfm.json').write_text('{}\\n', encoding='utf-8')\n"
+                "(dst / 'unexpected.json').write_text('{}\\n', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                rc_wrong = check_fixtures.verify_fixtures(
+                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
+                )
+            self.assertEqual(rc_wrong, 1)
+            self.assertIn("gen_mlf.py", err_buf.getvalue())
+            self.assertIn("unexpected.json", err_buf.getvalue())
+
+    def _assert_setup_python_step(self, job: dict[str, object], label: str) -> None:
+        steps = job.get("steps") or []
+        matches = [
+            step
+            for step in steps
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/setup-python@")
+        ]
+        self.assertEqual(len(matches), 1, f"{label} must have one actions/setup-python step")
+        with_cfg = matches[0].get("with") or {}
+        self.assertIsInstance(with_cfg, dict, f"{label} actions/setup-python missing with config")
+        self.assertEqual(str(with_cfg.get("python-version")), "3.12", label)
+        self.assertEqual(with_cfg.get("cache"), "pip", label)
+        self.assertEqual(with_cfg.get("cache-dependency-path"), "test/reference/requirements.lock", label)
+
+    def _assert_standard_runners(
+        self, workflow: dict[str, object], expected_runs_on: dict[str, str], name: str
+    ) -> None:
+        allowed = {"ubuntu-latest", "macos-15"}
+        jobs = workflow.get("jobs") or {}
+        self.assertIsInstance(jobs, dict, f"{name} has no jobs")
+        self.assertEqual(set(jobs), set(expected_runs_on), name)
+        for job_name, want_runner in expected_runs_on.items():
+            job = jobs[job_name]
+            self.assertIsInstance(job, dict, f"{name}:{job_name}")
+            runner = job.get("runs-on")
+            self.assertIn(runner, allowed, f"{name}:{job_name} disallowed runner {runner!r}")
+            self.assertEqual(runner, want_runner, f"{name}:{job_name}")
+
+    def test_ci_workflows_wire_hashed_install_fast_slow_and_prophet_scoring(self) -> None:
+        ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+        _assert_workflow_security(ci, "ci.yml")
+        self._assert_standard_runners(
+            ci,
+            {
+                "test-peachq": "ubuntu-latest",
+                "test-peachq-use": "ubuntu-latest",
+                "fixtures": "macos-15",
+                "lint": "ubuntu-latest",
+            },
+            "ci.yml",
+        )
+        ci_on = ci.get("on") or ci.get(True)
+        self.assertIn("push", ci_on)
+        self.assertIn("pull_request", ci_on)
+        self.assertEqual(ci_on["push"]["branches"], ["main"])
+
+        self._assert_setup_python_step(ci["jobs"]["test-peachq"], "ci.yml:test-peachq")
+        peachq_run = _all_steps_text(ci["jobs"]["test-peachq"])
+        self.assertIn("scripts/setup_fixture_env.sh", peachq_run)
+        self.assertIn("test/reference/check_prophet_json.py", peachq_run)
+        self.assertNotIn("pip install -c", peachq_run)
+
+        self._assert_setup_python_step(ci["jobs"]["fixtures"], "ci.yml:fixtures")
+        fast_run = _all_steps_text(ci["jobs"]["fixtures"])
+        self.assertIn("scripts/setup_fixture_env.sh", fast_run)
+        self.assertIn("test/reference/test_fixtures.py", fast_run)
+        self.assertIn("test/reference/check_fixtures.py --set fast", fast_run)
+
+        self.assertTrue(SLOW_WORKFLOW.is_file(), f"missing {SLOW_WORKFLOW}")
+        slow = yaml.safe_load(SLOW_WORKFLOW.read_text(encoding="utf-8"))
+        _assert_workflow_security(slow, "fixtures-slow.yml")
+        self._assert_standard_runners(slow, {"fixtures-slow": "macos-15"}, "fixtures-slow.yml")
+        slow_on = slow.get("on") or slow.get(True)
+        self.assertIn("schedule", slow_on)
+        self.assertIn("workflow_dispatch", slow_on)
+        self._assert_setup_python_step(slow["jobs"]["fixtures-slow"], "fixtures-slow.yml:fixtures-slow")
+        slow_run = _all_steps_text(slow["jobs"]["fixtures-slow"])
+        self.assertIn("scripts/setup_fixture_env.sh", slow_run)
+        self.assertIn("test/reference/check_fixtures.py --set slow", slow_run)
+
 
 if __name__ == "__main__":
     unittest.main()
