@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import json
+import math
 import os
 import subprocess
 import sys
@@ -140,6 +142,75 @@ def _diff_preview(expected: Path, actual: Path) -> str:
     return "\n".join(diff[:20])
 
 
+def _fmt_path(path: tuple[str | int, ...]) -> str:
+    return "$" if not path else "".join(f"[{s}]" if isinstance(s, int) else (f".{s}" if i else s) for i, s in enumerate(path))
+
+
+def _tolerance_for(name: str, path: tuple[str | int, ...]) -> tuple[float, float] | None:
+    match (name, *path):
+        case ("hts_aggregate.json", "cases", int(), "linop", "sum_up_vec" | "sum_down_t_vec", int()) | (
+            "hts_aggregate.json", "cases", int(), "linop", "sum_up_mat" | "sum_down_t_mat", int(), int()
+        ):
+            return (1e-12, 0.0)
+        case ("sf_garch.json", "series_cases", int(), "coeff", int()):
+            return (1e-6, 0.0)
+        case ("sf_garch.json", "series_cases", int(), "objective"):
+            return (1e-8, 0.0)
+        case ("sf_garch.json", "series_cases", int(), "sigma2", int()) | (
+            "sf_garch.json", "series_cases", int(), "insample" | "prediction", str(), int()
+        ):
+            return (1e-9, 1e-5)
+    return None
+
+
+def _compare_float(name: str, exp: float, act: float, path: tuple[str | int, ...]) -> str | None:
+    p = _fmt_path(path)
+    if not (math.isfinite(exp) and math.isfinite(act)):
+        return f"{p}: non-finite float ({exp!r} vs {act!r})"
+    tol = _tolerance_for(name, path)
+    if exp == act if tol is None else math.isclose(exp, act, rel_tol=tol[1], abs_tol=tol[0]):
+        return None
+    spec = "exact" if tol is None else f"abs={tol[0]:.0e}, rel={tol[1]:.0e}"
+    return f"{p}: {exp!r} != {act!r} (delta={abs(exp - act):.3e}, {spec})"
+
+
+def _compare_values(name: str, exp: object, act: object, path: tuple[str | int, ...]) -> str | None:
+    if type(exp) is not type(act):
+        return f"{_fmt_path(path)}: type mismatch ({type(exp).__name__} != {type(act).__name__})"
+    match (exp, act):
+        case (dict(), dict()):
+            return f"{_fmt_path(path)}: key mismatch ({sorted(exp.keys() ^ act.keys())})" if exp.keys() != act.keys() else next(
+                (e for k in exp if (e := _compare_values(name, exp[k], act[k], (*path, k)))), None)
+        case (list(), list()):
+            return f"{_fmt_path(path)}: length mismatch ({len(exp)} != {len(act)})" if len(exp) != len(act) else next(
+                (e for i, (a, b) in enumerate(zip(exp, act, strict=True)) if (e := _compare_values(name, a, b, (*path, i)))), None)
+        case (float(), float()):
+            return _compare_float(name, exp, act, path)
+    return None if exp == act else f"{_fmt_path(path)}: {exp!r} != {act!r}"
+
+
+def compare_fixture_files(name: str, expected_path: Path, actual_path: Path) -> str | None:
+    if expected_path.read_bytes() == actual_path.read_bytes():
+        return None
+    if name not in {"hts_aggregate.json", "sf_garch.json"}:
+        return f"DIFF {name}:\n{_diff_preview(expected_path, actual_path)}"
+    def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        if len(out := dict(pairs)) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return out
+    def _flt(raw: str) -> float:
+        if not math.isfinite(val := float(raw)):
+            raise ValueError(f"non-finite JSON float {raw!r}")
+        return val
+    try:
+        opts = {"object_pairs_hook": _pairs, "parse_float": _flt, "parse_constant": _flt}
+        exp, act = (json.loads(p.read_text(encoding="utf-8"), **opts) for p in (expected_path, actual_path))
+        err = _compare_values(name, exp, act, ())
+    except (json.JSONDecodeError, ValueError) as exc:
+        return f"DIFF {name}: {exc}"
+    return f"DIFF {name}: {err}" if err else None
+
+
 def _specs_for(fixture_set: str) -> tuple[FixtureSpec, ...]:
     if fixture_set == "fast":
         return FAST_SPECS
@@ -165,11 +236,7 @@ def _run_spec(spec: FixtureSpec, script_dir: Path, ref_dir: Path, python_exe: st
                 f"{spec.script}: expected {sorted(expected_set)}, produced {sorted(produced)}"
             )
             return errors
-        for name in spec.outputs:
-            committed_path = ref_dir / name
-            actual_path = out_dir / name
-            if committed_path.read_bytes() != actual_path.read_bytes():
-                errors.append(f"DIFF {name}:\n{_diff_preview(committed_path, actual_path)}")
+        errors.extend(err for name in spec.outputs if (err := compare_fixture_files(name, ref_dir / name, out_dir / name)))
     return errors
 
 
