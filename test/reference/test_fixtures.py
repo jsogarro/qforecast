@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
+import math
 import os
 import re
 import shutil
@@ -526,6 +528,10 @@ class FixtureToolingTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
+            hts_ref = tmp_ref / "hts_aggregate.json"
+            hts_doc = json.loads(hts_ref.read_text(encoding="utf-8"))
+            hts_doc["cases"][0]["linop"]["sum_up_vec"][0] += 5e-13
+            hts_ref.write_text(json.dumps(hts_doc), encoding="utf-8")
             out_buf = io.StringIO()
             err_buf = io.StringIO()
             with redirect_stdout(out_buf), redirect_stderr(err_buf):
@@ -642,6 +648,58 @@ class FixtureToolingTests(unittest.TestCase):
         slow_run = _all_steps_text(slow["jobs"]["fixtures-slow"])
         self.assertIn("scripts/setup_fixture_env.sh", slow_run)
         self.assertIn("test/reference/check_fixtures.py --set slow", slow_run)
+
+    def test_tolerated_fixture_comparison_allows_hosted_deltas_and_rejects_drift(self) -> None:
+        cf = _load_check_fixtures()
+        hts_f, garch_f = "hts_aggregate.json", "sf_garch.json"
+        with mock.patch.object(cf.json, "loads", side_effect=AssertionError("fast path")):
+            self.assertIsNone(cf.compare_fixture_files(hts_f, REF_DIR / hts_f, REF_DIR / hts_f))
+        bases: dict[str, object] = {
+            hts_f: {"hierarchicalforecast_version": "1.5.3", "cases": [{"is_strictly_hierarchical": True, "linop": {
+                "x_bot_vec": [1.0], "x_bot_mat": [[1.0]], "sum_up_vec": [181.5476], "sum_up_mat": [[2.0]],
+                "sum_down_t_vec": [3.0], "sum_down_t_mat": [[4.0]]}}]},
+            garch_f: {"statsforecast_version": "2.1.1", "levels": [80, 95], "series_cases": [{
+                "p": 1, "y": [1.0], "draws": {"fitted": [1.0]}, "coeff": [0.1, 0.2, 0.6027116922375785], "objective": 192.06586938,
+                "sigma2": [0.0, 100.0], "insample": {"fitted": [None, 1.0]}, "prediction": {"mean": [0.0], "hi-95": [100.0]}}]},
+        }
+        u, c0, s0, lin = math.nextafter(1.0, math.inf), ("cases", 0), ("series_cases", 0), ("cases", 0, "linop")
+        with tempfile.TemporaryDirectory(prefix="qfc-tol-") as tmp:
+            root, act = Path(tmp), Path(tmp) / "a.json"
+            for name, doc in bases.items():
+                (root / name).write_text(json.dumps(doc), encoding="utf-8")
+            def run(name: str, updates: list[tuple[tuple[str | int, ...], object]]) -> str | None:
+                out = json.loads(json.dumps(bases[name]))
+                for path, val in updates:
+                    cur = out
+                    for seg in path[:-1]:
+                        cur = cur[seg]
+                    cur[path[-1]] = val
+                act.write_text(json.dumps(out), encoding="utf-8")
+                return cf.compare_fixture_files(name, root / name, act)
+            self.assertIsNone(run(hts_f, [((*lin, "sum_up_vec", 0), 181.54760000000005), ((*lin, "sum_up_mat", 0, 0), 2.0 + 5e-13),
+                                          ((*lin, "sum_down_t_vec", 0), 3.0 - 5e-13), ((*lin, "sum_down_t_mat", 0, 0), 4.0 + 5e-13)]))
+            self.assertIsNone(run(garch_f, [((*s0, "coeff", 2), 0.6027113855125075), ((*s0, "objective"), 192.06586938 + 5e-9),
+                                            ((*s0, "sigma2", 0), 5e-10), ((*s0, "sigma2", 1), 100.0 * (1.0 + 5e-6)), ((*s0, "insample", "fitted", 1), 1.0 + 5e-10),
+                                            ((*s0, "prediction", "mean", 0), 5e-10), ((*s0, "prediction", "hi-95", 0), 100.0 * (1.0 + 5e-6))]))
+            for name, path, val, needle in (
+                (hts_f, (*lin, "sum_up_vec", 0), 181.5476 + 2e-12, "sum_up_vec[0]"), (hts_f, (*lin, "sum_up_mat", 0, 0), 2.0 + 2e-12, "delta="),
+                (hts_f, (*lin, "x_bot_vec", 0), u, "exact"), (hts_f, (*lin, "x_bot_mat", 0, 0), u, "exact"),
+                (hts_f, (*c0, "is_strictly_hierarchical"), 1, "type mismatch"),
+                (hts_f, (*lin, "sum_up_vec", 0), 0, "type mismatch"), (hts_f, (*lin, "sum_up_vec"), [], "length mismatch"),
+                (hts_f, ("hierarchicalforecast_version",), "9.9.9", "version"), (garch_f, (*s0, "coeff", 2), 0.6027116922375785 + 2e-6, "coeff[2]"),
+                (garch_f, (*s0, "objective"), 192.06586938 + 2e-8, "delta="), (garch_f, (*s0, "sigma2", 0), 2e-9, "sigma2[0]"),
+                (garch_f, (*s0, "sigma2", 1), 100.002, "delta="), (garch_f, (*s0, "insample", "fitted", 1), 1.01, "insample.fitted[1]"),
+                (garch_f, (*s0, "prediction", "mean", 0), 1e-3, "prediction.mean[0]"), (garch_f, (*s0, "y", 0), u, "exact"),
+                (garch_f, (*s0, "draws", "fitted", 0), u, "exact"), (garch_f, (*s0, "p"), 1.0, "type mismatch"),
+                (garch_f, (*s0, "insample", "fitted", 0), 0.0, "type mismatch"), (garch_f, (*s0, "extra"), 1, "key mismatch"),
+            ):
+                self.assertIn(needle, run(name, [(path, val)]) or "")
+            for raw, needle in (('{"a":1,"a":1}', "duplicate JSON key"), ('{"a":NaN}', "non-finite"), ('{"a":1e999}', "non-finite")):
+                act.write_text(raw, encoding="utf-8")
+                self.assertIn(needle, cf.compare_fixture_files(hts_f, root / hts_f, act) or "")
+            (ref_t := root / "t.json").write_text('{"v":1.0}', encoding="utf-8")
+            act.write_text(json.dumps({"v": 1.0}), encoding="utf-8")
+            self.assertIn("DIFF hts_temporal.json:", cf.compare_fixture_files("hts_temporal.json", ref_t, act) or "")
 
 
 if __name__ == "__main__":
