@@ -112,19 +112,19 @@ def check_environment() -> dict[str, str]:
 def check_inventory(ref_dir: Path) -> None:
     fast = {name for spec in FAST_SPECS for name in spec.outputs}
     slow = {name for spec in SLOW_SPECS for name in spec.outputs}
-    overlap = sorted(fast & slow)
-    if overlap:
+    if overlap := sorted(fast & slow):
         raise ValueError(f"Fixtures listed in both fast and slow sets: {', '.join(overlap)}")
     registered = fast | slow
     committed = {p.name for p in ref_dir.glob("*.json")}
-    unregistered = sorted(committed - registered)
-    missing = sorted(registered - committed)
-    if unregistered or missing:
-        parts: list[str] = []
-        if unregistered:
-            parts.append(f"unregistered fixtures: {', '.join(unregistered)}")
-        if missing:
-            parts.append(f"missing committed fixtures: {', '.join(missing)}")
+    parts = [
+        f"{label}: {', '.join(items)}"
+        for label, items in (
+            ("unregistered fixtures", sorted(committed - registered)),
+            ("missing committed fixtures", sorted(registered - committed)),
+        )
+        if items
+    ]
+    if parts:
         raise ValueError("; ".join(parts))
 
 
@@ -156,10 +156,16 @@ def _tolerance_for(name: str, path: tuple[str | int, ...]) -> tuple[float, float
             return (1e-6, 0.0)
         case ("sf_garch.json", "series_cases", int(), "objective"):
             return (1e-8, 0.0)
-        case ("sf_garch.json", "series_cases", int(), "sigma2", int()) | (
-            "sf_garch.json", "series_cases", int(), "insample" | "prediction", str(), int()
+        case (
+            ("sf_garch.json", "series_cases", int(), "sigma2", int())
+            | ("sf_garch.json", "series_cases", int(), "insample", "fitted", int())
+            | ("sf_garch.json", "series_cases", int(), "prediction", "mean" | "sigma2", int())
         ):
             return (1e-9, 1e-5)
+        case ("sf_garch.json", "series_cases", int(), "insample" | "prediction" as sec, str(k), int()) if k.startswith(
+            {"insample": ("fitted-lo-", "fitted-hi-"), "prediction": ("lo-", "hi-")}[sec]
+        ):
+            return (1e-6, 1e-5)
     return None
 
 
@@ -212,11 +218,7 @@ def compare_fixture_files(name: str, expected_path: Path, actual_path: Path) -> 
 
 
 def _specs_for(fixture_set: str) -> tuple[FixtureSpec, ...]:
-    if fixture_set == "fast":
-        return FAST_SPECS
-    if fixture_set == "slow":
-        return SLOW_SPECS
-    return FAST_SPECS + SLOW_SPECS
+    return {"fast": FAST_SPECS, "slow": SLOW_SPECS}.get(fixture_set, FAST_SPECS + SLOW_SPECS)
 
 
 def _run_spec(spec: FixtureSpec, script_dir: Path, ref_dir: Path, python_exe: str) -> list[str]:

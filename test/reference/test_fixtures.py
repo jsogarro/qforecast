@@ -81,6 +81,18 @@ def _offline_pip_env(wheelhouse: Path, extra: dict[str, str] | None = None) -> d
     return env
 
 
+def _run_setup(
+    lock: Path, dest: str | Path, env: dict[str, str], python_bin: str = sys.executable
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(SETUP_SCRIPT), "--lock", str(lock), "--python", python_bin, str(dest)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def _load_check_fixtures():
     if str(REF_DIR) not in sys.path:
         sys.path.insert(0, str(REF_DIR))
@@ -181,41 +193,32 @@ class FixtureToolingTests(unittest.TestCase):
             lock.write_text(f"statsmodels==0.14.6 --hash=sha256:{sm_sha}\n", encoding="utf-8")
             env = _offline_pip_env(wheelhouse)
 
-            def run_setup(dest: str) -> subprocess.CompletedProcess[str]:
-                return subprocess.run(
-                    ["sh", str(SETUP_SCRIPT), "--lock", str(lock), "--python", sys.executable, dest],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-
             nonempty = root / "nonempty"
             nonempty.mkdir()
             sentinel = nonempty / "keep.txt"
             sentinel.write_text("preserve-me\n", encoding="utf-8")
             for target in (str(nonempty), f"{nonempty}/"):
-                res = run_setup(target)
+                res = _run_setup(lock, target, env)
                 self.assertNotEqual(res.returncode, 0, f"expected refusal for {target}")
                 self.assertTrue(sentinel.is_file())
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve-me\n")
 
             empty_dir = root / "empty"
             empty_dir.mkdir()
-            res = run_setup(str(empty_dir))
+            res = _run_setup(lock, empty_dir, env)
             self.assertNotEqual(res.returncode, 0, "expected refusal for existing empty dir")
             self.assertTrue(empty_dir.is_dir())
 
             reg_file = root / "existing-file"
             reg_file.write_text("file-sentinel\n", encoding="utf-8")
-            res = run_setup(str(reg_file))
+            res = _run_setup(lock, reg_file, env)
             self.assertNotEqual(res.returncode, 0, "expected refusal for existing file")
             self.assertEqual(reg_file.read_text(encoding="utf-8"), "file-sentinel\n")
 
             live_link = root / "link-to-dir"
             live_link.symlink_to(nonempty)
             for target in (str(live_link), f"{live_link}/"):
-                res = run_setup(target)
+                res = _run_setup(lock, target, env)
                 self.assertNotEqual(res.returncode, 0, f"expected refusal for symlink {target}")
                 self.assertTrue(live_link.is_symlink())
                 self.assertEqual(live_link.readlink(), nonempty)
@@ -224,7 +227,7 @@ class FixtureToolingTests(unittest.TestCase):
             dangling_target = root / "does-not-exist"
             dangling_link = root / "dangling-link"
             dangling_link.symlink_to(dangling_target)
-            res = run_setup(str(dangling_link))
+            res = _run_setup(lock, dangling_link, env)
             self.assertNotEqual(res.returncode, 0, "expected refusal for dangling symlink")
             self.assertTrue(dangling_link.is_symlink())
             self.assertEqual(dangling_link.readlink(), dangling_target)
@@ -247,13 +250,7 @@ class FixtureToolingTests(unittest.TestCase):
             good_lock = root / "good.lock"
             good_lock.write_text(f"statsmodels==0.14.6 --hash=sha256:{sm_sha}\n", encoding="utf-8")
             fresh_venv = root / "fresh-venv"
-            ok = subprocess.run(
-                ["sh", str(SETUP_SCRIPT), "--lock", str(good_lock), "--python", sys.executable, str(fresh_venv)],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            ok = _run_setup(good_lock, fresh_venv, env)
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
             ver = subprocess.run(
                 [str(fresh_venv / "bin" / "python"), "-c", "import statsmodels; print(statsmodels.__version__)"],
@@ -266,13 +263,7 @@ class FixtureToolingTests(unittest.TestCase):
             bad_digest = "0" * 64
             bad_lock = root / "corrupt.lock"
             bad_lock.write_text(f"fixture-probe==1.0.0 --hash=sha256:{bad_digest}\n", encoding="utf-8")
-            bad_res = subprocess.run(
-                ["sh", str(SETUP_SCRIPT), "--lock", str(bad_lock), "--python", sys.executable, str(root / "bad-venv")],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            bad_res = _run_setup(bad_lock, root / "bad-venv", env)
             self.assertNotEqual(bad_res.returncode, 0, "corrupt hash install unexpectedly succeeded")
             bad_out = (bad_res.stdout + bad_res.stderr).lower()
             self.assertIn("do not match the hashes from the requirements file", bad_out)
@@ -281,21 +272,7 @@ class FixtureToolingTests(unittest.TestCase):
 
             missing_lock = root / "missing.lock"
             missing_lock.write_text("fixture-probe==1.0.0\n", encoding="utf-8")
-            miss_res = subprocess.run(
-                [
-                    "sh",
-                    str(SETUP_SCRIPT),
-                    "--lock",
-                    str(missing_lock),
-                    "--python",
-                    sys.executable,
-                    str(root / "missing-venv"),
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            miss_res = _run_setup(missing_lock, root / "missing-venv", env)
             self.assertNotEqual(miss_res.returncode, 0, "unhashed lockfile unexpectedly succeeded")
             miss_out = (miss_res.stdout + miss_res.stderr).lower()
             self.assertIn("hashes are required in --require-hashes mode", miss_out)
@@ -330,43 +307,14 @@ class FixtureToolingTests(unittest.TestCase):
             for opt_level in ("1", "2"):
                 env = _offline_pip_env(wheelhouse, {"PYTHONOPTIMIZE": opt_level})
                 bad_py_venv = root / f"bad-py-{opt_level}"
-                py_res = subprocess.run(
-                    [
-                        "sh",
-                        str(SETUP_SCRIPT),
-                        "--lock",
-                        str(wrong_sm_lock),
-                        "--python",
-                        str(fake_py),
-                        str(bad_py_venv),
-                    ],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                py_res = _run_setup(wrong_sm_lock, bad_py_venv, env, str(fake_py))
                 self.assertNotEqual(
                     py_res.returncode, 0, f"wrong Python passed under PYTHONOPTIMIZE={opt_level}"
                 )
                 self.assertIn("expected Python 3.12", py_res.stdout + py_res.stderr)
                 self.assertFalse(bad_py_venv.exists())
 
-                sm_venv = root / f"bad-sm-{opt_level}"
-                sm_res = subprocess.run(
-                    [
-                        "sh",
-                        str(SETUP_SCRIPT),
-                        "--lock",
-                        str(wrong_sm_lock),
-                        "--python",
-                        sys.executable,
-                        str(sm_venv),
-                    ],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                sm_res = _run_setup(wrong_sm_lock, root / f"bad-sm-{opt_level}", env)
                 self.assertNotEqual(
                     sm_res.returncode, 0, f"wrong statsmodels passed under PYTHONOPTIMIZE={opt_level}"
                 )
@@ -528,29 +476,25 @@ class FixtureToolingTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
+            def run_verify() -> tuple[int, str, str]:
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                    rc = check_fixtures.verify_fixtures("fast", ref_dir=tmp_ref, script_dir=tmp_scripts)
+                return rc, out_buf.getvalue(), err_buf.getvalue()
+
             hts_ref = tmp_ref / "hts_aggregate.json"
             hts_doc = json.loads(hts_ref.read_text(encoding="utf-8"))
             hts_doc["cases"][0]["linop"]["sum_up_vec"][0] += 5e-13
             hts_ref.write_text(json.dumps(hts_doc), encoding="utf-8")
-            out_buf = io.StringIO()
-            err_buf = io.StringIO()
-            with redirect_stdout(out_buf), redirect_stderr(err_buf):
-                rc = check_fixtures.verify_fixtures(
-                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
-                )
-            self.assertEqual(rc, 0, out_buf.getvalue() + err_buf.getvalue())
-            self.assertIn("FIXTURES OK (fast: 15 files)", out_buf.getvalue())
+            rc, out, err = run_verify()
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("FIXTURES OK (fast: 15 files)", out)
 
             target = tmp_ref / "hts_temporal.json"
             target.write_text(target.read_text(encoding="utf-8") + " ", encoding="utf-8")
-            out_buf = io.StringIO()
-            err_buf = io.StringIO()
-            with redirect_stdout(out_buf), redirect_stderr(err_buf):
-                rc_diff = check_fixtures.verify_fixtures(
-                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
-                )
+            rc_diff, _, err = run_verify()
             self.assertEqual(rc_diff, 1)
-            self.assertIn("DIFF hts_temporal.json", err_buf.getvalue())
+            self.assertIn("DIFF hts_temporal.json", err)
 
             shutil.copy2(REF_DIR / "hts_temporal.json", target)
             (tmp_scripts / "gen_mlf.py").write_text(
@@ -561,15 +505,10 @@ class FixtureToolingTests(unittest.TestCase):
                 "(dst / 'unexpected.json').write_text('{}\\n', encoding='utf-8')\n",
                 encoding="utf-8",
             )
-            out_buf = io.StringIO()
-            err_buf = io.StringIO()
-            with redirect_stdout(out_buf), redirect_stderr(err_buf):
-                rc_wrong = check_fixtures.verify_fixtures(
-                    "fast", ref_dir=tmp_ref, script_dir=tmp_scripts
-                )
+            rc_wrong, _, err = run_verify()
             self.assertEqual(rc_wrong, 1)
-            self.assertIn("gen_mlf.py", err_buf.getvalue())
-            self.assertIn("unexpected.json", err_buf.getvalue())
+            self.assertIn("gen_mlf.py", err)
+            self.assertIn("unexpected.json", err)
 
     def _assert_setup_python_step(self, job: dict[str, object], label: str) -> None:
         steps = job.get("steps") or []
@@ -654,13 +593,16 @@ class FixtureToolingTests(unittest.TestCase):
         hts_f, garch_f = "hts_aggregate.json", "sf_garch.json"
         with mock.patch.object(cf.json, "loads", side_effect=AssertionError("fast path")):
             self.assertIsNone(cf.compare_fixture_files(hts_f, REF_DIR / hts_f, REF_DIR / hts_f))
+        nz0, nz1 = -0.012675589548325927, -0.01267594927788318
         bases: dict[str, object] = {
             hts_f: {"hierarchicalforecast_version": "1.5.3", "cases": [{"is_strictly_hierarchical": True, "linop": {
                 "x_bot_vec": [1.0], "x_bot_mat": [[1.0]], "sum_up_vec": [181.5476], "sum_up_mat": [[2.0]],
                 "sum_down_t_vec": [3.0], "sum_down_t_mat": [[4.0]]}}]},
             garch_f: {"statsforecast_version": "2.1.1", "levels": [80, 95], "series_cases": [{
                 "p": 1, "y": [1.0], "draws": {"fitted": [1.0]}, "coeff": [0.1, 0.2, 0.6027116922375785], "objective": 192.06586938,
-                "sigma2": [0.0, 100.0], "insample": {"fitted": [None, 1.0]}, "prediction": {"mean": [0.0], "hi-95": [100.0]}}]},
+                "sigma2": [0.0, 100.0],
+                "insample": {"fitted": [None, 1.0, nz0], "fitted-lo-95": [nz0], "fitted-hi-95": [nz0]},
+                "prediction": {"mean": [0.0, nz0], "sigma2": [0.0], "lo-95": [nz0], "hi-95": [100.0, nz0]}}]},
         }
         u, c0, s0, lin = math.nextafter(1.0, math.inf), ("cases", 0), ("series_cases", 0), ("cases", 0, "linop")
         with tempfile.TemporaryDirectory(prefix="qfc-tol-") as tmp:
@@ -680,7 +622,14 @@ class FixtureToolingTests(unittest.TestCase):
                                           ((*lin, "sum_down_t_vec", 0), 3.0 - 5e-13), ((*lin, "sum_down_t_mat", 0, 0), 4.0 + 5e-13)]))
             self.assertIsNone(run(garch_f, [((*s0, "coeff", 2), 0.6027113855125075), ((*s0, "objective"), 192.06586938 + 5e-9),
                                             ((*s0, "sigma2", 0), 5e-10), ((*s0, "sigma2", 1), 100.0 * (1.0 + 5e-6)), ((*s0, "insample", "fitted", 1), 1.0 + 5e-10),
-                                            ((*s0, "prediction", "mean", 0), 5e-10), ((*s0, "prediction", "hi-95", 0), 100.0 * (1.0 + 5e-6))]))
+                                            ((*s0, "insample", "fitted-lo-95", 0), nz1), ((*s0, "insample", "fitted-hi-95", 0), nz1),
+                                            ((*s0, "prediction", "mean", 0), 5e-10), ((*s0, "prediction", "sigma2", 0), 5e-10),
+                                            ((*s0, "prediction", "lo-95", 0), nz1), ((*s0, "prediction", "hi-95", 0), 100.0 * (1.0 + 5e-6)),
+                                            ((*s0, "prediction", "hi-95", 1), nz1)]))
+            real_garch = json.loads((REF_DIR / garch_f).read_text(encoding="utf-8"))
+            real_garch["series_cases"][1]["insample"]["fitted-hi-95"][13] = nz1
+            act.write_text(json.dumps(real_garch), encoding="utf-8")
+            self.assertIsNone(cf.compare_fixture_files(garch_f, REF_DIR / garch_f, act))
             for name, path, val, needle in (
                 (hts_f, (*lin, "sum_up_vec", 0), 181.5476 + 2e-12, "sum_up_vec[0]"), (hts_f, (*lin, "sum_up_mat", 0, 0), 2.0 + 2e-12, "delta="),
                 (hts_f, (*lin, "x_bot_vec", 0), u, "exact"), (hts_f, (*lin, "x_bot_mat", 0, 0), u, "exact"),
@@ -689,7 +638,16 @@ class FixtureToolingTests(unittest.TestCase):
                 (hts_f, ("hierarchicalforecast_version",), "9.9.9", "version"), (garch_f, (*s0, "coeff", 2), 0.6027116922375785 + 2e-6, "coeff[2]"),
                 (garch_f, (*s0, "objective"), 192.06586938 + 2e-8, "delta="), (garch_f, (*s0, "sigma2", 0), 2e-9, "sigma2[0]"),
                 (garch_f, (*s0, "sigma2", 1), 100.002, "delta="), (garch_f, (*s0, "insample", "fitted", 1), 1.01, "insample.fitted[1]"),
-                (garch_f, (*s0, "prediction", "mean", 0), 1e-3, "prediction.mean[0]"), (garch_f, (*s0, "y", 0), u, "exact"),
+                (garch_f, (*s0, "insample", "fitted", 2), nz1, "abs=1e-09"),
+                (garch_f, (*s0, "insample", "fitted-lo-95", 0), nz0 - 1.1e-6, "fitted-lo-95[0]"),
+                (garch_f, (*s0, "insample", "fitted-hi-95", 0), nz0 - 1.1e-6, "fitted-hi-95[0]"),
+                (garch_f, (*s0, "prediction", "mean", 0), 1e-3, "prediction.mean[0]"),
+                (garch_f, (*s0, "prediction", "mean", 1), nz1, "abs=1e-09"),
+                (garch_f, (*s0, "prediction", "sigma2", 0), 5e-7, "abs=1e-09"),
+                (garch_f, (*s0, "prediction", "lo-95", 0), nz0 - 1.1e-6, "lo-95[0]"),
+                (garch_f, (*s0, "prediction", "hi-95", 0), 100.002, "hi-95[0]"),
+                (garch_f, (*s0, "prediction", "hi-95", 1), nz0 - 1.1e-6, "hi-95[1]"),
+                (garch_f, (*s0, "y", 0), u, "exact"),
                 (garch_f, (*s0, "draws", "fitted", 0), u, "exact"), (garch_f, (*s0, "p"), 1.0, "type mismatch"),
                 (garch_f, (*s0, "insample", "fitted", 0), 0.0, "type mismatch"), (garch_f, (*s0, "extra"), 1, "key mismatch"),
             ):
