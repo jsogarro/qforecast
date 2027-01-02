@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import warnings
 from dataclasses import dataclass
 from functools import partial
@@ -43,7 +44,7 @@ from statsforecast import StatsForecast
 from statsforecast.models import _TS, Naive, SeasonalNaive
 from statsforecast.utils import ConformalIntervals
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("QFORECAST_FIXTURE_OUT_DIR") or Path(__file__).resolve().parent)
 
 
 def _fmt_time(val: Any, kind: str) -> Any:

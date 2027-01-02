@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import warnings
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,7 @@ from statsforecast.models import (
 )
 from statsforecast.utils import ConformalIntervals
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("QFORECAST_FIXTURE_OUT_DIR") or Path(__file__).resolve().parent)
 _EXACT_EXCEPTION: tuple[type[BaseException], ...] = (Exception,)
 
 

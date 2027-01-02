@@ -7,8 +7,10 @@ function is called with keyword arguments only.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 from unittest import TestCase
@@ -40,7 +42,7 @@ from scipy.sparse import csr_matrix
 from statsforecast import StatsForecast
 from statsforecast.models import AutoETS, Naive
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("QFORECAST_FIXTURE_OUT_DIR") or Path(__file__).resolve().parent)
 
 
 def _fmt_date(val: Any) -> str:
@@ -937,10 +939,24 @@ def gen_hts_temporal() -> dict[str, Any]:
 
 
 def main() -> None:
-    gen_hts_aggregate()
-    gen_hts_single()
-    gen_hts_mintrace()
-    gen_hts_temporal()
+    parser = argparse.ArgumentParser(description="Generate hierarchicalforecast reference fixtures.")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        choices=("aggregate", "single", "mintrace", "temporal"),
+        default=None,
+        help="Generate only the selected fixture file(s).",
+    )
+    args = parser.parse_args()
+    selected = set(args.only) if args.only is not None else {"aggregate", "single", "mintrace", "temporal"}
+    if "aggregate" in selected:
+        gen_hts_aggregate()
+    if "single" in selected:
+        gen_hts_single()
+    if "mintrace" in selected:
+        gen_hts_mintrace()
+    if "temporal" in selected:
+        gen_hts_temporal()
 
 
 if __name__ == "__main__":

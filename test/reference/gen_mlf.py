@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import operator
+import os
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ from mlforecast.target_transforms import (
 from sklearn.base import BaseEstimator
 from sklearn.preprocessing import StandardScaler
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("QFORECAST_FIXTURE_OUT_DIR") or Path(__file__).resolve().parent)
 
 
 def _fmt_float(val: Any) -> float | None:

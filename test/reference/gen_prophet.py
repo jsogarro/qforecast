@@ -12,6 +12,7 @@ import dataclasses
 import json
 import logging
 import math
+import os
 import struct
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ from prophet import Prophet
 from prophet.serialize import model_to_json
 from prophet.utilities import regressor_coefficients, warm_start_params
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("QFORECAST_FIXTURE_OUT_DIR") or Path(__file__).resolve().parent)
 
 logging.getLogger("prophet").setLevel(logging.ERROR)
 logging.getLogger("cmdstanpy").setLevel(logging.ERROR)
